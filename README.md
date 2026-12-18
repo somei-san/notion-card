@@ -12,6 +12,7 @@ Notionの「ノート」データベースのページ本文を、Google Keep風
 
 - iPhoneアプリとして作る（Swift / SwiftUI）。
 - 見た目と使い心地は、先にClaudeのアーティファクト（モック）で試してから実装する。
+  - モック: https://claude.ai/artifact/T4zC4vHbzW1Cy7cbpTHq5a （自分だけが開ける）
 - 最初は閲覧だけ。入力や編集は後回し。
 
 ## 最初の範囲（MVP）
