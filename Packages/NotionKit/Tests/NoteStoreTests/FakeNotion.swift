@@ -35,6 +35,52 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         lock.withLock { _bodies[pageID] = blocks }
     }
 
+    /// ブロックを書き換える（Notion側での編集の代わり）。
+    func updateBlock(_ id: String, _ change: (inout FakeBlock) -> Void) {
+        lock.withLock {
+            func walk(_ blocks: inout [FakeBlock]) -> Bool {
+                for index in blocks.indices {
+                    if blocks[index].id == id { change(&blocks[index]); return true }
+                    if walk(&blocks[index].children) { return true }
+                }
+                return false
+            }
+            for key in Array(_bodies.keys) {
+                var blocks = _bodies[key]!
+                if walk(&blocks) { _bodies[key] = blocks; return }
+            }
+        }
+    }
+
+    func removeBlock(_ id: String) {
+        lock.withLock {
+            func walk(_ blocks: inout [FakeBlock]) {
+                blocks.removeAll { $0.id == id }
+                for index in blocks.indices { walk(&blocks[index].children) }
+            }
+            for key in Array(_bodies.keys) {
+                var blocks = _bodies[key]!
+                walk(&blocks)
+                _bodies[key] = blocks
+            }
+        }
+    }
+
+    func findBlock(_ id: String) -> FakeBlock? {
+        let bodies = lock.withLock { _bodies }
+        func search(_ blocks: [FakeBlock]) -> FakeBlock? {
+            for block in blocks {
+                if block.id == id { return block }
+                if let found = search(block.children) { return found }
+            }
+            return nil
+        }
+        for blocks in bodies.values {
+            if let found = search(blocks) { return found }
+        }
+        return nil
+    }
+
     /// 受けたリクエスト（"GET /v1/blocks/p1/children" など）。
     var requests: [String] { lock.withLock { _requests } }
 
@@ -57,6 +103,18 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             let id = path.dropFirst("/v1/blocks/".count).dropLast("/children".count)
             let cursor = components.queryItems?.first { $0.name == "start_cursor" }?.value
             body = childrenJSON(of: String(id), cursor: cursor)
+        } else if path.hasPrefix("/v1/blocks/"), method == "GET" || method == "PATCH" {
+            let id = String(path.dropFirst("/v1/blocks/".count))
+            if method == "PATCH" {
+                let json = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+                let checked = (json?["to_do"] as? [String: Any])?["checked"] as? Bool ?? false
+                updateBlock(id) { $0.checked = checked }
+            }
+            guard let block = findBlock(id) else {
+                let error: [String: Any] = ["object": "error", "status": 404, "code": "object_not_found", "message": path]
+                return (try JSONSerialization.data(withJSONObject: error), response(url, 404))
+            }
+            body = blockJSON(block)
         } else {
             let error: [String: Any] = ["object": "error", "status": 404, "code": "object_not_found", "message": path]
             return (try JSONSerialization.data(withJSONObject: error), response(url, 404))

@@ -56,6 +56,11 @@ public struct StoredBlock: Equatable, Sendable, Identifiable {
     public var id: String { block.id }
     public let block: Block
     public let children: [StoredBlock]
+
+    public init(block: Block, children: [StoredBlock]) {
+        self.block = block
+        self.children = children
+    }
 }
 
 /// データソースのスキーマのうち、オフラインで要るもの（タグのチップと色）。
@@ -134,4 +139,14 @@ enum BodySummary {
     static func searchText(of blocks: [Block]) -> String {
         blocks.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n")
     }
+}
+
+/// 送信待ちのチェック1件（仕様4.8.1）。
+public struct PendingCheck: Equatable, Sendable {
+    public let blockID: String
+    public let pageID: String
+    /// 変えたい値
+    public let checked: Bool
+    /// 変える前に端末が持っていたブロックのJSON
+    public let before: Data
 }

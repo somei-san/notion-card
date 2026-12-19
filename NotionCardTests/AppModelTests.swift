@@ -207,6 +207,32 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(notes.count, 1, "保存済みの内容は残る")
     }
 
+    // MARK: - チェックリスト
+
+    func testToggleToDoSendsToNotion() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.toDo(id: "t1", text: "卵", checked: false))],"next_cursor":null,"has_more":false}"#)
+        transport.stub("GET", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: false))
+        transport.stub("PATCH", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        await model.toggleToDo(pageID: "p1", blockID: "t1", checked: true)
+        let pendingBefore = await model.pendingBlockIDs(pageID: "p1")
+        XCTAssertEqual(pendingBefore, ["t1"], "送るまでは送信待ち")
+        XCTAssertEqual(model.notes.first?.preview.first, .toDo("卵", checked: true), "カードにもすぐ出る")
+
+        await model.waitForPendingSend()
+
+        let patch = transport.requests.first { $0.httpMethod == "PATCH" }
+        XCTAssertEqual(patch?.url?.path, "/v1/blocks/t1")
+        XCTAssertEqual(patch?.httpBody.map { String(decoding: $0, as: UTF8.self) }, #"{"to_do":{"checked":true}}"#)
+        let pendingAfter = await model.pendingBlockIDs(pageID: "p1")
+        XCTAssertTrue(pendingAfter.isEmpty)
+    }
+
     // MARK: - 外す・接続の解除
 
     func testRemovingLastDatabaseGoesBackToAdd() async throws {

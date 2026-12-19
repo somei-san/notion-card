@@ -142,6 +142,27 @@ public final class NotionClient: Sendable {
         return try await send(Endpoint(method: "PATCH", path: "blocks/\(blockID)", body: try encode(body)))
     }
 
+    /// 1ブロックを元のJSONつきで取る。`GET /v1/blocks/{id}`（送る直前の確認に使う）
+    public func blockRaw(id: String) async throws -> RawBlock {
+        try rawBlock(from: try await sendData(Endpoint(method: "GET", path: "blocks/\(id)")))
+    }
+
+    /// `setToDoChecked` と同じだが、返ってきたブロックを元のJSONつきで返す。
+    public func setToDoCheckedRaw(blockID: String, checked: Bool) async throws -> RawBlock {
+        let body = ToDoUpdateBody(toDo: .init(checked: checked))
+        return try rawBlock(from: try await sendData(
+            Endpoint(method: "PATCH", path: "blocks/\(blockID)", body: try encode(body))
+        ))
+    }
+
+    private func rawBlock(from data: Data) throws -> RawBlock {
+        do {
+            return RawBlock(block: try Block.decode(json: data), json: data)
+        } catch {
+            throw NotionError.decoding(String(describing: error))
+        }
+    }
+
     // MARK: - Sending
 
     struct Endpoint {

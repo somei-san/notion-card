@@ -9,6 +9,8 @@ struct NoteDetailView: View {
 
     @Environment(AppModel.self) private var model
     @State private var blocks: [StoredBlock]?
+    @State private var pendingIDs: Set<String> = []
+    @State private var notice: String?
 
     /// 同期で更新されていれば新しい方。
     private var current: NoteSummary {
@@ -19,11 +21,25 @@ struct NoteDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
+                if let notice {
+                    Label(notice, systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.sub)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Palette.banner, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.bottom, 14)
+                }
                 if let blocks {
                     if blocks.isEmpty {
                         emptyBody
                     } else {
-                        BlockListView(blocks: blocks, pageURL: current.url)
+                        progress(blocks)
+                        BlockListView(blocks: blocks, context: BlockContext(
+                            pageURL: current.url,
+                            pendingIDs: pendingIDs,
+                            onToggle: { blockID, checked in toggle(blockID, checked) }
+                        ))
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
@@ -48,9 +64,48 @@ struct NoteDetailView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        // 開いたとき、同期で本文が変わったときに読み直す
-        .task(id: current.lastEditedTime) {
-            blocks = await model.blocks(pageID: note.id)
+        // 開いたとき、同期で本文が変わったとき、送信が済んだときに読み直す
+        .task(id: ReloadKey(edited: current.lastEditedTime, revision: model.pendingRevision)) {
+            await reload()
+            if let message = await model.notice(pageID: note.id) {
+                notice = message
+                await model.clearNotice(pageID: note.id)
+            }
+        }
+    }
+
+    private struct ReloadKey: Equatable {
+        let edited: Date
+        let revision: Int
+    }
+
+    private func reload() async {
+        blocks = await model.blocks(pageID: note.id)
+        pendingIDs = await model.pendingBlockIDs(pageID: note.id)
+    }
+
+    private func toggle(_ blockID: String, _ checked: Bool) {
+        Task {
+            await model.toggleToDo(pageID: note.id, blockID: blockID, checked: checked)
+            await reload()
+        }
+    }
+
+    /// 「3 / 7 完了」（仕様4.7）。ToDoが無ければ出さない。
+    @ViewBuilder
+    private func progress(_ blocks: [StoredBlock]) -> some View {
+        let count = ToDoProgress.count(blocks)
+        if count.total > 0 {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("\(count.done) / \(count.total) 完了")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.sub)
+                    .monospacedDigit()
+                ProgressView(value: Double(count.done), total: Double(count.total))
+                    .tint(Palette.text)
+            }
+            .padding(.bottom, 14)
+            .accessibilityElement(children: .combine)
         }
     }
 

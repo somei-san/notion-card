@@ -7,7 +7,7 @@ import NotionKit
 /// - blocks：本文のブロックを、Notionが返したJSONのまま保存（親と順番つき）
 /// - data_sources：タグのチップと色を出すためのスキーマ
 public actor NoteStore {
-    static let schemaVersion = 1
+    static let schemaVersion = 2
 
     private let db: SQLiteConnection
     private let encoder = JSONEncoder()
@@ -24,7 +24,31 @@ public actor NoteStore {
     }
 
     private static func migrate(_ db: SQLiteConnection) throws {
-        guard try db.userVersion < schemaVersion else { return }
+        let version = try db.userVersion
+        guard version < schemaVersion else { return }
+        if version < 1 { try migrateToV1(db) }
+        if version < 2 { try migrateToV2(db) }
+        try db.execute("PRAGMA user_version = \(schemaVersion)")
+    }
+
+    /// 送信待ちのチェックと、全文に出すお知らせ（M5）。
+    private static func migrateToV2(_ db: SQLiteConnection) throws {
+        try db.execute("""
+        CREATE TABLE IF NOT EXISTS pending_checks (
+            seq INTEGER PRIMARY KEY AUTOINCREMENT,
+            block_id TEXT NOT NULL UNIQUE,
+            page_id TEXT NOT NULL,
+            checked INTEGER NOT NULL,
+            before_json BLOB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS notices (
+            page_id TEXT PRIMARY KEY,
+            message TEXT NOT NULL
+        );
+        """)
+    }
+
+    private static func migrateToV1(_ db: SQLiteConnection) throws {
         try db.execute("""
         CREATE TABLE IF NOT EXISTS data_sources (
             id TEXT PRIMARY KEY,
@@ -54,7 +78,6 @@ public actor NoteStore {
             PRIMARY KEY (page_id, id)
         );
         CREATE INDEX IF NOT EXISTS blocks_by_parent ON blocks (page_id, parent_id, position);
-        PRAGMA user_version = \(schemaVersion);
         """)
     }
 
@@ -188,6 +211,14 @@ public actor NoteStore {
             }
             try updatePage.run(.date(editedTime), .blob(previewData), .text(searchText), .text(pageID))
         }
+        // 送れていないチェックがあれば、取り直した本文の上にもう一度のせる
+        let pending = try pendingChecks().filter { $0.pageID == pageID }
+        if !pending.isEmpty {
+            for check in pending {
+                try setLocalChecked(pageID: pageID, blockID: check.blockID, checked: check.checked)
+            }
+            try recomputePreview(pageID: pageID)
+        }
     }
 
     // MARK: - 読む
@@ -240,13 +271,139 @@ public actor NoteStore {
         return build(pageID, depth: 0)
     }
 
+    // MARK: - チェック（仕様4.7・4.8.1）
+
+    /// 全文でToDoをタップしたとき。端末の本文をすぐ変え、送信待ちに入れる。
+    /// 同じブロックへの操作が続いたら最後の1件だけ残し、変える前の内容は最初のものを残す。
+    /// 元の状態に戻したら送信待ちから外す。
+    public func toggleCheck(pageID: String, blockID: String, checked: Bool) throws {
+        guard let currentJSON = try blockJSON(pageID: pageID, blockID: blockID) else { return }
+        let existing = try db.prepare("SELECT before_json FROM pending_checks WHERE block_id = ?")
+        try existing.bind(.text(blockID))
+        let before: Data = try existing.step() ? existing.blob(0) : currentJSON
+        let beforeChecked = (try? Block.decode(json: before)).flatMap(Self.checkedValue) ?? !checked
+
+        try db.transaction {
+            if beforeChecked == checked {
+                try db.prepare("DELETE FROM pending_checks WHERE block_id = ?").run(.text(blockID))
+            } else {
+                try db.prepare("""
+                INSERT INTO pending_checks (block_id, page_id, checked, before_json) VALUES (?, ?, ?, ?)
+                ON CONFLICT (block_id) DO UPDATE SET checked = excluded.checked
+                """).run(.text(blockID), .text(pageID), .int(checked ? 1 : 0), .blob(before))
+            }
+            try setLocalChecked(pageID: pageID, blockID: blockID, checked: checked)
+        }
+        try recomputePreview(pageID: pageID)
+    }
+
+    /// 送信待ち（古い順）。
+    public func pendingChecks() throws -> [PendingCheck] {
+        let statement = try db.prepare("SELECT block_id, page_id, checked, before_json FROM pending_checks ORDER BY seq")
+        var result: [PendingCheck] = []
+        while try statement.step() {
+            result.append(PendingCheck(
+                blockID: statement.text(0),
+                pageID: statement.text(1),
+                checked: statement.int(2) != 0,
+                before: statement.blob(3)
+            ))
+        }
+        return result
+    }
+
+    /// あるページで送信待ちのブロック（「送信待ち」の印に使う）。
+    public func pendingBlockIDs(pageID: String) throws -> Set<String> {
+        let statement = try db.prepare("SELECT block_id FROM pending_checks WHERE page_id = ?")
+        try statement.bind(.text(pageID))
+        var ids = Set<String>()
+        while try statement.step() { ids.insert(statement.text(0)) }
+        return ids
+    }
+
+    /// 送信待ちの1件を片付ける。
+    /// - Parameters:
+    ///   - remoteJSON: Notionの今のブロック。あれば端末の本文をこれに合わせる。
+    ///   - notice: 全文に出すお知らせ。
+    ///   - refetchPage: 本文を次の同期で取り直す（ブロックが消えていたとき）。
+    public func resolvePending(_ check: PendingCheck, remoteJSON: Data?, notice: String?, refetchPage: Bool) throws {
+        try db.transaction {
+            try db.prepare("DELETE FROM pending_checks WHERE block_id = ?").run(.text(check.blockID))
+            if let remoteJSON {
+                try db.prepare("UPDATE blocks SET json = ? WHERE page_id = ? AND id = ?")
+                    .run(.blob(remoteJSON), .text(check.pageID), .text(check.blockID))
+            }
+            if refetchPage {
+                try db.prepare("UPDATE pages SET body_edited_time = NULL WHERE id = ?").run(.text(check.pageID))
+            }
+            if let notice {
+                try db.prepare("""
+                INSERT INTO notices (page_id, message) VALUES (?, ?)
+                ON CONFLICT (page_id) DO UPDATE SET message = excluded.message
+                """).run(.text(check.pageID), .text(notice))
+            }
+        }
+        try recomputePreview(pageID: check.pageID)
+    }
+
+    public func notice(pageID: String) throws -> String? {
+        let statement = try db.prepare("SELECT message FROM notices WHERE page_id = ?")
+        try statement.bind(.text(pageID))
+        return try statement.step() ? statement.text(0) : nil
+    }
+
+    public func clearNotice(pageID: String) throws {
+        try db.prepare("DELETE FROM notices WHERE page_id = ?").run(.text(pageID))
+    }
+
+    private func blockJSON(pageID: String, blockID: String) throws -> Data? {
+        let statement = try db.prepare("SELECT json FROM blocks WHERE page_id = ? AND id = ?")
+        try statement.bind(.text(pageID), .text(blockID))
+        return try statement.step() ? statement.blob(0) : nil
+    }
+
+    private func setLocalChecked(pageID: String, blockID: String, checked: Bool) throws {
+        guard let json = try blockJSON(pageID: pageID, blockID: blockID) else { return }
+        try db.prepare("UPDATE blocks SET json = ? WHERE page_id = ? AND id = ?")
+            .run(.blob(try Self.settingChecked(json, checked)), .text(pageID), .text(blockID))
+    }
+
+    /// カードの冒頭を作り直す（チェックの状態が変わったとき）。
+    private func recomputePreview(pageID: String) throws {
+        let statement = try db.prepare("SELECT json FROM blocks WHERE page_id = ? AND parent_id = ? ORDER BY position")
+        try statement.bind(.text(pageID), .text(pageID))
+        var topLevel: [Block] = []
+        while try statement.step() {
+            if let block = try? Block.decode(json: statement.blob(0)) { topLevel.append(block) }
+        }
+        try db.prepare("UPDATE pages SET preview = ? WHERE id = ?")
+            .run(.blob(try encoder.encode(BodySummary.preview(of: topLevel))), .text(pageID))
+    }
+
+    static func checkedValue(_ block: Block) -> Bool? {
+        if case let .toDo(toDo) = block.content { return toDo.checked }
+        return nil
+    }
+
+    /// ToDoブロックのJSONの `to_do.checked` を書き換える。
+    static func settingChecked(_ json: Data, _ checked: Bool) throws -> Data {
+        guard var object = try JSONSerialization.jsonObject(with: json) as? [String: Any],
+              var toDo = object["to_do"] as? [String: Any]
+        else { return json }
+        toDo["checked"] = checked
+        object["to_do"] = toDo
+        return try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+    }
+
     // MARK: - 消す
 
     /// DBをアプリから外したとき。
     public func deleteDataSource(_ dataSourceID: String) throws {
         try db.transaction {
-            try db.prepare("DELETE FROM blocks WHERE page_id IN (SELECT id FROM pages WHERE data_source_id = ?)")
-                .run(.text(dataSourceID))
+            for table in ["blocks", "pending_checks", "notices"] {
+                try db.prepare("DELETE FROM \(table) WHERE page_id IN (SELECT id FROM pages WHERE data_source_id = ?)")
+                    .run(.text(dataSourceID))
+            }
             try db.prepare("DELETE FROM pages WHERE data_source_id = ?").run(.text(dataSourceID))
             try db.prepare("DELETE FROM data_sources WHERE id = ?").run(.text(dataSourceID))
         }
@@ -254,7 +411,10 @@ public actor NoteStore {
 
     /// 接続を解除したとき。
     public func deleteAll() throws {
-        try db.execute("DELETE FROM blocks; DELETE FROM pages; DELETE FROM data_sources;")
+        try db.execute("""
+        DELETE FROM blocks; DELETE FROM pages; DELETE FROM data_sources;
+        DELETE FROM pending_checks; DELETE FROM notices;
+        """)
     }
 }
 
