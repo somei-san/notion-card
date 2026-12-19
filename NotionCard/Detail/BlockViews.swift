@@ -1,0 +1,236 @@
+import NoteStore
+import NotionKit
+import SwiftUI
+
+/// ブロックの並び。番号付きリストの番号は、続いている間だけ数える。
+struct BlockListView: View {
+    let blocks: [StoredBlock]
+    let pageURL: URL?
+    var depth = 0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(BlockNumbering.numbers(for: blocks.map(\.block)).enumerated()), id: \.offset) { index, number in
+                BlockView(stored: blocks[index], number: number, pageURL: pageURL, depth: depth)
+            }
+        }
+    }
+}
+
+enum BlockNumbering {
+    /// 各ブロックの番号（番号付きリストでなければ nil）。
+    static func numbers(for blocks: [Block]) -> [Int?] {
+        var current = 0
+        return blocks.map { block in
+            if case .numberedListItem = block.content {
+                current += 1
+                return current
+            }
+            current = 0
+            return nil
+        }
+    }
+}
+
+/// 1ブロックと、その子ブロック（字下げ）。
+struct BlockView: View {
+    let stored: StoredBlock
+    let number: Int?
+    let pageURL: URL?
+    let depth: Int
+
+    private var block: Block { stored.block }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+            // 対応しているブロックの中の子だけ字下げして表示する（仕様4.6）
+            if !stored.children.isEmpty, block.content != .unsupported, depth < 8 {
+                BlockListView(blocks: stored.children, pageURL: pageURL, depth: depth + 1)
+                    .padding(.leading, 20)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch block.content {
+        case let .paragraph(text):
+            if text.richText.isEmpty {
+                Spacer().frame(height: 12)
+            } else {
+                rich(text.richText, size: 16)
+                    .lineSpacing(8)
+                    .padding(.bottom, 10)
+            }
+        case let .heading1(text):
+            rich(text.richText, size: 24, bold: true)
+                .padding(.top, 24).padding(.bottom, 8)
+                .accessibilityAddTraits(.isHeader)
+        case let .heading2(text):
+            rich(text.richText, size: 20, bold: true)
+                .padding(.top, 20).padding(.bottom, 8)
+                .accessibilityAddTraits(.isHeader)
+        case let .heading3(text):
+            rich(text.richText, size: 18, bold: true)
+                .padding(.top, 16).padding(.bottom, 6)
+                .accessibilityAddTraits(.isHeader)
+        case let .bulletedListItem(text):
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(depth % 2 == 0 ? "•" : "◦").foregroundStyle(Palette.sub)
+                rich(text.richText, size: 16).lineSpacing(6)
+            }
+            .padding(.bottom, 4)
+        case let .numberedListItem(text):
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(number ?? 1).")
+                    .foregroundStyle(Palette.sub)
+                    .monospacedDigit()
+                rich(text.richText, size: 16).lineSpacing(6)
+            }
+            .padding(.bottom, 4)
+        case let .toDo(toDo):
+            ToDoRow(toDo: toDo)
+        case let .quote(text):
+            HStack(spacing: 12) {
+                Rectangle().fill(Palette.sub).frame(width: 3)
+                rich(text.richText, size: 15)
+                    .lineSpacing(6)
+                    .foregroundStyle(Palette.sub)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 6)
+        case let .code(code):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code.richText.plainText)
+                    .font(.system(size: 13, design: .monospaced))
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+            }
+            .background(Palette.codeBackground, in: RoundedRectangle(cornerRadius: 10))
+            .padding(.vertical, 6)
+        case .divider:
+            Rectangle().fill(Palette.line).frame(height: 1)
+                .padding(.vertical, 18)
+        case .unsupported:
+            UnsupportedBlockView(type: block.type, pageURL: pageURL)
+        }
+    }
+
+    private func rich(_ texts: [RichText], size: CGFloat, bold: Bool = false) -> Text {
+        Text(RichTextRenderer.attributed(texts, baseSize: size, bold: bold))
+    }
+}
+
+/// ToDoの1行。M4では表示だけ（タップで切り替えるのはM5）。
+struct ToDoRow: View {
+    let toDo: Block.ToDo
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: toDo.checked ? "checkmark.square.fill" : "square")
+                .font(.system(size: 22))
+                .foregroundStyle(toDo.checked ? Palette.faint : Palette.sub)
+            Text(RichTextRenderer.attributed(toDo.richText, baseSize: 17))
+                .strikethrough(toDo.checked)
+                .foregroundStyle(toDo.checked ? Palette.faint : Palette.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(minHeight: 48)
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(Palette.line).frame(height: 1)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityValue(toDo.checked ? "完了" : "未完了")
+    }
+}
+
+/// 対応しないブロック：種類名と「Notionで開く」を書いたグレーの枠（仕様4.6）。中身を勝手に省略しない。
+struct UnsupportedBlockView: View {
+    let type: String
+    let pageURL: URL?
+
+    var body: some View {
+        let frame = HStack(spacing: 12) {
+            Image(systemName: BlockTypeName.symbol(type))
+                .font(.system(size: 20))
+                .foregroundStyle(Palette.sub)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(BlockTypeName.japanese(type))
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(Palette.text)
+                Text("このアプリでは表示できません")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.sub)
+            }
+            Spacer()
+            if pageURL != nil {
+                Text("Notionで開く")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Palette.text)
+            }
+        }
+        .padding(14)
+        .background(Palette.codeBackground, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(Palette.sub, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+        )
+        .padding(.vertical, 8)
+
+        if let pageURL {
+            Link(destination: pageURL) { frame }
+                .buttonStyle(.plain)
+        } else {
+            frame
+        }
+    }
+}
+
+/// ブロックの種類の名前（日本語）とアイコン。
+enum BlockTypeName {
+    static func japanese(_ type: String) -> String {
+        switch type {
+        case "image": return "画像"
+        case "video": return "動画"
+        case "audio": return "音声"
+        case "file": return "ファイル"
+        case "pdf": return "PDF"
+        case "bookmark": return "ブックマーク"
+        case "embed": return "埋め込み"
+        case "link_preview": return "リンクのプレビュー"
+        case "toggle": return "トグル"
+        case "callout": return "コールアウト"
+        case "table": return "表"
+        case "column_list", "column": return "段組み"
+        case "child_page": return "ページ"
+        case "child_database": return "データベース"
+        case "link_to_page": return "ページへのリンク"
+        case "synced_block": return "同期ブロック"
+        case "equation": return "数式"
+        case "table_of_contents": return "目次"
+        case "breadcrumb": return "パンくずリスト"
+        case "template": return "テンプレートボタン"
+        case "meeting_notes": return "会議メモ"
+        default: return "対応していないブロック（\(type)）"
+        }
+    }
+
+    static func symbol(_ type: String) -> String {
+        switch type {
+        case "image": return "photo"
+        case "video": return "play.rectangle"
+        case "audio": return "waveform"
+        case "file", "pdf": return "doc"
+        case "bookmark", "link_preview", "link_to_page": return "link"
+        case "embed": return "rectangle.on.rectangle"
+        case "table": return "tablecells"
+        case "child_page": return "doc.text"
+        case "child_database": return "square.grid.3x2"
+        case "equation": return "function"
+        default: return "square.dashed"
+        }
+    }
+}
