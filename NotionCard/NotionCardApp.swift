@@ -1,13 +1,65 @@
+import BackgroundTasks
 import SwiftUI
 
 @main
 struct NotionCardApp: App {
-    @State private var model = AppModel()
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var model: AppModel
+    @State private var lock: AppLock
+
+    init() {
+        let model = AppModel()
+        _model = State(initialValue: model)
+        _lock = State(initialValue: AppLock(lockedAtLaunch: model.settings.lockEnabled && model.phase != .needsToken))
+    }
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environment(model)
+                .environment(lock)
+                .preferredColorScheme(model.settings.appearance.colorScheme)
+                .overlay {
+                    if lock.isLocked { LockCover().environment(lock) }
+                }
+                .task {
+                    if lock.isLocked { await lock.unlock() }
+                }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            switch phase {
+            case .background:
+                lock.lockIfNeeded(enabled: model.settings.lockEnabled)
+                BackgroundRefresh.schedule()
+            case .active:
+                Task { await lock.unlock() }
+            default:
+                break
+            }
+        }
+        // バックグラウンド更新（仕様4.8。iOSの都合で実行時刻は保証されない）
+        .backgroundTask(.appRefresh(AppModel.backgroundRefreshID)) { [model] in
+            BackgroundRefresh.schedule()
+            await model.backgroundRefresh()
+        }
+    }
+}
+
+enum BackgroundRefresh {
+    /// 早くても1時間後に、次の更新を頼む。
+    static func schedule() {
+        let request = BGAppRefreshTaskRequest(identifier: AppModel.backgroundRefreshID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: 60 * 60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+}
+
+extension Appearance {
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: return nil
+        case .light: return .light
+        case .dark: return .dark
         }
     }
 }

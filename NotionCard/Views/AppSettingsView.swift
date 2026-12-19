@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// S6 アプリの設定。M1では、DBの一覧・追加と接続の解除だけ。外観とFace IDロックはM7。
+/// S6 アプリの設定（仕様4.4）。DBの一覧・追加、外観、Face IDロック、接続の解除。
 struct AppSettingsView: View {
     @Environment(AppModel.self) private var model
+    @Environment(AppLock.self) private var lock
     @State private var isConfirmingDisconnect = false
 
     var body: some View {
@@ -32,6 +33,28 @@ struct AppSettingsView: View {
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .listRowBackground(Color.clear)
+            }
+
+            Section("外観") {
+                Picker("外観", selection: Binding(
+                    get: { model.settings.appearance },
+                    set: { try? model.setAppearance($0) }
+                )) {
+                    ForEach(Appearance.allCases) { Text($0.label).tag($0) }
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Section {
+                Toggle("Face IDでロック", isOn: Binding(
+                    get: { model.settings.lockEnabled },
+                    set: { enabled in
+                        try? model.setLockEnabled(enabled)
+                        if !enabled { lock.disable() }
+                    }
+                ))
+            } footer: {
+                Text("オンにすると、アプリを離れたときに画面を隠し、戻るときにFace IDを求めます。")
             }
 
             Section {

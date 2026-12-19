@@ -233,6 +233,36 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(pendingAfter.isEmpty)
     }
 
+    // MARK: - 検索・バックグラウンド更新
+
+    func testSearchFindsStoredNotesOffline() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        let byBody = await model.search("スパイス", in: "ds-1")
+        XCTAssertEqual(byBody.map(\.note.title), ["カレー"])
+        XCTAssertEqual(byBody.first?.snippet, "スパイスから")
+        let none = await model.search("ハンバーグ", in: "ds-1")
+        XCTAssertTrue(none.isEmpty)
+    }
+
+    func testBackgroundRefreshSyncsAllDatabases() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+        transport.stub("POST", "/v1/data_sources/ds-1/query", json: #"{"object":"list","results":[\#(Samples.page(id: "p1", title: "カレー")),\#(Samples.page(id: "p2", title: "シチュー"))],"next_cursor":null,"has_more":false}"#)
+        transport.stub("GET", "/v1/blocks/p2/children", json: #"{"object":"list","results":[],"next_cursor":null,"has_more":false}"#)
+
+        await model.backgroundRefresh()
+
+        XCTAssertEqual(Set(model.notes.map(\.title)), ["カレー", "シチュー"])
+    }
+
     // MARK: - DBの切り替え
 
     func testSwitchingDatabaseShowsItsNotesAndRemembersIt() async throws {

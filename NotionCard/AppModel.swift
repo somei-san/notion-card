@@ -172,6 +172,16 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    func setAppearance(_ appearance: Appearance) throws {
+        settings.appearance = appearance
+        try settingsStore.save(settings)
+    }
+
+    func setLockEnabled(_ enabled: Bool) throws {
+        settings.lockEnabled = enabled
+        try settingsStore.save(settings)
+    }
+
     /// 一覧で選んでいるタグ（nil は「すべて」）。DBごとに覚える（仕様4.2）。
     func setSelectedTag(_ tag: String?, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
@@ -261,6 +271,33 @@ final class AppModel {
         if dataSourceID == currentDatabase?.dataSourceID, Date().timeIntervalSince(lastNotesReload) > 2 {
             Task { await loadNotes() }
         }
+    }
+
+    // MARK: - 検索（仕様4.10）
+
+    func search(_ query: String, in dataSourceID: String) async -> [SearchResult] {
+        (try? await noteStore.search(dataSourceID: dataSourceID, query: query)) ?? []
+    }
+
+    // MARK: - バックグラウンド更新（仕様4.8）
+
+    /// iOSに次のバックグラウンド更新を頼む（実行時刻は保証されない）。
+    nonisolated static let backgroundRefreshID = "io.github.somei-san.NotionCard.refresh"
+
+    /// バックグラウンド更新で呼ばれる。送信待ちを送り、登録したDBを順に同期する。
+    /// 時間切れでキャンセルされたら、保存し終えたところまでで止まる（次の同期で続きから）。
+    func backgroundRefresh() async {
+        guard tokenStore.hasToken else { return }
+        let engine = SyncEngine(client: client, store: noteStore)
+        for database in settings.databases {
+            if Task.isCancelled { break }
+            do {
+                try await engine.sync(dataSourceID: database.dataSourceID)
+            } catch {
+                break
+            }
+        }
+        await loadNotes()
     }
 
     // MARK: - 全文（仕様4.6）
