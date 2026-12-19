@@ -8,7 +8,7 @@ public enum PreviewLine: Codable, Equatable, Sendable {
 }
 
 /// カード一覧の1件。
-public struct NoteSummary: Identifiable, Equatable, Sendable {
+public struct NoteSummary: Identifiable, Hashable, Sendable {
     public let id: String
     public let title: String
     public let url: URL?
@@ -21,9 +21,33 @@ public struct NoteSummary: Identifiable, Equatable, Sendable {
     /// 本文を保存済みか（初回の取り込み中は false のものがある）。
     public let isBodyStored: Bool
 
+    public init(
+        id: String,
+        title: String,
+        url: URL?,
+        createdTime: Date,
+        lastEditedTime: Date,
+        multiSelects: [String: [SelectOption]],
+        preview: [PreviewLine],
+        isBodyStored: Bool
+    ) {
+        self.id = id
+        self.title = title
+        self.url = url
+        self.createdTime = createdTime
+        self.lastEditedTime = lastEditedTime
+        self.multiSelects = multiSelects
+        self.preview = preview
+        self.isBodyStored = isBodyStored
+    }
+
     /// 絞り込みに使う項目のタグ。
     public func tags(propertyID: String) -> [SelectOption] {
         multiSelects[propertyID] ?? []
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
     }
 }
 

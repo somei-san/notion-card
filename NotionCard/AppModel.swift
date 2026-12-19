@@ -26,6 +26,13 @@ final class AppModel {
     /// 最後の同期の失敗（成功したら消す）。
     private(set) var syncErrorMessage: String?
 
+    /// いま見ているDBのノート（端末に保存した分）。
+    private(set) var notes: [NoteSummary] = []
+    /// いま見ているDBのスキーマ（タグの選択肢と色）。
+    private(set) var snapshot: DataSourceSnapshot?
+    private var notesLoadedFor: String?
+    private var lastNotesReload = Date.distantPast
+
     let noteStore: NoteStore
     private let tokenStore: TokenStore
     private let settingsStore: SettingsStore
@@ -105,6 +112,8 @@ final class AppModel {
         try await noteStore.deleteAll()
         syncStatuses = [:]
         syncErrorMessage = nil
+        notes = []
+        snapshot = nil
         updatePhase()
     }
 
@@ -155,6 +164,13 @@ final class AppModel {
     func setTagProperty(_ tagProperty: TagProperty, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
         settings.databases[index].setTagProperty(tagProperty)
+        try settingsStore.save(settings)
+    }
+
+    /// 一覧で選んでいるタグ（nil は「すべて」）。DBごとに覚える（仕様4.2）。
+    func setSelectedTag(_ tag: String?, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].selectedTag = tag
         try settingsStore.save(settings)
     }
 
@@ -212,6 +228,7 @@ final class AppModel {
                 await self?.setSyncStatus(status, for: dataSourceID)
             }
             syncErrorMessage = nil
+            if dataSourceID == currentDatabase?.dataSourceID { await loadNotes() }
         } catch {
             if !Task.isCancelled && !(error is CancellationError) {
                 // 401は同期を止めて再接続を促す。保存済みの内容は読めるまま（仕様5.2）
@@ -228,6 +245,30 @@ final class AppModel {
 
     private func setSyncStatus(_ status: SyncStatus, for dataSourceID: String) {
         syncStatuses[dataSourceID] = status
+        // 取り込み中は一覧を2秒に1回だけ読み直す（1ページごとだと重い）
+        if dataSourceID == currentDatabase?.dataSourceID, Date().timeIntervalSince(lastNotesReload) > 2 {
+            Task { await loadNotes() }
+        }
+    }
+
+    // MARK: - 一覧（仕様4.1）
+
+    /// いま見ているDBのノートを端末から読む。
+    func loadNotes() async {
+        guard let id = currentDatabase?.dataSourceID else {
+            notes = []
+            snapshot = nil
+            notesLoadedFor = nil
+            return
+        }
+        lastNotesReload = Date()
+        let loaded = (try? await noteStore.notes(dataSourceID: id)) ?? []
+        let loadedSnapshot = try? await noteStore.snapshot(dataSourceID: id)
+        // 読んでいる間にDBが切り替わっていたら捨てる
+        guard id == currentDatabase?.dataSourceID else { return }
+        if notesLoadedFor != id || notes != loaded { notes = loaded }
+        if snapshot != loadedSnapshot { snapshot = loadedSnapshot }
+        notesLoadedFor = id
     }
 
     // MARK: -
