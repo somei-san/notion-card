@@ -1,0 +1,49 @@
+# 開発の手順
+
+## 必要なもの
+
+- Xcode 16 以上（iOS 17 以上が対象）
+- [XcodeGen](https://github.com/yonaskolb/XcodeGen)：`brew install xcodegen`
+
+## 動かす
+
+```sh
+xcodegen generate          # project.yml から NotionCard.xcodeproj を作る
+open NotionCard.xcodeproj
+```
+
+- `.xcodeproj` はコミットしない。ターゲットや設定を変えるときは `project.yml` を直して作り直す。
+- 実機で動かすときは、Xcode の「Signing & Capabilities」で自分のチームを選ぶ。
+
+## 構成
+
+| 場所 | 中身 |
+|---|---|
+| `NotionCard/` | iPhoneアプリ（SwiftUI）。画面と、端末に保存する層 |
+| `NotionCardTests/` | アプリのテスト |
+| `Packages/NotionKit/` | Notion APIのクライアント（Swift Package）。UIに依存しないので Mac で `swift test` できる |
+
+### NotionKit
+
+- `NotionClient`：APIの呼び出し。`Authorization` と `Notion-Version` を付け、間隔を空けて送る（平均3回/秒）。429は `Retry-After` だけ待って送り直す。401は `NotionError.unauthorized`。
+- `NotionTokenProvider`：トークンを持つ層。M1でKeychainの実装を足す。OAuthに切り替えるときもここを差し替える（仕様5.1）。
+- `HTTPTransport`：通信の差し替え口。テストではモックを使う。
+- `Models/`：ページ、データソース、ブロック、リッチテキスト。ブロックは仕様4.6の「最初に対応」だけ中身を読み、ほかは `.unsupported`。
+
+## テスト
+
+```sh
+swift test --package-path Packages/NotionKit   # NotionKit だけ（速い）
+xcodebuild test -project NotionCard.xcodeproj -scheme NotionCard \
+  -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO
+```
+
+CI（GitHub Actions）はPRごとに両方を実行する。
+
+## Notion APIのバージョン
+
+- `Notion-Version: 2026-03-11` を使う（`NotionClient.defaultVersion`）。
+- 2025-09-03 から、DBは「データソース」の入れ物になった。ページを読むのは `POST /v1/data_sources/{id}/query`、スキーマは `GET /v1/data_sources/{id}`。DBの追加画面では `POST /v1/search` でデータソースを探す。
+- 2026-03-11 で `archived` は `in_trash` に変わった（古い形も読めるようにしてある）。
+- 2026-12-01 はクエリの結果がタイトルしか返さなくなる（`filter_properties` で項目を指定する）。上げるときは同期の実装で項目を指定してから。
+- 参考：[Changes by version](https://developers.notion.com/reference/changes-by-version)

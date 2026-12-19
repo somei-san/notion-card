@@ -1,0 +1,24 @@
+{
+  "object": "data_source",
+  "id": "ds-1",
+  "title": [
+    { "type": "text", "text": { "content": "ノート", "link": null }, "annotations": { "bold": false, "italic": false, "strikethrough": false, "underline": false, "code": false, "color": "default" }, "plain_text": "ノート", "href": null }
+  ],
+  "url": "https://www.notion.so/ds-1",
+  "properties": {
+    "名前": { "id": "title", "name": "名前", "type": "title", "title": {} },
+    "タグ": {
+      "id": "t1",
+      "name": "タグ",
+      "type": "multi_select",
+      "multi_select": { "options": [ { "id": "o1", "name": "料理", "color": "orange" }, { "id": "o2", "name": "筋トレ", "color": "red" } ] }
+    },
+    "場所": {
+      "id": "t2",
+      "name": "場所",
+      "type": "multi_select",
+      "multi_select": { "options": [] }
+    },
+    "状態": { "id": "s1", "name": "状態", "type": "status", "status": { "options": [], "groups": [] } }
+  }
+}

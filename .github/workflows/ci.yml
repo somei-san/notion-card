@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  notionkit:
+    name: NotionKit（swift test）
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swiftのバージョン
+        run: swift --version
+      - name: テスト
+        run: swift test --package-path Packages/NotionKit
+
+  app:
+    name: アプリ（ビルドとテスト）
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: XcodeGen を入れる
+        run: brew install xcodegen
+      - name: Xcodeプロジェクトを作る
+        run: xcodegen generate
+      - name: テストに使うシミュレーターを選ぶ
+        id: sim
+        run: |
+          UDID=$(xcrun simctl list devices available --json \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
+          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      - name: ビルドとテスト
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project NotionCard.xcodeproj \
+            -scheme NotionCard \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tail -n 80
