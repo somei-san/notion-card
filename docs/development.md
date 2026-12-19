@@ -13,7 +13,24 @@ open NotionCard.xcodeproj
 ```
 
 - `.xcodeproj` はコミットしない。ターゲットや設定を変えるときは `project.yml` を直して作り直す。
-- 実機で動かすときは、Xcode の「Signing & Capabilities」で自分のチームを選ぶ。
+- 実機で動かすときは、下の「iPhoneに入れる」を見る。
+
+## iPhoneに入れる（無料のApple Account）
+
+Apple Developer Program に入らなくても、Xcode から自分のiPhoneに直接入れられる。
+
+1. Xcode の Settings → Accounts で Apple Account を追加する（「Personal Team」ができる）。
+2. iPhone をケーブルでつなぎ、iPhone の 設定 → プライバシーとセキュリティ → デベロッパモード をオンにする（再起動あり）。
+3. チームIDを調べる：Xcode で一度プロジェクトを開き、Signing & Capabilities の Team で Personal Team を選ぶと、ビルド設定の `DEVELOPMENT_TEAM` に10文字のIDが入る。
+4. `NOTION_CARD_TEAM=チームID xcodegen generate` で作り直す（以後、作り直してもチームが消えない）。
+5. 実行先に自分のiPhoneを選んで実行（⌘R）。初回は iPhone の 設定 → 一般 → VPNとデバイス管理 で自分の開発元を「信頼」する。
+6. バンドルIDが使われていると言われたら、`project.yml` の `PRODUCT_BUNDLE_IDENTIFIER` を自分だけの名前に変える。
+
+無料アカウントの制限：
+
+- 入れたアプリは7日で起動できなくなる。もう一度 Xcode から実行すれば直る（端末の保存データとKeychainのトークンは残る）。
+- 同時に入れられる自作アプリは3つまで。
+- このアプリが使う機能（Keychain、Face ID、バックグラウンド更新、ネットワーク）は無料アカウントでも使える。プッシュ通知やiCloudは使っていない。
 
 ## 構成
 
