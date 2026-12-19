@@ -21,10 +21,30 @@ public struct NotionDatabase: Decodable, Equatable, Sendable {
 
 /// DBの中身（ページの集まり）とそのスキーマ。
 public struct DataSource: Decodable, Equatable, Sendable {
+    /// 親（データソースを入れているDB）。
+    public struct Parent: Decodable, Equatable, Sendable {
+        public let type: String
+        public let databaseId: String?
+
+        enum CodingKeys: String, CodingKey {
+            case type
+            case databaseId = "database_id"
+        }
+    }
+
     public let id: String
     public let title: [RichText]
     public let properties: [String: PropertySchema]
     public let url: String?
+    public let parent: Parent?
+
+    /// Notionで開くURL。DBのページ（`https://www.notion.so/<DBのID>`）を優先する。
+    public var notionURL: URL? {
+        if let databaseId = parent?.databaseId {
+            return URL(string: "https://www.notion.so/\(databaseId.replacingOccurrences(of: "-", with: ""))")
+        }
+        return url.flatMap(URL.init(string:))
+    }
 
     /// マルチセレクト型の項目（「絞り込みに使う項目」の候補）。名前順。
     public var multiSelectProperties: [PropertySchema] {

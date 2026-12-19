@@ -23,6 +23,13 @@ open NotionCard.xcodeproj
 | `NotionCardTests/` | アプリのテスト |
 | `Packages/NotionKit/` | Notion APIのクライアント（Swift Package）。UIに依存しないので Mac で `swift test` できる |
 
+### アプリ（NotionCard/）
+
+- `AppModel`：アプリ全体の状態。`phase` で、初回の接続（S8）→ DBの追加（S7）→ 一覧（S1）を切り替える。
+- `Auth/TokenStore.swift`：トークンをKeychainに保存（`AfterFirstUnlockThisDeviceOnly`）。接続時は `users/me` で確かめてから保存する。
+- `Settings/AppSettings.swift`：登録したDBと、DBごとの「絞り込みに使う項目」。Application Support の JSON に、データ保護をかけて保存する（トークンは入れない）。
+- `Views/`：画面。名前は screens.md の画面IDに対応（ConnectView = S8、AddDatabaseView = S7、DatabaseSettingsView = S9 など）。
+
 ### NotionKit
 
 - `NotionClient`：APIの呼び出し。`Authorization` と `Notion-Version` を付け、間隔を空けて送る（平均3回/秒）。429は `Retry-After` だけ待って送り直す。401は `NotionError.unauthorized`。
