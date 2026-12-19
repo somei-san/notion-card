@@ -36,7 +36,7 @@ struct AppSettingsView: View {
             titleVisibility: .visible
         ) {
             Button("接続を解除", role: .destructive) {
-                try? model.disconnect()
+                Task { try? await model.disconnect() }
             }
         }
     }

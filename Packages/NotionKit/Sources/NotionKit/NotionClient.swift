@@ -104,6 +104,38 @@ public final class NotionClient: Sendable {
         return try await send(Endpoint(method: "GET", path: "blocks/\(blockID)/children", query: query))
     }
 
+    /// `blockChildren` と同じだが、各ブロックの元のJSONも返す。
+    /// 端末にはJSONのまま保存し、後で対応するブロックを増やしたとき（M8）に取り直さなくて済むようにする。
+    public func blockChildrenRaw(
+        blockID: String,
+        startCursor: String? = nil,
+        pageSize: Int = 100
+    ) async throws -> RawBlockList {
+        var query = [URLQueryItem(name: "page_size", value: String(pageSize))]
+        if let startCursor {
+            query.append(URLQueryItem(name: "start_cursor", value: startCursor))
+        }
+        let data = try await sendData(Endpoint(method: "GET", path: "blocks/\(blockID)/children", query: query))
+        do {
+            guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let results = object["results"] as? [[String: Any]]
+            else { throw NotionError.decoding("results がありません") }
+            let blocks = try results.map { result in
+                let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys])
+                return RawBlock(block: try Block.decode(json: json), json: json)
+            }
+            return RawBlockList(
+                results: blocks,
+                nextCursor: object["next_cursor"] as? String,
+                hasMore: object["has_more"] as? Bool ?? false
+            )
+        } catch let error as NotionError {
+            throw error
+        } catch {
+            throw NotionError.decoding(String(describing: error))
+        }
+    }
+
     /// ToDoブロックのチェックを切り替える。`PATCH /v1/blocks/{id}`
     public func setToDoChecked(blockID: String, checked: Bool) async throws -> Block {
         let body = ToDoUpdateBody(toDo: .init(checked: checked))
@@ -144,6 +176,10 @@ public final class NotionClient: Sendable {
     }
 
     private func send<Response: Decodable>(_ endpoint: Endpoint) async throws -> Response {
+        try decode(Response.self, from: try await sendData(endpoint))
+    }
+
+    private func sendData(_ endpoint: Endpoint) async throws -> Data {
         let token = try await tokenProvider.token()
         let request = try makeRequest(endpoint, token: token)
 
@@ -154,7 +190,7 @@ public final class NotionClient: Sendable {
 
             switch response.statusCode {
             case 200..<300:
-                return try decode(Response.self, from: data)
+                return data
             case 401:
                 throw NotionError.unauthorized
             case 429:
@@ -184,6 +220,20 @@ public final class NotionClient: Sendable {
     private func encode<T: Encodable>(_ value: T) throws -> Data {
         try NotionJSON.encoder.encode(value)
     }
+}
+
+// MARK: - Raw blocks
+
+public struct RawBlock: Sendable {
+    public let block: Block
+    /// Notionが返した1ブロック分のJSON。
+    public let json: Data
+}
+
+public struct RawBlockList: Sendable {
+    public let results: [RawBlock]
+    public let nextCursor: String?
+    public let hasMore: Bool
 }
 
 // MARK: - Request bodies

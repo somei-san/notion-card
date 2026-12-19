@@ -23,6 +23,9 @@ targets:
       - NotionCard
     dependencies:
       - package: NotionKit
+        product: NotionKit
+      - package: NotionKit
+        product: NoteStore
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: io.github.somei-san.NotionCard

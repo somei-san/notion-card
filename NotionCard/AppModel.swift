@@ -1,4 +1,5 @@
 import Foundation
+import NoteStore
 import NotionKit
 import Observation
 
@@ -18,23 +19,54 @@ final class AppModel {
     private(set) var phase: Phase = .needsToken
     private(set) var settings: AppSettings
 
+    /// DBごとの同期の進み具合。
+    private(set) var syncStatuses: [String: SyncStatus] = [:]
+    /// 同期中のDB。
+    private(set) var syncingDataSourceID: String?
+    /// 最後の同期の失敗（成功したら消す）。
+    private(set) var syncErrorMessage: String?
+
+    let noteStore: NoteStore
     private let tokenStore: TokenStore
     private let settingsStore: SettingsStore
     private let makeClient: (NotionTokenProvider) -> NotionClient
+    /// 同期で使うクライアント。リクエストの間隔を守るため1つを使い回す。
+    private let client: NotionClient
+    private var syncTask: Task<Void, Never>?
 
     init(
         tokenStore: TokenStore = KeychainTokenStore(),
         settingsStore: SettingsStore = FileSettingsStore.default(),
+        noteStore: NoteStore = AppModel.openDefaultNoteStore(),
         makeClient: @escaping (NotionTokenProvider) -> NotionClient = { NotionClient(tokenProvider: $0) }
     ) {
         self.tokenStore = tokenStore
         self.settingsStore = settingsStore
+        self.noteStore = noteStore
         self.makeClient = makeClient
+        client = makeClient(tokenStore)
         settings = settingsStore.load()
         updatePhase()
     }
 
-    private var client: NotionClient { makeClient(tokenStore) }
+    /// Application Support/Notes/notes.sqlite。フォルダーにデータ保護をかける（仕様5.2）。
+    nonisolated static func openDefaultNoteStore() -> NoteStore {
+        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Notes", isDirectory: true)
+        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        #if os(iOS)
+        try? FileManager.default.setAttributes(
+            [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication],
+            ofItemAtPath: directory.path
+        )
+        #endif
+        if let store = try? NoteStore(url: directory.appendingPathComponent("notes.sqlite")) {
+            return store
+        }
+        // 開けなかったときは一時フォルダーで動かす（次の起動でまた試す）
+        let fallback = FileManager.default.temporaryDirectory.appendingPathComponent("notes-\(UUID().uuidString).sqlite")
+        return try! NoteStore(url: fallback)
+    }
 
     var currentDatabase: RegisteredDatabase? {
         settings.databases.first { $0.dataSourceID == settings.currentDataSourceID }
@@ -65,10 +97,14 @@ final class AppModel {
     }
 
     /// 接続を解除：トークンと端末の保存データをすべて消す（仕様5.2）。
-    func disconnect() throws {
+    func disconnect() async throws {
+        cancelSync()
         try tokenStore.delete()
         settings = AppSettings()
         try settingsStore.save(settings)
+        try await noteStore.deleteAll()
+        syncStatuses = [:]
+        syncErrorMessage = nil
         updatePhase()
     }
 
@@ -106,6 +142,8 @@ final class AppModel {
         }
         settings.currentDataSourceID = database.dataSourceID
         try settingsStore.save(settings)
+        // 追加したらすぐ取り込みを始める（新しい順に、裏で進む）
+        startSync(dataSourceID: database.dataSourceID)
         return database
     }
 
@@ -125,13 +163,71 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
-    func removeDatabase(_ dataSourceID: String) throws {
+    func removeDatabase(_ dataSourceID: String) async throws {
+        if syncingDataSourceID == dataSourceID { cancelSync() }
         settings.databases.removeAll { $0.dataSourceID == dataSourceID }
         if settings.currentDataSourceID == dataSourceID {
             settings.currentDataSourceID = settings.databases.first?.dataSourceID
         }
         try settingsStore.save(settings)
+        try await noteStore.deleteDataSource(dataSourceID)
+        syncStatuses[dataSourceID] = nil
         updatePhase()
+    }
+
+    // MARK: - 同期（仕様4.8）
+
+    /// 裏で同期を始める。同じDBを同期中なら何もしない。別のDBを同期中なら止めて切り替える。
+    func startSync(dataSourceID: String? = nil) {
+        guard let id = dataSourceID ?? currentDatabase?.dataSourceID else { return }
+        if syncingDataSourceID == id, syncTask != nil { return }
+        cancelSync()
+        syncingDataSourceID = id
+        syncTask = Task { [weak self] in
+            await self?.performSync(dataSourceID: id)
+        }
+    }
+
+    /// 同期が終わるまで待つ（下に引いて同期するとき、テスト）。
+    func syncNow(dataSourceID: String? = nil) async {
+        startSync(dataSourceID: dataSourceID)
+        await syncTask?.value
+    }
+
+    func cancelSync() {
+        syncTask?.cancel()
+        syncTask = nil
+        syncingDataSourceID = nil
+    }
+
+    /// 保存済みの件数などを読み直す。
+    func refreshSyncStatus(dataSourceID: String) async {
+        syncStatuses[dataSourceID] = (try? await noteStore.status(dataSourceID: dataSourceID)) ?? .empty
+    }
+
+    private func performSync(dataSourceID: String) async {
+        let engine = SyncEngine(client: client, store: noteStore)
+        do {
+            try await engine.sync(dataSourceID: dataSourceID) { [weak self] status in
+                await self?.setSyncStatus(status, for: dataSourceID)
+            }
+            syncErrorMessage = nil
+        } catch {
+            if !Task.isCancelled && !(error is CancellationError) {
+                // 401は同期を止めて再接続を促す。保存済みの内容は読めるまま（仕様5.2）
+                syncErrorMessage = (error as? NotionError) == .unauthorized
+                    ? "Notionとの接続が切れました。アプリの設定から接続し直してください。"
+                    : error.localizedDescription
+            }
+        }
+        if !Task.isCancelled {
+            syncTask = nil
+            syncingDataSourceID = nil
+        }
+    }
+
+    private func setSyncStatus(_ status: SyncStatus, for dataSourceID: String) {
+        syncStatuses[dataSourceID] = status
     }
 
     // MARK: -

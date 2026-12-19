@@ -54,8 +54,8 @@ public struct DataSource: Decodable, Equatable, Sendable {
     }
 }
 
-public struct PropertySchema: Decodable, Equatable, Sendable {
-    public struct Options: Decodable, Equatable, Sendable {
+public struct PropertySchema: Codable, Equatable, Sendable {
+    public struct Options: Codable, Equatable, Sendable {
         public let options: [SelectOption]
     }
 
@@ -70,8 +70,14 @@ public struct PropertySchema: Decodable, Equatable, Sendable {
     }
 }
 
-public struct SelectOption: Decodable, Equatable, Hashable, Sendable {
+public struct SelectOption: Codable, Equatable, Hashable, Sendable {
     public let id: String?
     public let name: String
     public let color: NotionColor
+
+    public init(id: String?, name: String, color: NotionColor) {
+        self.id = id
+        self.name = name
+        self.color = color
+    }
 }

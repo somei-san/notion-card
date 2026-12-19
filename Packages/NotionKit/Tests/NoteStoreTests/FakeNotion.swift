@@ -1,0 +1,171 @@
+import Foundation
+import NotionKit
+
+/// テスト用の小さなNotion。データソース1つ、ページと本文を持ち、APIの形で答える。
+final class FakeNotion: HTTPTransport, @unchecked Sendable {
+    struct Page {
+        var id: String
+        var title: String
+        var lastEdited: String
+        var tags: [String] = []
+        var inTrash = false
+    }
+
+    struct FakeBlock {
+        var id: String
+        var type: String
+        var text: String = ""
+        var checked = false
+        var children: [FakeBlock] = []
+    }
+
+    private let lock = NSLock()
+    private var _pages: [Page] = []
+    private var _bodies: [String: [FakeBlock]] = [:]
+    private var _requests: [String] = []
+    /// 1回で返す件数（ページ送りを試すため小さくできる）。
+    var pageSize = 100
+
+    var pages: [Page] {
+        get { lock.withLock { _pages } }
+        set { lock.withLock { _pages = newValue } }
+    }
+
+    func setBody(_ pageID: String, _ blocks: [FakeBlock]) {
+        lock.withLock { _bodies[pageID] = blocks }
+    }
+
+    /// 受けたリクエスト（"GET /v1/blocks/p1/children" など）。
+    var requests: [String] { lock.withLock { _requests } }
+
+    func resetRequests() { lock.withLock { _requests = [] } }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let url = request.url!
+        let components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        let path = components.path
+        let method = request.httpMethod ?? "GET"
+        lock.withLock { _requests.append("\(method) \(path)") }
+
+        let body: Any
+        if method == "GET", path == "/v1/data_sources/ds-1" {
+            body = dataSourceJSON()
+        } else if method == "POST", path == "/v1/data_sources/ds-1/query" {
+            let json = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
+            body = queryJSON(cursor: json?["start_cursor"] as? String)
+        } else if method == "GET", path.hasPrefix("/v1/blocks/"), path.hasSuffix("/children") {
+            let id = path.dropFirst("/v1/blocks/".count).dropLast("/children".count)
+            let cursor = components.queryItems?.first { $0.name == "start_cursor" }?.value
+            body = childrenJSON(of: String(id), cursor: cursor)
+        } else {
+            let error: [String: Any] = ["object": "error", "status": 404, "code": "object_not_found", "message": path]
+            return (try JSONSerialization.data(withJSONObject: error), response(url, 404))
+        }
+        return (try JSONSerialization.data(withJSONObject: body), response(url, 200))
+    }
+
+    private func response(_ url: URL, _ status: Int) -> HTTPURLResponse {
+        HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    }
+
+    // MARK: - JSON
+
+    static func richText(_ text: String) -> [[String: Any]] {
+        [[
+            "type": "text",
+            "plain_text": text,
+            "href": NSNull(),
+            "annotations": ["bold": false, "italic": false, "strikethrough": false, "underline": false, "code": false, "color": "default"] as [String: Any],
+        ]]
+    }
+
+    private func dataSourceJSON() -> [String: Any] {
+        [
+            "object": "data_source",
+            "id": "ds-1",
+            "title": Self.richText("ノート"),
+            "parent": ["type": "database_id", "database_id": "db-1"],
+            "properties": [
+                "名前": ["id": "title", "name": "名前", "type": "title", "title": [:] as [String: Any]] as [String: Any],
+                "タグ": [
+                    "id": "tag", "name": "タグ", "type": "multi_select",
+                    "multi_select": ["options": [
+                        ["id": "o1", "name": "料理", "color": "orange"],
+                        ["id": "o2", "name": "買い物", "color": "green"],
+                    ]],
+                ] as [String: Any],
+            ] as [String: Any],
+        ]
+    }
+
+    private func pageJSON(_ page: Page) -> [String: Any] {
+        [
+            "object": "page",
+            "id": page.id,
+            "created_time": "2026-12-01T00:00:00.000Z",
+            "last_edited_time": page.lastEdited,
+            "in_trash": page.inTrash,
+            "url": "https://www.notion.so/\(page.id)",
+            "properties": [
+                "名前": ["id": "title", "type": "title", "title": Self.richText(page.title)] as [String: Any],
+                "タグ": ["id": "tag", "type": "multi_select", "multi_select": page.tags.map { ["name": $0, "color": "green"] }] as [String: Any],
+            ] as [String: Any],
+        ]
+    }
+
+    private func paginate<T>(_ items: [T], cursor: String?) -> (items: [T], next: String?) {
+        let start = cursor.flatMap { Int($0) } ?? 0
+        let end = min(start + pageSize, items.count)
+        let next = end < items.count ? String(end) : nil
+        return (Array(items[start..<end]), next)
+    }
+
+    private func queryJSON(cursor: String?) -> [String: Any] {
+        let (items, next) = paginate(pages, cursor: cursor)
+        return ["object": "list", "results": items.map(pageJSON), "next_cursor": next.map { $0 as Any } ?? NSNull(), "has_more": next != nil]
+    }
+
+    private func findChildren(of id: String) -> [FakeBlock] {
+        let bodies = lock.withLock { _bodies }
+        if let top = bodies[id] { return top }
+        func search(_ blocks: [FakeBlock]) -> [FakeBlock]? {
+            for block in blocks {
+                if block.id == id { return block.children }
+                if let found = search(block.children) { return found }
+            }
+            return nil
+        }
+        for blocks in bodies.values {
+            if let found = search(blocks) { return found }
+        }
+        return []
+    }
+
+    private func blockJSON(_ block: FakeBlock) -> [String: Any] {
+        var json: [String: Any] = [
+            "object": "block",
+            "id": block.id,
+            "type": block.type,
+            "has_children": !block.children.isEmpty,
+            "created_time": "2026-12-01T00:00:00.000Z",
+            "last_edited_time": "2026-12-01T00:00:00.000Z",
+            "in_trash": false,
+        ]
+        switch block.type {
+        case "to_do":
+            json["to_do"] = ["rich_text": Self.richText(block.text), "checked": block.checked, "color": "default"] as [String: Any]
+        case "divider":
+            json["divider"] = [:] as [String: Any]
+        case "child_page":
+            json["child_page"] = ["title": block.text]
+        default:
+            json[block.type] = ["rich_text": Self.richText(block.text), "color": "default"] as [String: Any]
+        }
+        return json
+    }
+
+    private func childrenJSON(of id: String, cursor: String?) -> [String: Any] {
+        let (items, next) = paginate(findChildren(of: id), cursor: cursor)
+        return ["object": "list", "results": items.map(blockJSON), "next_cursor": next.map { $0 as Any } ?? NSNull(), "has_more": next != nil]
+    }
+}

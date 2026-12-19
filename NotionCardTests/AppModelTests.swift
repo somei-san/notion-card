@@ -1,3 +1,4 @@
+import NoteStore
 import NotionKit
 import XCTest
 @testable import NotionCard
@@ -7,16 +8,24 @@ final class AppModelTests: XCTestCase {
     private var transport: StubTransport!
     private var tokenStore: InMemoryTokenStore!
     private var settingsStore: InMemorySettingsStore!
+    private var noteStore: NoteStore!
+    private var directory: URL!
 
     override func setUp() async throws {
         transport = StubTransport()
         tokenStore = InMemoryTokenStore()
         settingsStore = InMemorySettingsStore()
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        noteStore = try NoteStore(url: directory.appendingPathComponent("notes.sqlite"))
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: directory)
     }
 
     private func makeModel() -> AppModel {
         let transport = transport!
-        return AppModel(tokenStore: tokenStore, settingsStore: settingsStore) { provider in
+        return AppModel(tokenStore: tokenStore, settingsStore: settingsStore, noteStore: noteStore) { provider in
             NotionClient(
                 tokenProvider: provider,
                 transport: transport,
@@ -140,6 +149,50 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(results.map(\.id), ["ds-1"])
     }
 
+    // MARK: - 同期
+
+    private func stubNotesDatabase() {
+        transport.stub("GET", "/v1/data_sources/ds-1", json: Samples.dataSource(
+            id: "ds-1", title: "ノート",
+            multiSelects: [Samples.multiSelect(id: "tag", name: "タグ", options: ["料理"])]
+        ))
+        transport.stub("POST", "/v1/data_sources/ds-1/query", json: #"{"object":"list","results":[\#(Samples.page(id: "p1", title: "カレー"))],"next_cursor":null,"has_more":false}"#)
+        transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.paragraph(id: "b1", text: "スパイスから"))],"next_cursor":null,"has_more":false}"#)
+    }
+
+    func testSyncStoresNotesAndUpdatesStatus() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+
+        await model.syncNow(dataSourceID: "ds-1")
+
+        XCTAssertNil(model.syncErrorMessage)
+        XCTAssertNil(model.syncingDataSourceID)
+        XCTAssertEqual(model.syncStatuses["ds-1"]?.storedCount, 1)
+        XCTAssertEqual(model.syncStatuses["ds-1"]?.totalCount, 1)
+        let notes = try await noteStore.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.map(\.title), ["カレー"])
+        XCTAssertEqual(notes.first?.preview, [.text("スパイスから")])
+    }
+
+    func testUnauthorizedSyncAsksToReconnect() async throws {
+        try tokenStore.save("ntn_revoked")
+        stubNotesDatabase()
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        transport.stub("GET", "/v1/data_sources/ds-1", status: 401,
+                       json: #"{"object":"error","status":401,"code":"unauthorized","message":"invalid"}"#)
+        await model.syncNow(dataSourceID: "ds-1")
+
+        XCTAssertEqual(model.syncErrorMessage, "Notionとの接続が切れました。アプリの設定から接続し直してください。")
+        let notes = try await noteStore.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.count, 1, "保存済みの内容は残る")
+    }
+
     // MARK: - 外す・接続の解除
 
     func testRemovingLastDatabaseGoesBackToAdd() async throws {
@@ -149,10 +202,12 @@ final class AppModelTests: XCTestCase {
         try await model.addDatabase(dataSourceID: "ds-1")
         model.finishSetup()
 
-        try model.removeDatabase("ds-1")
+        try await model.removeDatabase("ds-1")
 
         XCTAssertTrue(model.settings.databases.isEmpty)
         XCTAssertEqual(model.phase, .needsDatabase)
+        let notes = try await noteStore.notes(dataSourceID: "ds-1")
+        XCTAssertTrue(notes.isEmpty, "保存した内容も消す")
     }
 
     func testDisconnectClearsTokenAndSettings() async throws {
@@ -161,7 +216,7 @@ final class AppModelTests: XCTestCase {
         let model = makeModel()
         try await model.addDatabase(dataSourceID: "ds-1")
 
-        try model.disconnect()
+        try await model.disconnect()
 
         XCTAssertNil(try tokenStore.read())
         XCTAssertEqual(settingsStore.settings, AppSettings())

@@ -34,6 +34,15 @@ public struct NotionPage: Decodable, Equatable, Sendable {
         properties.values.first { $0.type == "title" }?.title?.plainText ?? ""
     }
 
+    /// マルチセレクト型の値を、項目のIDごとに。端末に保存して、絞り込みに使う項目を変えても同期し直さずに済むようにする。
+    public var multiSelectsByPropertyID: [String: [SelectOption]] {
+        var result: [String: [SelectOption]] = [:]
+        for value in properties.values where value.type == "multi_select" {
+            result[value.id] = value.multiSelect ?? []
+        }
+        return result
+    }
+
     /// 指定した項目（名前）のマルチセレクトの値。
     public func multiSelect(named name: String) -> [SelectOption] {
         properties[name]?.multiSelect ?? []
