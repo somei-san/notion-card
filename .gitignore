@@ -1,0 +1,21 @@
+# XcodeGen で作るので入れない
+*.xcodeproj
+*.xcworkspace
+
+# Xcode
+xcuserdata/
+DerivedData/
+build/
+*.xcresult
+
+# SwiftPM
+.build/
+.swiftpm/
+Package.resolved
+
+# macOS
+.DS_Store
+
+# 秘密情報（トークンはKeychainだけに置く）
+*.env
+Secrets.xcconfig
