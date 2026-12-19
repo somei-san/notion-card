@@ -7,7 +7,7 @@ import NotionKit
 /// - blocks：本文のブロックを、Notionが返したJSONのまま保存（親と順番つき）
 /// - data_sources：タグのチップと色を出すためのスキーマ
 public actor NoteStore {
-    static let schemaVersion = 3
+    static let schemaVersion = 4
 
     private let db: SQLiteConnection
     private let encoder = JSONEncoder()
@@ -29,7 +29,43 @@ public actor NoteStore {
         if version < 1 { try migrateToV1(db) }
         if version < 2 { try migrateToV2(db) }
         if version < 3 { try migrateToV3(db) }
+        if version < 4 { try migrateToV4(db) }
         try db.execute("PRAGMA user_version = \(schemaVersion)")
+    }
+
+    /// M8でトグル・コールアウト・表・画像を読めるようにした。
+    /// 本文はJSONのまま保存してあるので、取り直さずにカードの冒頭と検索用の文字列だけ作り直す。
+    private static func migrateToV4(_ db: SQLiteConnection) throws {
+        let pages = try db.prepare("SELECT id FROM pages WHERE body_edited_time IS NOT NULL")
+        var ids: [String] = []
+        while try pages.step() { ids.append(pages.text(0)) }
+        guard !ids.isEmpty else { return }
+
+        let blocks = try db.prepare("SELECT parent_id, json FROM blocks WHERE page_id = ? ORDER BY position")
+        let update = try db.prepare("UPDATE pages SET preview = ?, body_text = ? WHERE id = ?")
+        let encoder = JSONEncoder()
+        try db.transaction {
+            for id in ids {
+                try blocks.bind(.text(id))
+                var topLevel: [Block] = []
+                var all: [Block] = []
+                while try blocks.step() {
+                    guard let block = try? Block.decode(json: blocks.blob(1)) else { continue }
+                    all.append(block)
+                    if blocks.text(0) == id { topLevel.append(block) }
+                }
+                try update.run(
+                    .blob(try encoder.encode(BodySummary.preview(of: topLevel))),
+                    .text(BodySummary.searchText(of: all)),
+                    .text(id)
+                )
+            }
+            // 検索の索引も作り直す
+            try db.execute("""
+            DELETE FROM notes_fts;
+            INSERT INTO notes_fts (rowid, title, body) SELECT rowid, title, COALESCE(body_text, '') FROM pages;
+            """)
+        }
     }
 
     /// 検索用の全文索引（M7）。trigramで日本語も部分一致で探せる。行は pages の rowid とそろえる。
@@ -245,6 +281,14 @@ public actor NoteStore {
     }
 
     // MARK: - 読む
+
+    /// 端末にあるすべてのページのID（保存した画像の片付けに使う）。
+    public func allPageIDs() throws -> Set<String> {
+        let statement = try db.prepare("SELECT id FROM pages")
+        var ids: Set<String> = []
+        while try statement.step() { ids.insert(statement.text(0)) }
+        return ids
+    }
 
     /// カード一覧。最終更新の新しい順。
     public func notes(dataSourceID: String) throws -> [NoteSummary] {

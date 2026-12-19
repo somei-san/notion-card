@@ -9,7 +9,7 @@ public struct Block: Decodable, Equatable, Sendable {
     public let inTrash: Bool
     public let content: Content
 
-    /// 仕様4.6の「最初に対応」するブロック。それ以外は `.unsupported`（グレーの枠で表示）。
+    /// 仕様4.6の「最初に対応」するブロックと、M8で足したブロック。それ以外は `.unsupported`（グレーの枠で表示）。
     public enum Content: Equatable, Sendable {
         case paragraph(TextBlock)
         case heading1(TextBlock)
@@ -21,16 +21,134 @@ public struct Block: Decodable, Equatable, Sendable {
         case quote(TextBlock)
         case code(Code)
         case divider
+        // M8
+        case toggle(TextBlock)
+        case callout(Callout)
+        case table(Table)
+        case tableRow(TableRow)
+        case image(Image)
         case unsupported
     }
 
     public struct TextBlock: Decodable, Equatable, Sendable {
         public let richText: [RichText]
         public let color: NotionColor?
+        /// 見出しのトグル（見出しの下に子ブロックをしまえる）。見出し以外は false。
+        public let isToggleable: Bool
 
         enum CodingKeys: String, CodingKey {
             case color
             case richText = "rich_text"
+            case isToggleable = "is_toggleable"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            richText = try c.decode([RichText].self, forKey: .richText)
+            color = try c.decodeIfPresent(NotionColor.self, forKey: .color)
+            isToggleable = try c.decodeIfPresent(Bool.self, forKey: .isToggleable) ?? false
+        }
+    }
+
+    /// コールアウト：アイコン（絵文字）と背景色つきの囲み。
+    public struct Callout: Decodable, Equatable, Sendable {
+        public let richText: [RichText]
+        public let color: NotionColor?
+        /// 絵文字のアイコン。画像のアイコンや無いときは nil。
+        public let emoji: String?
+
+        enum CodingKeys: String, CodingKey {
+            case color, icon
+            case richText = "rich_text"
+        }
+
+        private struct Icon: Decodable {
+            let type: String
+            let emoji: String?
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            richText = try c.decodeIfPresent([RichText].self, forKey: .richText) ?? []
+            color = try c.decodeIfPresent(NotionColor.self, forKey: .color)
+            let icon = try? c.decodeIfPresent(Icon.self, forKey: .icon)
+            emoji = icon?.type == "emoji" ? icon?.emoji : nil
+        }
+    }
+
+    /// 表。行は子ブロック（`table_row`）として入っている。
+    public struct Table: Decodable, Equatable, Sendable {
+        public let width: Int
+        public let hasColumnHeader: Bool
+        public let hasRowHeader: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case width = "table_width"
+            case hasColumnHeader = "has_column_header"
+            case hasRowHeader = "has_row_header"
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            width = try c.decodeIfPresent(Int.self, forKey: .width) ?? 0
+            hasColumnHeader = try c.decodeIfPresent(Bool.self, forKey: .hasColumnHeader) ?? false
+            hasRowHeader = try c.decodeIfPresent(Bool.self, forKey: .hasRowHeader) ?? false
+        }
+    }
+
+    /// 表の1行。セルごとのリッチテキスト。
+    public struct TableRow: Decodable, Equatable, Sendable {
+        public let cells: [[RichText]]
+    }
+
+    /// 画像。Notionに上げた画像（`file`）のURLは約1時間で切れるので、表示する側で取り直す。
+    public struct Image: Decodable, Equatable, Sendable {
+        public enum Source: Equatable, Sendable {
+            /// Notionに上げた画像。`expiry` を過ぎたら使えない。
+            case file(URL, expiry: Date?)
+            /// 外部のURL。期限は無い。
+            case external(URL)
+            /// URLが読めなかった
+            case none
+        }
+
+        public let source: Source
+        public let caption: [RichText]
+
+        enum CodingKeys: String, CodingKey {
+            case type, file, external, caption
+        }
+
+        private struct FileObject: Decodable {
+            let url: String
+            let expiryTime: Date?
+
+            enum CodingKeys: String, CodingKey {
+                case url
+                case expiryTime = "expiry_time"
+            }
+        }
+
+        public init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            caption = (try? c.decodeIfPresent([RichText].self, forKey: .caption)) ?? []
+            let type = try c.decodeIfPresent(String.self, forKey: .type)
+            switch type {
+            case "file":
+                if let file = try? c.decode(FileObject.self, forKey: .file), let url = URL(string: file.url) {
+                    source = .file(url, expiry: file.expiryTime)
+                } else {
+                    source = .none
+                }
+            case "external":
+                if let file = try? c.decode(FileObject.self, forKey: .external), let url = URL(string: file.url) {
+                    source = .external(url)
+                } else {
+                    source = .none
+                }
+            default:
+                source = .none
+            }
         }
     }
 
@@ -66,6 +184,8 @@ public struct Block: Decodable, Equatable, Sendable {
         case bulletedListItem = "bulleted_list_item"
         case numberedListItem = "numbered_list_item"
         case toDo = "to_do"
+        case toggle, callout, table, image
+        case tableRow = "table_row"
     }
 
     /// 1ブロック分のJSONから読む（端末に保存したJSONを読み直すときに使う）。
@@ -90,7 +210,15 @@ public struct Block: Decodable, Equatable, Sendable {
             return toDo.richText.plainText
         case let .code(code):
             return code.richText.plainText
-        case .divider, .unsupported:
+        case let .toggle(text):
+            return text.richText.plainText
+        case let .callout(callout):
+            return callout.richText.plainText
+        case let .tableRow(row):
+            return row.cells.map(\.plainText).joined(separator: " ")
+        case let .image(image):
+            return image.caption.plainText
+        case .divider, .table, .unsupported:
             return ""
         }
     }
@@ -116,6 +244,12 @@ public struct Block: Decodable, Equatable, Sendable {
         case "quote": content = .quote(try c.decode(TextBlock.self, forKey: .quote))
         case "code": content = .code(try c.decode(Code.self, forKey: .code))
         case "divider": content = .divider
+        // M8で足した種類。形が思っていたのと違っても、ブロックごと落とさずグレーの枠にする
+        case "toggle": content = (try? c.decode(TextBlock.self, forKey: .toggle)).map(Content.toggle) ?? .unsupported
+        case "callout": content = (try? c.decode(Callout.self, forKey: .callout)).map(Content.callout) ?? .unsupported
+        case "table": content = (try? c.decode(Table.self, forKey: .table)).map(Content.table) ?? .unsupported
+        case "table_row": content = (try? c.decode(TableRow.self, forKey: .tableRow)).map(Content.tableRow) ?? .unsupported
+        case "image": content = (try? c.decode(Image.self, forKey: .image)).map(Content.image) ?? .unsupported
         default: content = .unsupported
         }
     }

@@ -62,4 +62,24 @@ final class DetailTests: XCTestCase {
         XCTAssertEqual(BlockTypeName.japanese("bookmark"), "ブックマーク")
         XCTAssertEqual(BlockTypeName.japanese("something_new"), "対応していないブロック（something_new）")
     }
+
+    // MARK: - M8
+
+    func testChildrenOfToggleCalloutAndTableAreShownInside() throws {
+        XCTAssertTrue(BlockView.showsChildrenBelow(try block("bulleted_list_item", "a")))
+        XCTAssertFalse(BlockView.showsChildrenBelow(try block("toggle", "a")), "トグルの中身は開いたときだけ")
+        XCTAssertFalse(BlockView.showsChildrenBelow(try block("callout", "a")), "コールアウトの中に出す")
+        XCTAssertTrue(BlockView.showsChildrenBelow(try block("heading_2", "a")))
+
+        let toggleHeading = try Block.decode(json: Data(#"""
+        {"id":"h","type":"heading_2","has_children":true,"last_edited_time":"2026-12-01T00:00:00.000Z",
+         "heading_2":{"rich_text":[\#(Samples.richText("見出し"))],"color":"default","is_toggleable":true}}
+        """#.utf8))
+        XCTAssertFalse(BlockView.showsChildrenBelow(toggleHeading), "見出しのトグルも開いたときだけ")
+    }
+
+    func testCalloutBackgroundUsesBackgroundColorsOnly() {
+        XCTAssertEqual(CalloutBlockView.background(.red), Palette.codeBackground, "文字色の指定は背景にしない")
+        XCTAssertEqual(CalloutBlockView.background(nil), Palette.codeBackground)
+    }
 }

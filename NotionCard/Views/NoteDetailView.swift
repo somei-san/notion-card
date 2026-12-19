@@ -36,9 +36,13 @@ struct NoteDetailView: View {
                     } else {
                         progress(blocks)
                         BlockListView(blocks: blocks, context: BlockContext(
+                            pageID: note.id,
                             pageURL: current.url,
                             pendingIDs: pendingIDs,
-                            onToggle: { blockID, checked in toggle(blockID, checked) }
+                            onToggle: { blockID, checked in toggle(blockID, checked) },
+                            loadImage: { [model, pageID = note.id] block in
+                                try await model.imageFile(pageID: pageID, block: block)
+                            }
                         ))
                     }
                 } else {

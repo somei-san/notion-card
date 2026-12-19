@@ -68,3 +68,67 @@ final class ModelDecodingTests: XCTestCase {
         XCTAssertTrue(page.inTrash)
     }
 }
+
+/// M8で足したブロック（トグル・コールアウト・表・画像）。
+final class M8BlockDecodingTests: XCTestCase {
+    private func blocks() throws -> [Block] {
+        try NotionJSON.decoder.decode(NotionList<Block>.self, from: Fixture.data("blocks_m8")).results
+    }
+
+    func testToggleAndCallout() throws {
+        let blocks = try blocks()
+
+        guard case let .toggle(toggle) = blocks[0].content else { return XCTFail("トグルのはず") }
+        XCTAssertEqual(toggle.richText.plainText, "作り方")
+        XCTAssertTrue(blocks[0].shouldFetchChildren, "トグルの中身は本文の一部なので取る")
+
+        guard case let .callout(callout) = blocks[1].content else { return XCTFail("コールアウトのはず") }
+        XCTAssertEqual(callout.emoji, "💡")
+        XCTAssertEqual(callout.color, .yellowBackground)
+        XCTAssertEqual(blocks[1].plainText, "火を止めてからルーを入れる")
+
+        guard case let .callout(imageIcon) = blocks[2].content else { return XCTFail("コールアウトのはず") }
+        XCTAssertNil(imageIcon.emoji, "画像のアイコンは出さない")
+    }
+
+    func testTable() throws {
+        let blocks = try blocks()
+
+        guard case let .table(table) = blocks[3].content else { return XCTFail("表のはず") }
+        XCTAssertEqual(table.width, 2)
+        XCTAssertTrue(table.hasColumnHeader)
+        XCTAssertFalse(table.hasRowHeader)
+        XCTAssertEqual(blocks[3].plainText, "")
+
+        guard case let .tableRow(row) = blocks[4].content else { return XCTFail("表の行のはず") }
+        XCTAssertEqual(row.cells.map(\.plainText), ["材料", "分量"])
+        XCTAssertEqual(blocks[4].plainText, "材料 分量", "検索できるようにセルをつなぐ")
+    }
+
+    func testImages() throws {
+        let blocks = try blocks()
+
+        guard case let .image(file) = blocks[5].content else { return XCTFail("画像のはず") }
+        guard case let .file(url, expiry) = file.source else { return XCTFail("Notionに上げた画像のはず") }
+        XCTAssertEqual(url.host, "prod-files-secure.s3.us-west-2.amazonaws.com")
+        XCTAssertNotNil(expiry)
+        XCTAssertEqual(file.caption.plainText, "できあがり")
+
+        guard case let .image(external) = blocks[6].content else { return XCTFail("画像のはず") }
+        XCTAssertEqual(external.source, .external(URL(string: "https://example.com/photo.png")!))
+    }
+
+    func testToggleableHeading() throws {
+        let blocks = try blocks()
+        guard case let .heading2(heading) = blocks[7].content else { return XCTFail("見出し2のはず") }
+        XCTAssertTrue(heading.isToggleable)
+    }
+
+    func testMalformedNewBlocksFallBackToUnsupported() throws {
+        let blocks = try blocks()
+        XCTAssertEqual(blocks.count, 10, "形が違っても落とさない")
+        guard case let .image(image) = blocks[8].content else { return XCTFail("画像のまま、URL無しで読むはず") }
+        XCTAssertEqual(image.source, .none)
+        XCTAssertEqual(blocks[9].content, .unsupported)
+    }
+}

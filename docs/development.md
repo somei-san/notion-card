@@ -43,6 +43,8 @@ open NotionCard.xcodeproj
 - `SyncEngine`：同期の手順（仕様4.8）。スキーマ → ページの一覧を全部 → 一覧に無いページを削除 → `last_edited_time` が変わったページだけ新しい順に本文を取る。本文は1ページずつ保存するので、途中で止まっても次の同期で続きから進む。
 - 子ページ・子DBの中身は取らない（`Block.shouldFetchChildren`）。
 - 保存先は `Application Support/Notes/notes.sqlite`。フォルダーに `completeUntilFirstUserAuthentication` のデータ保護をかける。
+- 対応するブロックを増やしたとき（M8など）は、`schemaVersion` を上げてカードの冒頭と検索用の文字列だけ作り直す（本文はJSONのまま保存してあるので取り直さない）。
+- `ImageCache` / `ImageLoader`：全文で開いた画像だけを `Application Support/Notes/Images/<ページID>/<ブロックID>-<最終更新>` に保存する。NotionのファイルURLは約1時間で切れるので、期限切れやダウンロード失敗のときは `GET /v1/blocks/{id}` で新しいURLを取り直す。画像の取得にはNotionのトークンを付けない。消えたページの画像は同期のあとに片付け、接続の解除で全部消す。
 
 ## テスト
 

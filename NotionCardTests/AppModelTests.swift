@@ -25,7 +25,13 @@ final class AppModelTests: XCTestCase {
 
     private func makeModel() -> AppModel {
         let transport = transport!
-        return AppModel(tokenStore: tokenStore, settingsStore: settingsStore, noteStore: noteStore) { provider in
+        return AppModel(
+            tokenStore: tokenStore,
+            settingsStore: settingsStore,
+            noteStore: noteStore,
+            imageCache: ImageCache(directory: directory.appendingPathComponent("Images", isDirectory: true)),
+            imageTransport: transport
+        ) { provider in
             NotionClient(
                 tokenProvider: provider,
                 transport: transport,
@@ -319,8 +325,12 @@ final class AppModelTests: XCTestCase {
         let model = makeModel()
         try await model.addDatabase(dataSourceID: "ds-1")
 
+        try await model.imageCache.save(Data("img".utf8), pageID: "p1", blockID: "b1", version: Date())
+
         try await model.disconnect()
 
+        let imageBytes = await model.imageCache.totalSize()
+        XCTAssertEqual(imageBytes, 0, "保存した画像も消す")
         XCTAssertNil(try tokenStore.read())
         XCTAssertEqual(settingsStore.settings, AppSettings())
         XCTAssertEqual(model.phase, .needsToken)
