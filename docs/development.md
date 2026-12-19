@@ -42,10 +42,12 @@ open NotionCard.xcodeproj
 ```sh
 swift test --package-path Packages/NotionKit   # NotionKit だけ（速い）
 xcodebuild test -project NotionCard.xcodeproj -scheme NotionCard \
-  -destination 'platform=iOS Simulator,name=iPhone 16' CODE_SIGNING_ALLOWED=NO
+  -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
 CI（GitHub Actions）はPRごとに両方を実行する。
+
+- Keychainを使うテストがあるので、`CODE_SIGNING_ALLOWED=NO` にはしない（署名がないとKeychainが -34018 で失敗する）。CIはチームなしのローカル署名でビルドしている。
 
 ## Notion APIのバージョン
 
