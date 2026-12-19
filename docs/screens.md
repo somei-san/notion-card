@@ -72,7 +72,7 @@ sequenceDiagram
     UI->>Sync: 同期を始める（起動時・下に引いたとき）
     alt オンライン
         Sync->>API: 送信待ちのチェックを古い順に送る
-        Sync->>API: DBをクエリ（ID と last_edited_time）
+        Sync->>API: データソースをクエリ（ID と last_edited_time）
         Sync->>API: 変わったページだけ本文を取得
         Sync->>Store: 保存・消えたページを削除
         Store-->>UI: 表示を差し替え
