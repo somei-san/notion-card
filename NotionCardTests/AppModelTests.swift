@@ -233,6 +233,39 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(pendingAfter.isEmpty)
     }
 
+    // MARK: - DBの切り替え
+
+    func testSwitchingDatabaseShowsItsNotesAndRemembersIt() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        transport.stub("GET", "/v1/data_sources/ds-2", json: Samples.dataSource(id: "ds-2", title: "レシピ", multiSelects: []))
+        transport.stub("POST", "/v1/data_sources/ds-2/query", json: #"{"object":"list","results":[\#(Samples.page(id: "r1", title: "生姜焼き"))],"next_cursor":null,"has_more":false}"#)
+        transport.stub("GET", "/v1/blocks/r1/children", json: #"{"object":"list","results":[],"next_cursor":null,"has_more":false}"#)
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+        try await model.addDatabase(dataSourceID: "ds-2")
+        await model.syncNow(dataSourceID: "ds-2")
+        XCTAssertEqual(model.currentDatabase?.title, "レシピ", "追加したDBを開く")
+
+        try model.selectDatabase("ds-1")
+        XCTAssertTrue(model.notes.isEmpty, "前のDBのカードは残さない")
+        await model.loadNotes()
+
+        XCTAssertEqual(model.notes.map(\.title), ["カレー"])
+        XCTAssertEqual(settingsStore.settings.currentDataSourceID, "ds-1", "最後に開いたDBを覚える")
+    }
+
+    func testDatabaseSummary() throws {
+        let json = Samples.dataSource(id: "ds", title: "ノート",
+                                      multiSelects: [Samples.multiSelect(id: "tag", name: "タグ", options: [])])
+        let database = RegisteredDatabase(dataSource: try JSONDecoder().decode(DataSource.self, from: Data(json.utf8)))
+
+        XCTAssertEqual(DatabaseSummary.meta(database, status: nil), "絞り込み：タグ")
+        let status = SyncStatus(totalCount: 1234, storedCount: 10, lastSyncedAt: Date())
+        XCTAssertTrue(DatabaseSummary.meta(database, status: status).hasSuffix("件・絞り込み：タグ"))
+    }
+
     // MARK: - 外す・接続の解除
 
     func testRemovingLastDatabaseGoesBackToAdd() async throws {
