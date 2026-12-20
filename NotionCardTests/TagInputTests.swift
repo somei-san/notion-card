@@ -47,6 +47,22 @@ final class TagInputTests: XCTestCase {
         XCTAssertEqual(TagInput.option(named: "ラーメン", in: options).color, .default, "新しいタグは送る前はグレー")
     }
 
+    func testPickerRowsAttachedFirstThenNotionOrder() {
+        let names = TagInput.pickerRows(options, attached: ["Swift", "買い物"], search: "").map(\.name)
+        XCTAssertEqual(names, ["買い物", "Swift", "料理", "お料理メモ"])
+        XCTAssertEqual(TagInput.pickerRows(options, attached: ["お料理メモ"], search: "料理").map(\.name), ["お料理メモ", "料理"],
+                       "絞っても付いているものが先")
+        XCTAssertEqual(TagInput.pickerRows(options, attached: [], search: " swi ").map(\.name), ["Swift"])
+    }
+
+    func testPickerNewTagName() {
+        XCTAssertEqual(TagInput.newTagName(search: "ラーメン", options: options), "ラーメン")
+        XCTAssertEqual(TagInput.newTagName(search: "#ラーメン", options: options), "ラーメン", "先頭の#は取る")
+        XCTAssertNil(TagInput.newTagName(search: "SWIFT", options: options), "同じ名前があれば作らない")
+        XCTAssertNil(TagInput.newTagName(search: "  ", options: options))
+        XCTAssertNil(TagInput.newTagName(search: "ラー メン", options: options), "空白を含む名前は作らない")
+    }
+
     func testRemovingTagTextFromLine() {
         func remove(_ text: String, cursor: Int) -> (String, Int) {
             let query = TagInput.query(in: text, cursor: cursor)!

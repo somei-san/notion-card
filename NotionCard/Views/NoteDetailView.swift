@@ -31,6 +31,7 @@ struct NoteDetailView: View {
     @State private var isShowingKept = false
     /// 打っている途中の `#タグ`（行のID と範囲）
     @State private var tagQuery: (lineID: String, query: HashtagQuery)?
+    @State private var isShowingTagPicker = false
 
     private static let titleID = "title"
 
@@ -105,6 +106,11 @@ struct NoteDetailView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: $isShowingTagPicker) {
+            TagPickerView(options: tagOptions, initiallyAttached: attachedTagNames) { option, on in
+                setTag(option, on: on)
+            }
+        }
         // 開いたとき、同期で本文が変わったとき、送信が済んだときに読み直す
         .task(id: ReloadKey(edited: current.lastEditedTime, revision: model.pendingRevision)) {
             await reload()
@@ -430,38 +436,30 @@ struct NoteDetailView: View {
         }
     }
 
-    /// タイトルの上のタグの行：チップのタップで外す、＋で候補から付ける。
+    /// タイトルの上のタグの行：チップに×や＋は付けず、押すとタグ画面（Keepの「ラベル」）へ。
+    /// タグが無ければ薄く「# タグ」と出す（タイトルの「タイトル」と同じ書き方）。issue #29
     private func tagRow(_ tags: [SelectOption]) -> some View {
-        FlowLayout(spacing: 6) {
-            ForEach(tags, id: \.name) { option in
-                Button { setTag(option, on: false) } label: {
-                    HStack(spacing: 3) {
-                        SmallTagChip(option: option)
-                        Image(systemName: "xmark")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(Palette.faint)
+        Button {
+            focusedID = nil
+            isShowingTagPicker = true
+        } label: {
+            Group {
+                if tags.isEmpty {
+                    Text("# タグ")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.faint)
+                } else {
+                    FlowLayout(spacing: 6) {
+                        ForEach(tags, id: \.name) { SmallTagChip(option: $0) }
                     }
-                    .frame(minHeight: 32)
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("タグ \(option.name) を外す")
             }
-            let candidates = TagInput.candidates(tagOptions, matching: "", excluding: attachedTagNames)
-            Menu {
-                ForEach(candidates, id: \.name) { option in
-                    Button("#\(option.name)") { setTag(option, on: true) }
-                }
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundStyle(Palette.sub)
-                    .frame(width: 32, height: 32)
-                    .background(Palette.banner, in: Circle())
-            }
-            .disabled(candidates.isEmpty)
-            .accessibilityLabel("タグを付ける")
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(tags.isEmpty ? "タグ：なし" : "タグ：" + tags.map(\.name).joined(separator: "、"))
+        .accessibilityHint("タグを付ける・外す画面を開きます")
     }
 
     // MARK: - 書く

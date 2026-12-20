@@ -80,4 +80,26 @@ enum TagInput {
         }
         return (String(characters), cursor)
     }
+
+    /// タグ画面（Keepの「ラベル」）の並び：付いているものを先に、残りはNotionの順。
+    /// 検索の文字があれば、前方一致 → 部分一致で絞る。
+    static func pickerRows(_ options: [SelectOption], attached: Set<String>, search: String) -> [SelectOption] {
+        let key = search.trimmingCharacters(in: .whitespaces).lowercased()
+        var matched = options
+        if !key.isEmpty {
+            let prefix = options.filter { $0.name.lowercased().hasPrefix(key) }
+            let contains = options.filter { !$0.name.lowercased().hasPrefix(key) && $0.name.lowercased().contains(key) }
+            matched = prefix + contains
+        }
+        return matched.filter { attached.contains($0.name) } + matched.filter { !attached.contains($0.name) }
+    }
+
+    /// タグ画面の「＋「#xx」を作る」：検索の文字と同じ名前の選択肢が無いとき。先頭の # は取る。
+    static func newTagName(search: String, options: [SelectOption]) -> String? {
+        var name = search.trimmingCharacters(in: .whitespaces)
+        while let first = name.first, isHash(first) { name.removeFirst() }
+        guard !name.isEmpty, !name.contains(where: { $0.isWhitespace }) else { return nil }
+        let key = name.lowercased()
+        return options.contains { $0.name.lowercased() == key } ? nil : name
+    }
 }
