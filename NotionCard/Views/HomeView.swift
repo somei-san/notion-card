@@ -10,6 +10,7 @@ struct HomeView: View {
     @State private var isShowingSwitcher = false
     @State private var isShowingDatabaseSettings = false
     @State private var openedNote: NoteSummary?
+    @State private var isShowingSearch = false
 
     var body: some View {
         NavigationStack {
@@ -25,6 +26,11 @@ struct HomeView: View {
             .navigationDestination(isPresented: $isShowingDatabaseSettings) {
                 if let database = model.currentDatabase {
                     DatabaseSettingsView(dataSourceID: database.dataSourceID)
+                }
+            }
+            .navigationDestination(isPresented: $isShowingSearch) {
+                if let database = model.currentDatabase {
+                    SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID)
                 }
             }
             .navigationDestination(item: $openedNote) { note in
@@ -154,6 +160,15 @@ struct HomeView: View {
                 .foregroundStyle(Palette.text)
             }
             .accessibilityLabel("データベースを切り替え：\(model.currentDatabase?.title ?? "")")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                isShowingSearch = true
+            } label: {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(Palette.text)
+            }
+            .accessibilityLabel("検索")
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {

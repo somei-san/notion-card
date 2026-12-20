@@ -7,7 +7,7 @@ import NotionKit
 /// - blocks：本文のブロックを、Notionが返したJSONのまま保存（親と順番つき）
 /// - data_sources：タグのチップと色を出すためのスキーマ
 public actor NoteStore {
-    static let schemaVersion = 2
+    static let schemaVersion = 3
 
     private let db: SQLiteConnection
     private let encoder = JSONEncoder()
@@ -28,7 +28,16 @@ public actor NoteStore {
         guard version < schemaVersion else { return }
         if version < 1 { try migrateToV1(db) }
         if version < 2 { try migrateToV2(db) }
+        if version < 3 { try migrateToV3(db) }
         try db.execute("PRAGMA user_version = \(schemaVersion)")
+    }
+
+    /// 検索用の全文索引（M7）。trigramで日本語も部分一致で探せる。行は pages の rowid とそろえる。
+    private static func migrateToV3(_ db: SQLiteConnection) throws {
+        try db.execute("""
+        CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(title, body, tokenize = 'trigram');
+        INSERT INTO notes_fts (rowid, title, body) SELECT rowid, title, COALESCE(body_text, '') FROM pages;
+        """)
     }
 
     /// 送信待ちのチェックと、全文に出すお知らせ（M5）。
@@ -133,8 +142,11 @@ public actor NoteStore {
             last_edited_time = excluded.last_edited_time,
             multi_selects = excluded.multi_selects
         """)
+        let currentTitle = try db.prepare("SELECT title FROM pages WHERE id = ?")
         try db.transaction {
             for page in pages where !page.inTrash {
+                try currentTitle.bind(.text(page.id))
+                let needsIndex = try !currentTitle.step() || currentTitle.text(0) != page.title
                 try statement.run(
                     .text(page.id),
                     .text(dataSourceID),
@@ -144,8 +156,17 @@ public actor NoteStore {
                     .date(page.lastEditedTime),
                     .blob(try encoder.encode(page.multiSelectsByPropertyID))
                 )
+                if needsIndex { try reindex(pageID: page.id) }
             }
         }
+    }
+
+    /// 1ページ分の検索の索引を作り直す。
+    private func reindex(pageID: String) throws {
+        try db.prepare("DELETE FROM notes_fts WHERE rowid = (SELECT rowid FROM pages WHERE id = ?)").run(.text(pageID))
+        try db.prepare("""
+        INSERT INTO notes_fts (rowid, title, body) SELECT rowid, title, COALESCE(body_text, '') FROM pages WHERE id = ?
+        """).run(.text(pageID))
     }
 
     /// 一覧に無かったページ（Notionで消された・ゴミ箱に入れられた）を端末から消す。消した数を返す。
@@ -164,6 +185,7 @@ public actor NoteStore {
         try db.transaction {
             for id in removed {
                 try deleteBlocks.run(.text(id))
+                try db.prepare("DELETE FROM notes_fts WHERE rowid = (SELECT rowid FROM pages WHERE id = ?)").run(.text(id))
                 try deletePage.run(.text(id))
             }
         }
@@ -210,6 +232,7 @@ public actor NoteStore {
                 try insertBlock.run(.text(pageID), .text(row.id), .text(row.parentID), .int(row.position), .blob(row.json))
             }
             try updatePage.run(.date(editedTime), .blob(previewData), .text(searchText), .text(pageID))
+            try reindex(pageID: pageID)
         }
         // 送れていないチェックがあれば、取り直した本文の上にもう一度のせる
         let pending = try pendingChecks().filter { $0.pageID == pageID }
@@ -226,28 +249,77 @@ public actor NoteStore {
     /// カード一覧。最終更新の新しい順。
     public func notes(dataSourceID: String) throws -> [NoteSummary] {
         let statement = try db.prepare("""
-        SELECT id, title, url, created_time, last_edited_time, multi_selects, preview, body_edited_time
+        SELECT \(Self.summaryColumns)
         FROM pages WHERE data_source_id = ?
         ORDER BY last_edited_time DESC
         """)
         try statement.bind(.text(dataSourceID))
         var notes: [NoteSummary] = []
         while try statement.step() {
-            let preview = statement.isNull(6)
-                ? []
-                : (try? decoder.decode([PreviewLine].self, from: statement.blob(6))) ?? []
-            notes.append(NoteSummary(
-                id: statement.text(0),
-                title: statement.text(1),
-                url: URL(string: statement.text(2)),
-                createdTime: Date(timeIntervalSince1970: statement.double(3)),
-                lastEditedTime: Date(timeIntervalSince1970: statement.double(4)),
-                multiSelects: (try? decoder.decode([String: [SelectOption]].self, from: statement.blob(5))) ?? [:],
-                preview: preview,
-                isBodyStored: !statement.isNull(7)
-            ))
+            notes.append(summary(statement))
         }
         return notes
+    }
+
+    private static let summaryColumns =
+        "pages.id, pages.title, pages.url, pages.created_time, pages.last_edited_time, pages.multi_selects, pages.preview, pages.body_edited_time"
+
+    private func summary(_ statement: SQLiteConnection.Statement) -> NoteSummary {
+        let preview = statement.isNull(6)
+            ? []
+            : (try? decoder.decode([PreviewLine].self, from: statement.blob(6))) ?? []
+        return NoteSummary(
+            id: statement.text(0),
+            title: statement.text(1),
+            url: URL(string: statement.text(2)),
+            createdTime: Date(timeIntervalSince1970: statement.double(3)),
+            lastEditedTime: Date(timeIntervalSince1970: statement.double(4)),
+            multiSelects: (try? decoder.decode([String: [SelectOption]].self, from: statement.blob(5))) ?? [:],
+            preview: preview,
+            isBodyStored: !statement.isNull(7)
+        )
+    }
+
+    // MARK: - 検索（仕様4.10）
+
+    /// 今のDBのタイトルと本文を探す。空白で区切った語をすべて含むノートを、最終更新の新しい順に。
+    /// 3文字以上の語だけなら全文索引（trigram）、2文字以下の語があれば LIKE で探す。
+    public func search(dataSourceID: String, query: String, limit: Int = 200) throws -> [SearchResult] {
+        let terms = SearchQuery.terms(query)
+        guard !terms.isEmpty else { return [] }
+
+        let statement: SQLiteConnection.Statement
+        if terms.allSatisfy({ $0.count >= 3 }) {
+            statement = try db.prepare("""
+            SELECT \(Self.summaryColumns), pages.body_text
+            FROM notes_fts JOIN pages ON pages.rowid = notes_fts.rowid
+            WHERE notes_fts MATCH ? AND pages.data_source_id = ?
+            ORDER BY pages.last_edited_time DESC LIMIT ?
+            """)
+            try statement.bind(.text(SearchQuery.ftsExpression(terms)), .text(dataSourceID), .int(limit))
+        } else {
+            let conditions = terms.map { _ in "(pages.title LIKE ? ESCAPE '\\' OR pages.body_text LIKE ? ESCAPE '\\')" }
+            statement = try db.prepare("""
+            SELECT \(Self.summaryColumns), pages.body_text
+            FROM pages
+            WHERE pages.data_source_id = ? AND \(conditions.joined(separator: " AND "))
+            ORDER BY pages.last_edited_time DESC LIMIT ?
+            """)
+            var values: [SQLValue] = [.text(dataSourceID)]
+            for term in terms {
+                let pattern = SearchQuery.likePattern(term)
+                values += [.text(pattern), .text(pattern)]
+            }
+            values.append(.int(limit))
+            try statement.bind(values)
+        }
+
+        var results: [SearchResult] = []
+        while try statement.step() {
+            let body = statement.isNull(8) ? "" : statement.text(8)
+            results.append(SearchResult(note: summary(statement), snippet: SearchQuery.snippet(in: body, terms: terms)))
+        }
+        return results
     }
 
     /// 1ページの本文（子ブロックつき）。保存していなければ空。
@@ -400,6 +472,8 @@ public actor NoteStore {
     /// DBをアプリから外したとき。
     public func deleteDataSource(_ dataSourceID: String) throws {
         try db.transaction {
+            try db.prepare("DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM pages WHERE data_source_id = ?)")
+                .run(.text(dataSourceID))
             for table in ["blocks", "pending_checks", "notices"] {
                 try db.prepare("DELETE FROM \(table) WHERE page_id IN (SELECT id FROM pages WHERE data_source_id = ?)")
                     .run(.text(dataSourceID))
@@ -413,7 +487,7 @@ public actor NoteStore {
     public func deleteAll() throws {
         try db.execute("""
         DELETE FROM blocks; DELETE FROM pages; DELETE FROM data_sources;
-        DELETE FROM pending_checks; DELETE FROM notices;
+        DELETE FROM pending_checks; DELETE FROM notices; DELETE FROM notes_fts;
         """)
     }
 }

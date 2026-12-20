@@ -1,6 +1,8 @@
 # XcodeGen で作るので入れない
 *.xcodeproj
 *.xcworkspace
+# project.yml の info から作られる
+NotionCard/Info.plist
 
 # Xcode
 xcuserdata/

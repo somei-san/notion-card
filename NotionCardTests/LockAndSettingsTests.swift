@@ -1,0 +1,47 @@
+import LocalAuthentication
+import XCTest
+@testable import NotionCard
+
+@MainActor
+final class AppLockTests: XCTestCase {
+    func testUnlocksWhenAuthenticated() async {
+        let lock = AppLock(lockedAtLaunch: true) { _ in .success(()) }
+        await lock.unlock()
+        XCTAssertFalse(lock.isLocked)
+    }
+
+    func testStaysLockedWhenCancelled() async {
+        let lock = AppLock(lockedAtLaunch: true) { _ in .failure(LAError(.userCancel)) }
+        await lock.unlock()
+        XCTAssertTrue(lock.isLocked)
+        XCTAssertNil(lock.errorMessage, "キャンセルはエラーとして出さない")
+    }
+
+    func testLocksOnlyWhenEnabled() {
+        let lock = AppLock(lockedAtLaunch: false) { _ in .success(()) }
+        lock.lockIfNeeded(enabled: false)
+        XCTAssertFalse(lock.isLocked)
+        lock.lockIfNeeded(enabled: true)
+        XCTAssertTrue(lock.isLocked)
+        lock.disable()
+        XCTAssertFalse(lock.isLocked)
+    }
+}
+
+final class AppSettingsCompatibilityTests: XCTestCase {
+    func testOldSettingsFileStillLoads() throws {
+        let old = #"{"databases":[],"currentDataSourceID":"ds-1"}"#
+        let settings = try JSONDecoder().decode(AppSettings.self, from: Data(old.utf8))
+        XCTAssertEqual(settings.currentDataSourceID, "ds-1")
+        XCTAssertEqual(settings.appearance, .system)
+        XCTAssertFalse(settings.lockEnabled)
+    }
+
+    func testAppearanceAndLockRoundTrip() throws {
+        var settings = AppSettings()
+        settings.appearance = .dark
+        settings.lockEnabled = true
+        let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
+        XCTAssertEqual(decoded, settings)
+    }
+}

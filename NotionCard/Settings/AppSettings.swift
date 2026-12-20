@@ -55,10 +55,39 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     }
 }
 
+/// 外観（仕様4.4 アプリの設定）。
+enum Appearance: String, Codable, CaseIterable, Identifiable {
+    case system, light, dark
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .system: return "端末に合わせる"
+        case .light: return "ライト"
+        case .dark: return "ダーク"
+        }
+    }
+}
+
 struct AppSettings: Codable, Equatable {
     var databases: [RegisteredDatabase] = []
     /// 最後に開いたDB。
     var currentDataSourceID: String?
+    var appearance: Appearance = .system
+    /// Face IDロック（仕様5.2）。
+    var lockEnabled = false
+
+    init() {}
+
+    // 古い設定ファイル（項目が足りない）も読めるようにする
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        databases = try container.decodeIfPresent([RegisteredDatabase].self, forKey: .databases) ?? []
+        currentDataSourceID = try container.decodeIfPresent(String.self, forKey: .currentDataSourceID)
+        appearance = try container.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
+        lockEnabled = try container.decodeIfPresent(Bool.self, forKey: .lockEnabled) ?? false
+    }
 }
 
 /// 設定の保存先。秘密情報（トークン）はここに入れない。
