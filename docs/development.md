@@ -21,7 +21,7 @@ open NotionCard.xcodeproj
 |---|---|
 | `NotionCard/` | iPhoneアプリ（SwiftUI）。画面と、端末に保存する層 |
 | `NotionCardTests/` | アプリのテスト |
-| `Packages/NotionKit/` | Notion APIのクライアント（Swift Package）。UIに依存しないので Mac で `swift test` できる |
+| `Packages/NotionKit/` | Swift Package。UIに依存しないので Mac で `swift test` できる。`NotionKit`（APIクライアント）と `NoteStore`（端末の保存と同期） |
 
 ### アプリ（NotionCard/）
 
@@ -36,6 +36,13 @@ open NotionCard.xcodeproj
 - `NotionTokenProvider`：トークンを持つ層。M1でKeychainの実装を足す。OAuthに切り替えるときもここを差し替える（仕様5.1）。
 - `HTTPTransport`：通信の差し替え口。テストではモックを使う。
 - `Models/`：ページ、データソース、ブロック、リッチテキスト。ブロックは仕様4.6の「最初に対応」だけ中身を読み、ほかは `.unsupported`。
+
+### NoteStore
+
+- `NoteStore`（actor）：SQLiteに保存する。表は `pages`（一覧と、本文を取ったときの `last_edited_time`）、`blocks`（本文のブロックをJSONのまま、親と順番つき）、`data_sources`（タグの選択肢と色）。
+- `SyncEngine`：同期の手順（仕様4.8）。スキーマ → ページの一覧を全部 → 一覧に無いページを削除 → `last_edited_time` が変わったページだけ新しい順に本文を取る。本文は1ページずつ保存するので、途中で止まっても次の同期で続きから進む。
+- 子ページ・子DBの中身は取らない（`Block.shouldFetchChildren`）。
+- 保存先は `Application Support/Notes/notes.sqlite`。フォルダーに `completeUntilFirstUserAuthentication` のデータ保護をかける。
 
 ## テスト
 

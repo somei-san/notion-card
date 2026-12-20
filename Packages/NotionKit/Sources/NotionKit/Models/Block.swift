@@ -68,6 +68,33 @@ public struct Block: Decodable, Equatable, Sendable {
         case toDo = "to_do"
     }
 
+    /// 1ブロック分のJSONから読む（端末に保存したJSONを読み直すときに使う）。
+    public static func decode(json: Data) throws -> Block {
+        try NotionJSON.decoder.decode(Block.self, from: json)
+    }
+
+    /// 子ブロックを取りにいくか。子ページや子DBの中身はこのページの本文ではないので取らない。
+    public var shouldFetchChildren: Bool {
+        hasChildren && !Self.typesWithoutOwnChildren.contains(type)
+    }
+
+    static let typesWithoutOwnChildren: Set<String> = ["child_page", "child_database", "synced_block", "link_to_page"]
+
+    /// 装飾を落とした文字列。カードの冒頭や検索に使う。文字のないブロックは空。
+    public var plainText: String {
+        switch content {
+        case let .paragraph(text), let .heading1(text), let .heading2(text), let .heading3(text),
+             let .bulletedListItem(text), let .numberedListItem(text), let .quote(text):
+            return text.richText.plainText
+        case let .toDo(toDo):
+            return toDo.richText.plainText
+        case let .code(code):
+            return code.richText.plainText
+        case .divider, .unsupported:
+            return ""
+        }
+    }
+
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)

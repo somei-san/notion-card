@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// S1 カード一覧。M1では枠だけ（カードはM3、同期はM2）。
+/// S1 カード一覧。M2では枠と同期だけ（カードはM3）。
 struct HomeView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var scenePhase
     @State private var isShowingSwitcher = false
     @State private var isShowingDatabaseSettings = false
 
@@ -14,6 +15,7 @@ struct HomeView: View {
                         Label(database.title, systemImage: "square.grid.2x2")
                     } description: {
                         Text(tagDescription(database.tagProperty))
+                        Text(storedDescription(database.dataSourceID))
                     }
                 }
             }
@@ -48,7 +50,26 @@ struct HomeView: View {
             .sheet(isPresented: $isShowingSwitcher) {
                 DatabaseSwitcherSheet()
             }
+            .refreshable {
+                await model.syncNow()
+            }
+            // 開いたとき・DBを切り替えたときに裏で同期（保存済みの内容はそのまま見せる）
+            .task(id: model.currentDatabase?.dataSourceID) {
+                if let id = model.currentDatabase?.dataSourceID {
+                    await model.refreshSyncStatus(dataSourceID: id)
+                }
+                model.startSync()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { model.startSync() }
+            }
         }
+    }
+
+    private func storedDescription(_ dataSourceID: String) -> String {
+        let status = model.syncStatuses[dataSourceID] ?? .empty
+        let syncing = model.syncingDataSourceID == dataSourceID ? "（同期中）" : ""
+        return "\(status.storedCount.formatted()) / \(status.totalCount.formatted())件を保存済み\(syncing)"
     }
 
     private func tagDescription(_ tagProperty: TagProperty) -> String {

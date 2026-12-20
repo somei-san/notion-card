@@ -1,0 +1,182 @@
+import NotionKit
+import XCTest
+@testable import NoteStore
+
+final class NoteStoreTests: XCTestCase {
+    private var directory: URL!
+    private var notion: FakeNotion!
+    private var store: NoteStore!
+    private var engine: SyncEngine!
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        store = try NoteStore(url: directory.appendingPathComponent("notes.sqlite"))
+        notion = FakeNotion()
+        let client = NotionClient(
+            tokenProvider: StaticTokenProvider("ntn_test"),
+            transport: notion,
+            rateLimiter: RateLimiter(minimumInterval: .zero),
+            sleep: { _ in }
+        )
+        engine = SyncEngine(client: client, store: store, now: { Date(timeIntervalSince1970: 1_000) })
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private func seed() {
+        notion.pages = [
+            .init(id: "p1", title: "買い物リスト", lastEdited: "2026-12-18T10:00:00.000Z", tags: ["買い物"]),
+            .init(id: "p2", title: "カレー", lastEdited: "2026-12-17T10:00:00.000Z", tags: ["料理"]),
+        ]
+        notion.setBody("p1", [
+            .init(id: "b1", type: "heading_2", text: "野菜"),
+            .init(id: "b2", type: "to_do", text: "にんじん", checked: true),
+            .init(id: "b3", type: "to_do", text: "たまねぎ"),
+            .init(id: "b4", type: "bulleted_list_item", text: "肉", children: [
+                .init(id: "b5", type: "bulleted_list_item", text: "豚こま"),
+            ]),
+            .init(id: "b6", type: "child_page", text: "別のページ", children: [
+                .init(id: "b7", type: "paragraph", text: "取らないはず"),
+            ]),
+        ])
+        notion.setBody("p2", [.init(id: "c1", type: "paragraph", text: "スパイスから作る")])
+    }
+
+    func testInitialSyncStoresPagesAndBodies() async throws {
+        seed()
+        let progress = ProgressRecorder()
+
+        try await engine.sync(dataSourceID: "ds-1", progress: progress.record)
+
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.map(\.title), ["買い物リスト", "カレー"], "最終更新の新しい順")
+        XCTAssertEqual(notes[0].tags(propertyID: "tag").map(\.name), ["買い物"])
+        XCTAssertTrue(notes.allSatisfy(\.isBodyStored))
+        XCTAssertEqual(notes[0].preview, [
+            .text("野菜"),
+            .toDo("にんじん", checked: true),
+            .toDo("たまねぎ", checked: false),
+            .text("肉"),
+        ])
+
+        let blocks = try await store.blocks(pageID: "p1")
+        XCTAssertEqual(blocks.map(\.id), ["b1", "b2", "b3", "b4", "b6"])
+        XCTAssertEqual(blocks[3].children.map(\.id), ["b5"], "子ブロックも保存する")
+        XCTAssertTrue(blocks[4].children.isEmpty, "子ページの中身は取らない")
+        XCTAssertFalse(notion.requests.contains("GET /v1/blocks/b6/children"))
+
+        let status = try await store.status(dataSourceID: "ds-1")
+        XCTAssertEqual(status, SyncStatus(totalCount: 2, storedCount: 2, lastSyncedAt: Date(timeIntervalSince1970: 1_000)))
+        XCTAssertTrue(status.isComplete)
+        XCTAssertEqual(progress.values.map(\.storedCount), [0, 1, 2], "一覧のあと、1ページごとに進む")
+
+        let snapshot = try await store.snapshot(dataSourceID: "ds-1")
+        XCTAssertEqual(snapshot?.multiSelectProperties.first?.multiSelect?.options.map(\.name), ["料理", "買い物"])
+    }
+
+    func testSecondSyncRefetchesOnlyChangedPages() async throws {
+        seed()
+        try await engine.sync(dataSourceID: "ds-1")
+        notion.resetRequests()
+
+        notion.pages[1].lastEdited = "2026-12-19T09:00:00.000Z"
+        notion.setBody("p2", [.init(id: "c1", type: "paragraph", text: "ルウで作る")])
+        try await engine.sync(dataSourceID: "ds-1")
+
+        let bodyRequests = notion.requests.filter { $0.hasPrefix("GET /v1/blocks/") }
+        XCTAssertEqual(bodyRequests, ["GET /v1/blocks/p2/children"], "変わったページだけ本文を取る")
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.first?.title, "カレー", "更新されたので先頭に来る")
+        XCTAssertEqual(notes.first?.preview, [.text("ルウで作る")])
+    }
+
+    func testPagesRemovedInNotionAreDeleted() async throws {
+        seed()
+        try await engine.sync(dataSourceID: "ds-1")
+
+        notion.pages[1].inTrash = true
+        try await engine.sync(dataSourceID: "ds-1")
+
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.map(\.id), ["p1"])
+        let blocks = try await store.blocks(pageID: "p2")
+        XCTAssertTrue(blocks.isEmpty)
+    }
+
+    func testFollowsPaginationForPagesAndBlocks() async throws {
+        notion.pageSize = 2
+        notion.pages = (1...5).map {
+            .init(id: "p\($0)", title: "ノート\($0)", lastEdited: "2026-12-1\($0)T00:00:00.000Z")
+        }
+        notion.setBody("p1", (1...3).map { .init(id: "x\($0)", type: "paragraph", text: "行\($0)") })
+
+        try await engine.sync(dataSourceID: "ds-1")
+
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.count, 5)
+        let blocks = try await store.blocks(pageID: "p1")
+        XCTAssertEqual(blocks.map(\.id), ["x1", "x2", "x3"])
+    }
+
+    func testDeleteDataSourceAndDeleteAll() async throws {
+        seed()
+        try await engine.sync(dataSourceID: "ds-1")
+
+        try await store.deleteDataSource("ds-1")
+        let afterRemove = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertTrue(afterRemove.isEmpty)
+        let status = try await store.status(dataSourceID: "ds-1")
+        XCTAssertEqual(status, .empty)
+
+        try await engine.sync(dataSourceID: "ds-1")
+        try await store.deleteAll()
+        let blocks = try await store.blocks(pageID: "p1")
+        XCTAssertTrue(blocks.isEmpty)
+    }
+
+    func testStoreSurvivesReopen() async throws {
+        seed()
+        try await engine.sync(dataSourceID: "ds-1")
+
+        let reopened = try NoteStore(url: directory.appendingPathComponent("notes.sqlite"))
+        let notes = try await reopened.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.count, 2, "オフラインでも保存分が残る")
+    }
+}
+
+final class BodySummaryTests: XCTestCase {
+    private func block(_ type: String, _ text: String = "") throws -> Block {
+        var json: [String: Any] = [
+            "id": UUID().uuidString, "type": type, "has_children": false,
+            "last_edited_time": "2026-12-01T00:00:00.000Z",
+        ]
+        json[type] = type == "divider" ? [String: Any]() : ["rich_text": FakeNotion.richText(text)] as [String: Any]
+        return try Block.decode(json: JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testPreviewSkipsLeadingBlankAndLimitsLines() throws {
+        let blocks = try [block("paragraph", "")] + (1...10).map { try block("paragraph", "行\($0)") }
+        let preview = BodySummary.preview(of: blocks)
+        XCTAssertEqual(preview.count, BodySummary.maxPreviewLines)
+        XCTAssertEqual(preview.first, .text("行1"))
+    }
+
+    func testPreviewSplitsMultilineAndDropsDividers() throws {
+        let blocks = try [block("paragraph", "1行目\n2行目"), block("divider"), block("bookmark"), block("quote", "引用")]
+        XCTAssertEqual(BodySummary.preview(of: blocks), [.text("1行目"), .text("2行目"), .text("引用")])
+    }
+}
+
+/// progress の値を記録する。
+final class ProgressRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _values: [SyncStatus] = []
+
+    var values: [SyncStatus] { lock.withLock { _values } }
+
+    var record: @Sendable (SyncStatus) async -> Void {
+        { [self] status in lock.withLock { _values.append(status) } }
+    }
+}

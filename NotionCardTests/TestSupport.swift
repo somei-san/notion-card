@@ -51,5 +51,13 @@ enum Samples {
         return #"{"object":"data_source","id":"\#(id)","title":[\#(richText(title))],"parent":{"type":"database_id","database_id":"db-\#(id)"},"properties":{\#(properties)}}"#
     }
 
+    static func page(id: String, title: String) -> String {
+        #"{"object":"page","id":"\#(id)","created_time":"2026-12-01T00:00:00.000Z","last_edited_time":"2026-12-18T00:00:00.000Z","in_trash":false,"url":"https://www.notion.so/\#(id)","properties":{"名前":{"id":"title","type":"title","title":[\#(richText(title))]}}}"#
+    }
+
+    static func paragraph(id: String, text: String) -> String {
+        #"{"object":"block","id":"\#(id)","type":"paragraph","has_children":false,"last_edited_time":"2026-12-18T00:00:00.000Z","in_trash":false,"paragraph":{"rich_text":[\#(richText(text))],"color":"default"}}"#
+    }
+
     static let me = #"{"object":"user","id":"bot-1","type":"bot","name":"notion-card"}"#
 }

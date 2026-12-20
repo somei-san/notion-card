@@ -1,0 +1,113 @@
+import Foundation
+import NotionKit
+
+/// カードに出す本文の冒頭の1行。
+public enum PreviewLine: Codable, Equatable, Sendable {
+    case text(String)
+    case toDo(String, checked: Bool)
+}
+
+/// カード一覧の1件。
+public struct NoteSummary: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let url: URL?
+    public let createdTime: Date
+    public let lastEditedTime: Date
+    /// マルチセレクトの値（項目のIDごと）。
+    public let multiSelects: [String: [SelectOption]]
+    /// 本文の冒頭。本文をまだ保存していなければ空。
+    public let preview: [PreviewLine]
+    /// 本文を保存済みか（初回の取り込み中は false のものがある）。
+    public let isBodyStored: Bool
+
+    /// 絞り込みに使う項目のタグ。
+    public func tags(propertyID: String) -> [SelectOption] {
+        multiSelects[propertyID] ?? []
+    }
+}
+
+/// 端末に保存したブロック（子ブロックつき）。
+public struct StoredBlock: Equatable, Sendable, Identifiable {
+    public var id: String { block.id }
+    public let block: Block
+    public let children: [StoredBlock]
+}
+
+/// データソースのスキーマのうち、オフラインで要るもの（タグのチップと色）。
+public struct DataSourceSnapshot: Codable, Equatable, Sendable {
+    public let id: String
+    public let title: String
+    public let multiSelectProperties: [PropertySchema]
+
+    public init(id: String, title: String, multiSelectProperties: [PropertySchema]) {
+        self.id = id
+        self.title = title
+        self.multiSelectProperties = multiSelectProperties
+    }
+
+    public init(_ dataSource: DataSource) {
+        self.init(
+            id: dataSource.id,
+            title: dataSource.title.plainText,
+            multiSelectProperties: dataSource.multiSelectProperties
+        )
+    }
+}
+
+/// 同期の進み具合（「1,240 / 10,000件を保存済み」）。
+public struct SyncStatus: Equatable, Sendable {
+    /// DBのページ数（最後に一覧を取ったとき）。
+    public let totalCount: Int
+    /// 本文まで最新を保存したページ数。
+    public let storedCount: Int
+    /// 最後にページの一覧を取り終えた日時。
+    public let lastSyncedAt: Date?
+
+    public init(totalCount: Int, storedCount: Int, lastSyncedAt: Date?) {
+        self.totalCount = totalCount
+        self.storedCount = storedCount
+        self.lastSyncedAt = lastSyncedAt
+    }
+
+    public static let empty = SyncStatus(totalCount: 0, storedCount: 0, lastSyncedAt: nil)
+
+    public var isComplete: Bool {
+        lastSyncedAt != nil && storedCount >= totalCount
+    }
+}
+
+/// 本文から、カードの冒頭と検索用の文字列を作る。
+enum BodySummary {
+    static let maxPreviewLines = 8
+
+    static func preview(of topLevel: [Block]) -> [PreviewLine] {
+        var lines: [PreviewLine] = []
+        for block in topLevel {
+            guard lines.count < maxPreviewLines else { break }
+            switch block.content {
+            case let .toDo(toDo):
+                lines.append(.toDo(toDo.richText.plainText, checked: toDo.checked))
+            case .divider, .unsupported:
+                continue
+            default:
+                let text = block.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+                // 先頭の空行は飛ばす。途中の空行は1つだけ残す。
+                if text.isEmpty {
+                    if let last = lines.last, last != .text("") { lines.append(.text("")) }
+                    continue
+                }
+                for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+                    guard lines.count < maxPreviewLines else { break }
+                    lines.append(.text(String(line)))
+                }
+            }
+        }
+        while lines.last == .text("") { lines.removeLast() }
+        return lines
+    }
+
+    static func searchText(of blocks: [Block]) -> String {
+        blocks.map(\.plainText).filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+}

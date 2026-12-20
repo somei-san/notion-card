@@ -1,7 +1,7 @@
 import Foundation
 
 /// Notionの色。文字色・背景色・選択肢の色に使われる。知らない値は `.default` にする。
-public enum NotionColor: String, Decodable, Sendable, CaseIterable {
+public enum NotionColor: String, Codable, Sendable, CaseIterable {
     case `default`, gray, brown, orange, yellow, green, blue, purple, pink, red
     case grayBackground = "gray_background"
     case brownBackground = "brown_background"

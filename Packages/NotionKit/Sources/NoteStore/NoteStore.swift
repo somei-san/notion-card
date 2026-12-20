@@ -1,0 +1,277 @@
+import Foundation
+import NotionKit
+
+/// 端末に保存したノート（SQLite）。一覧も全文も、ここから読んで表示する（仕様4.8）。
+///
+/// - pages：ページの一覧と、本文を取ったときの `last_edited_time`（差分同期に使う）
+/// - blocks：本文のブロックを、Notionが返したJSONのまま保存（親と順番つき）
+/// - data_sources：タグのチップと色を出すためのスキーマ
+public actor NoteStore {
+    static let schemaVersion = 1
+
+    private let db: SQLiteConnection
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
+
+    /// - Parameter url: SQLiteのファイル。親フォルダーは作る。
+    public init(url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        db = try SQLiteConnection(path: url.path)
+        try Self.migrate(db)
+    }
+
+    private static func migrate(_ db: SQLiteConnection) throws {
+        guard try db.userVersion < schemaVersion else { return }
+        try db.execute("""
+        CREATE TABLE IF NOT EXISTS data_sources (
+            id TEXT PRIMARY KEY,
+            snapshot BLOB NOT NULL,
+            total_count INTEGER NOT NULL DEFAULT 0,
+            last_synced_at REAL
+        );
+        CREATE TABLE IF NOT EXISTS pages (
+            id TEXT PRIMARY KEY,
+            data_source_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            url TEXT NOT NULL,
+            created_time REAL NOT NULL,
+            last_edited_time REAL NOT NULL,
+            multi_selects BLOB NOT NULL,
+            body_edited_time REAL,
+            preview BLOB,
+            body_text TEXT
+        );
+        CREATE INDEX IF NOT EXISTS pages_by_source ON pages (data_source_id, last_edited_time DESC);
+        CREATE TABLE IF NOT EXISTS blocks (
+            page_id TEXT NOT NULL,
+            id TEXT NOT NULL,
+            parent_id TEXT NOT NULL,
+            position INTEGER NOT NULL,
+            json BLOB NOT NULL,
+            PRIMARY KEY (page_id, id)
+        );
+        CREATE INDEX IF NOT EXISTS blocks_by_parent ON blocks (page_id, parent_id, position);
+        PRAGMA user_version = \(schemaVersion);
+        """)
+    }
+
+    // MARK: - データソース
+
+    public func saveSnapshot(_ snapshot: DataSourceSnapshot) throws {
+        try db.prepare("""
+        INSERT INTO data_sources (id, snapshot) VALUES (?, ?)
+        ON CONFLICT (id) DO UPDATE SET snapshot = excluded.snapshot
+        """).run(.text(snapshot.id), .blob(try encoder.encode(snapshot)))
+    }
+
+    public func snapshot(dataSourceID: String) throws -> DataSourceSnapshot? {
+        let statement = try db.prepare("SELECT snapshot FROM data_sources WHERE id = ?")
+        try statement.bind(.text(dataSourceID))
+        guard try statement.step() else { return nil }
+        return try decoder.decode(DataSourceSnapshot.self, from: statement.blob(0))
+    }
+
+    /// ページの一覧を取り終えたことを記録する。
+    public func markListed(dataSourceID: String, totalCount: Int, at date: Date) throws {
+        try db.prepare("UPDATE data_sources SET total_count = ?, last_synced_at = ? WHERE id = ?")
+            .run(.int(totalCount), .date(date), .text(dataSourceID))
+    }
+
+    public func status(dataSourceID: String) throws -> SyncStatus {
+        let source = try db.prepare("SELECT total_count, last_synced_at FROM data_sources WHERE id = ?")
+        try source.bind(.text(dataSourceID))
+        guard try source.step() else { return .empty }
+        let total = source.int(0)
+        let lastSynced = source.isNull(1) ? nil : Date(timeIntervalSince1970: source.double(1))
+
+        let stored = try db.prepare("""
+        SELECT COUNT(*) FROM pages WHERE data_source_id = ? AND body_edited_time = last_edited_time
+        """)
+        try stored.bind(.text(dataSourceID))
+        _ = try stored.step()
+        return SyncStatus(totalCount: total, storedCount: stored.int(0), lastSyncedAt: lastSynced)
+    }
+
+    // MARK: - ページ
+
+    /// ページの一覧を保存する。本文の列はそのまま残す（変わったかは `last_edited_time` で判断する）。
+    public func upsertPages(_ pages: [NotionPage], dataSourceID: String) throws {
+        let statement = try db.prepare("""
+        INSERT INTO pages (id, data_source_id, title, url, created_time, last_edited_time, multi_selects)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET
+            data_source_id = excluded.data_source_id,
+            title = excluded.title,
+            url = excluded.url,
+            created_time = excluded.created_time,
+            last_edited_time = excluded.last_edited_time,
+            multi_selects = excluded.multi_selects
+        """)
+        try db.transaction {
+            for page in pages where !page.inTrash {
+                try statement.run(
+                    .text(page.id),
+                    .text(dataSourceID),
+                    .text(page.title),
+                    .text(page.url),
+                    .date(page.createdTime),
+                    .date(page.lastEditedTime),
+                    .blob(try encoder.encode(page.multiSelectsByPropertyID))
+                )
+            }
+        }
+    }
+
+    /// 一覧に無かったページ（Notionで消された・ゴミ箱に入れられた）を端末から消す。消した数を返す。
+    @discardableResult
+    public func deletePages(dataSourceID: String, keeping ids: Set<String>) throws -> Int {
+        let existing = try db.prepare("SELECT id FROM pages WHERE data_source_id = ?")
+        try existing.bind(.text(dataSourceID))
+        var removed: [String] = []
+        while try existing.step() {
+            let id = existing.text(0)
+            if !ids.contains(id) { removed.append(id) }
+        }
+        guard !removed.isEmpty else { return 0 }
+        let deletePage = try db.prepare("DELETE FROM pages WHERE id = ?")
+        let deleteBlocks = try db.prepare("DELETE FROM blocks WHERE page_id = ?")
+        try db.transaction {
+            for id in removed {
+                try deleteBlocks.run(.text(id))
+                try deletePage.run(.text(id))
+            }
+        }
+        return removed.count
+    }
+
+    /// 本文を取り直す必要があるページ。最終更新が新しい順（新しいものから開けるようにする）。
+    public func pagesNeedingBody(dataSourceID: String) throws -> [(id: String, lastEditedTime: Date)] {
+        let statement = try db.prepare("""
+        SELECT id, last_edited_time FROM pages
+        WHERE data_source_id = ? AND (body_edited_time IS NULL OR body_edited_time != last_edited_time)
+        ORDER BY last_edited_time DESC
+        """)
+        try statement.bind(.text(dataSourceID))
+        var result: [(id: String, lastEditedTime: Date)] = []
+        while try statement.step() {
+            result.append((id: statement.text(0), lastEditedTime: Date(timeIntervalSince1970: statement.double(1))))
+        }
+        return result
+    }
+
+    /// 1ページ分の本文を入れ替える。
+    /// - Parameter editedTime: 一覧を取ったときの、このページの `last_edited_time`。
+    public func saveBody(pageID: String, editedTime: Date, blocks: [BlockRow]) throws {
+        let topLevel = blocks
+            .filter { $0.parentID == pageID }
+            .sorted { $0.position < $1.position }
+            .compactMap { try? Block.decode(json: $0.json) }
+        let all = blocks.compactMap { try? Block.decode(json: $0.json) }
+        let preview = BodySummary.preview(of: topLevel)
+        let searchText = BodySummary.searchText(of: all)
+
+        let deleteBlocks = try db.prepare("DELETE FROM blocks WHERE page_id = ?")
+        let insertBlock = try db.prepare("""
+        INSERT OR REPLACE INTO blocks (page_id, id, parent_id, position, json) VALUES (?, ?, ?, ?, ?)
+        """)
+        let updatePage = try db.prepare("""
+        UPDATE pages SET body_edited_time = ?, preview = ?, body_text = ? WHERE id = ?
+        """)
+        let previewData = try encoder.encode(preview)
+        try db.transaction {
+            try deleteBlocks.run(.text(pageID))
+            for row in blocks {
+                try insertBlock.run(.text(pageID), .text(row.id), .text(row.parentID), .int(row.position), .blob(row.json))
+            }
+            try updatePage.run(.date(editedTime), .blob(previewData), .text(searchText), .text(pageID))
+        }
+    }
+
+    // MARK: - 読む
+
+    /// カード一覧。最終更新の新しい順。
+    public func notes(dataSourceID: String) throws -> [NoteSummary] {
+        let statement = try db.prepare("""
+        SELECT id, title, url, created_time, last_edited_time, multi_selects, preview, body_edited_time
+        FROM pages WHERE data_source_id = ?
+        ORDER BY last_edited_time DESC
+        """)
+        try statement.bind(.text(dataSourceID))
+        var notes: [NoteSummary] = []
+        while try statement.step() {
+            let preview = statement.isNull(6)
+                ? []
+                : (try? decoder.decode([PreviewLine].self, from: statement.blob(6))) ?? []
+            notes.append(NoteSummary(
+                id: statement.text(0),
+                title: statement.text(1),
+                url: URL(string: statement.text(2)),
+                createdTime: Date(timeIntervalSince1970: statement.double(3)),
+                lastEditedTime: Date(timeIntervalSince1970: statement.double(4)),
+                multiSelects: (try? decoder.decode([String: [SelectOption]].self, from: statement.blob(5))) ?? [:],
+                preview: preview,
+                isBodyStored: !statement.isNull(7)
+            ))
+        }
+        return notes
+    }
+
+    /// 1ページの本文（子ブロックつき）。保存していなければ空。
+    public func blocks(pageID: String) throws -> [StoredBlock] {
+        let statement = try db.prepare("""
+        SELECT id, parent_id, json FROM blocks WHERE page_id = ? ORDER BY position
+        """)
+        try statement.bind(.text(pageID))
+        var byParent: [String: [Block]] = [:]
+        while try statement.step() {
+            guard let block = try? Block.decode(json: statement.blob(2)) else { continue }
+            byParent[statement.text(1), default: []].append(block)
+        }
+        func build(_ parentID: String, depth: Int) -> [StoredBlock] {
+            // 念のため深さに上限をつける（循環していても止まるように）
+            guard depth < 32 else { return [] }
+            return (byParent[parentID] ?? []).map { block in
+                StoredBlock(block: block, children: build(block.id, depth: depth + 1))
+            }
+        }
+        return build(pageID, depth: 0)
+    }
+
+    // MARK: - 消す
+
+    /// DBをアプリから外したとき。
+    public func deleteDataSource(_ dataSourceID: String) throws {
+        try db.transaction {
+            try db.prepare("DELETE FROM blocks WHERE page_id IN (SELECT id FROM pages WHERE data_source_id = ?)")
+                .run(.text(dataSourceID))
+            try db.prepare("DELETE FROM pages WHERE data_source_id = ?").run(.text(dataSourceID))
+            try db.prepare("DELETE FROM data_sources WHERE id = ?").run(.text(dataSourceID))
+        }
+    }
+
+    /// 接続を解除したとき。
+    public func deleteAll() throws {
+        try db.execute("DELETE FROM blocks; DELETE FROM pages; DELETE FROM data_sources;")
+    }
+}
+
+/// 保存する1ブロック。
+public struct BlockRow: Equatable, Sendable {
+    public let id: String
+    /// 親ブロックのID。いちばん上のブロックはページのID。
+    public let parentID: String
+    /// 親の中での順番。
+    public let position: Int
+    /// Notionが返したJSON。
+    public let json: Data
+
+    public init(id: String, parentID: String, position: Int, json: Data) {
+        self.id = id
+        self.parentID = parentID
+        self.position = position
+        self.json = json
+    }
+}

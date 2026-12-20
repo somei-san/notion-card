@@ -1,3 +1,4 @@
+import NoteStore
 import NotionKit
 import SwiftUI
 
@@ -22,9 +23,7 @@ struct DatabaseSettingsView: View {
             if let database {
                 tagPropertySection(database)
 
-                Section("同期") {
-                    LabeledContent("最終同期", value: "まだ同期していません")
-                }
+                syncSection
 
                 if let url = database.notionURL {
                     Section {
@@ -55,18 +54,65 @@ struct DatabaseSettingsView: View {
         }
         .navigationTitle(database?.title ?? "データベースの設定")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await loadSchema() }
+        .task {
+            await model.refreshSyncStatus(dataSourceID: dataSourceID)
+            await loadSchema()
+        }
         .confirmationDialog(
             "このデータベースをアプリから外しますか？",
             isPresented: $isConfirmingRemove,
             titleVisibility: .visible
         ) {
             Button("外す", role: .destructive) {
-                try? model.removeDatabase(dataSourceID)
-                dismiss()
+                Task {
+                    try? await model.removeDatabase(dataSourceID)
+                    dismiss()
+                }
             }
         } message: {
             Text("Notionのデータは消えません。端末に保存した内容だけ消えます。")
+        }
+    }
+
+    /// 最終同期と件数（仕様4.8：取り込みの進み具合はここに出し、一覧には出さない）。
+    private var syncSection: some View {
+        let status = model.syncStatuses[dataSourceID] ?? .empty
+        let isSyncing = model.syncingDataSourceID == dataSourceID
+        return Section {
+            LabeledContent("最終同期") {
+                if let date = status.lastSyncedAt {
+                    Text(date.formatted(date: .abbreviated, time: .shortened))
+                } else {
+                    Text("まだ同期していません")
+                }
+            }
+            LabeledContent("保存済み") {
+                Text("\(status.storedCount.formatted()) / \(status.totalCount.formatted())件")
+                    .monospacedDigit()
+            }
+            if let message = model.syncErrorMessage, !isSyncing {
+                Label(message, systemImage: "exclamationmark.triangle")
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+            Button {
+                model.startSync(dataSourceID: dataSourceID)
+            } label: {
+                HStack {
+                    Text(isSyncing ? "同期中…" : "今すぐ同期")
+                    if isSyncing {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isSyncing)
+        } header: {
+            Text("同期")
+        } footer: {
+            if isSyncing && !status.isComplete && status.totalCount > 0 {
+                Text("新しいノートから順に保存しています。保存したものからオフラインでも読めます。")
+            }
         }
     }
 
