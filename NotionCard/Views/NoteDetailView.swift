@@ -78,7 +78,7 @@ struct NoteDetailView: View {
                     } else {
                         progress
                         lineList
-                        if canEdit { continueButton }
+                        if canEdit { tapToContinue }
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
@@ -94,11 +94,8 @@ struct NoteDetailView: View {
         .foregroundStyle(Palette.text)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                if focusedID != nil {
-                    // キーボードを閉じるだけ。書いた内容はもう端末に残っている
-                    Button("完了") { focusedID = nil }
-                        .font(.system(size: 15, weight: .bold))
-                } else if let url = current.url {
+                // 書いている間も位置を変えない。キーボードはバーの右端か、下へスクロールで閉じる（issue #24）
+                if let url = current.url {
                     Link(destination: url) {
                         Label("Notionで開く", systemImage: "arrow.up.right.square")
                             .labelStyle(.titleAndIcon)
@@ -305,19 +302,16 @@ struct NoteDetailView: View {
         }
     }
 
-    /// 本文のいちばん下：タップすると最後に行を足して書き始める。
-    private var continueButton: some View {
-        Button {
-            appendLine()
-        } label: {
-            Text(lines.isEmpty ? "ここをタップして書く" : "ここをタップして続きを書く")
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.faint)
-                .frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 6)
+    /// 本文の下の余白：タップすると最後に続けて書ける（文字は出さない。Keepと同じ）。
+    private var tapToContinue: some View {
+        Color.clear
+            .frame(maxWidth: .infinity, minHeight: 240)
+            .contentShape(Rectangle())
+            .onTapGesture { appendLine() }
+            .accessibilityElement()
+            .accessibilityLabel("続きを書く")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction { appendLine() }
     }
 
     /// 「3 / 7 完了」（仕様4.7）。ToDoが無ければ出さない。
