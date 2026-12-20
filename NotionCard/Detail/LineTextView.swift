@@ -8,7 +8,7 @@ import UIKit
 /// SwiftUIの TextField では「行の先頭での削除」を受け取れないので、UITextView を包む。
 /// - 改行（Return）は文字に入れず `onReturn` に渡す（次の行を作る）
 /// - 先頭での削除は `onBackspaceAtStart` に渡す（前の行とつなげる・消す）
-/// - キーボードの上に細いバー（Aa のメニュー・編集時刻・閉じる）を出す
+/// - キーボードの上に細いバー（Aa のメニュー・閉じる）を出す
 struct LineTextView: UIViewRepresentable {
     /// この行のID（フォーカスの受け渡しに使う）
     let id: String
@@ -231,7 +231,7 @@ final class LineUITextView: UITextView {
     }
 }
 
-/// キーボードの上の細いバー：Aa で行の種類のメニュー、編集時刻、キーボードを閉じる（docs/editing.md 2.2）。
+/// キーボードの上の細いバー：Aa で行の種類のメニューと、キーボードを閉じる（docs/editing.md 2.2）。
 /// `#` に続けて打っている間は、中身がタグの候補に替わる（2.3）。
 struct KeyboardToolbar: View {
     var current: EditableBlock.Kind?
@@ -239,8 +239,6 @@ struct KeyboardToolbar: View {
     var onDone: () -> Void
     /// `#タグ` を打っている間は、種類の切り替えの代わりにタグの候補を出す（docs/editing.md 2.3）
     var tagSuggestions: TagSuggestions?
-    /// 真ん中に小さく出す「編集 12/20 23:20」（送信待ちならそれも）
-    var editedLabel: String?
 
     struct TagSuggestions {
         var options: [SelectOption]
@@ -315,7 +313,7 @@ struct KeyboardToolbar: View {
         .frame(height: 44)
     }
 
-    /// ふだんの細いバー（Google Keep と同じ形）：左に Aa（行の種類のメニュー）、真ん中に編集時刻、右にキーボードを閉じる。
+    /// ふだんの細いバー（Google Keep と同じ形）：左に Aa（行の種類のメニュー）、右にキーボードを閉じる。
     /// 種類はふだんは行頭の記法で変えるので、ボタンを並べっぱなしにはしない（issue #24）。
     private var slimBar: some View {
         HStack(spacing: 0) {
@@ -343,14 +341,7 @@ struct KeyboardToolbar: View {
             .foregroundStyle(Palette.text)
             .disabled(current == nil)
             .accessibilityLabel("行の種類")
-            Spacer(minLength: 8)
-            if let editedLabel {
-                Text(editedLabel)
-                    .font(.system(size: 12))
-                    .foregroundStyle(Palette.sub)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 8)
+            Spacer()
             Button(action: onDone) {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 18))

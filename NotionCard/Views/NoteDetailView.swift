@@ -78,7 +78,6 @@ struct NoteDetailView: View {
                     } else {
                         progress
                         lineList
-                        editedFooter
                         if canEdit { tapToContinue }
                     }
                 } else {
@@ -247,7 +246,17 @@ struct NoteDetailView: View {
                 }
             }
             .padding(.top, 14)
-            .padding(.bottom, 12)
+            HStack(spacing: 8) {
+                Text("最終更新 \(current.lastEditedTime.formatted(date: .abbreviated, time: .shortened))")
+                if model.pendingEditPageIDs.contains(pageID) {
+                    Label("送信待ち", systemImage: "clock")
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Palette.sub)
+            .padding(.top, 4)
+            .padding(.bottom, 16)
         }
     }
 
@@ -291,20 +300,6 @@ struct NoteDetailView: View {
                 }
             }
         }
-    }
-
-    /// 「編集 12/20 23:20」。Keepと同じく本文の後ろに小さく出す（書いている間はキーボードの上のバーにも出す）。
-    private var editedLabel: String {
-        var label = "編集 \(current.lastEditedTime.formatted(date: .abbreviated, time: .shortened))"
-        if model.pendingEditPageIDs.contains(pageID) { label += "・送信待ち" }
-        return label
-    }
-
-    private var editedFooter: some View {
-        Text(editedLabel)
-            .font(.system(size: 12))
-            .foregroundStyle(Palette.faint)
-            .padding(.top, 16)
     }
 
     /// 本文の下の余白：タップすると最後に続けて書ける（文字は出さない。Keepと同じ）。
@@ -372,8 +367,7 @@ struct NoteDetailView: View {
             current: kind,
             onPick: { changeKind(to: $0) },
             onDone: { focusedID = nil },
-            tagSuggestions: tagSuggestions,
-            editedLabel: editedLabel
+            tagSuggestions: tagSuggestions
         )
     }
 
