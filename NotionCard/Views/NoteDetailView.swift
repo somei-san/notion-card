@@ -10,6 +10,8 @@ import SwiftUI
 struct NoteDetailView: View {
     let note: NoteSummary
     let tagPropertyID: String?
+    /// 一覧の＋から開いたとき：本文の1行目にカーソルを置いて始める（docs/editing.md 2.1）
+    var startsWriting = false
 
     @Environment(AppModel.self) private var model
     @State private var blocks: [StoredBlock]?
@@ -22,12 +24,19 @@ struct NoteDetailView: View {
     /// 書いている間に同期などで本文が変わったら、キーボードを閉じてから読み直す（docs/editing.md 3.4）
     @State private var reloadWhenDone = false
     @State private var chain = EditChain()
+    @State private var resolvedPageID: String?
+    @State private var didStartWriting = false
 
     private static let titleID = "title"
 
     /// 同期で更新されていれば新しい方。
     private var current: NoteSummary {
-        model.note(id: note.id) ?? note
+        model.note(id: pageID) ?? note
+    }
+
+    /// 送ったあとは本当のID。新しいノートは仮のID（local-…）で開き、Notionで作られたら付け替わる。
+    private var pageID: String {
+        resolvedPageID ?? note.id
     }
 
     private var canEdit: Bool {
@@ -47,7 +56,7 @@ struct NoteDetailView: View {
                         .background(Palette.banner, in: RoundedRectangle(cornerRadius: 10))
                         .padding(.bottom, 14)
                 }
-                if let failure = model.editFailure, model.pendingEditPageIDs.contains(note.id) {
+                if let failure = model.editFailure, model.pendingEditPageIDs.contains(pageID) {
                     Label("送れませんでした：\(failure)", systemImage: "exclamationmark.triangle")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.sub)
@@ -95,9 +104,9 @@ struct NoteDetailView: View {
         // 開いたとき、同期で本文が変わったとき、送信が済んだときに読み直す
         .task(id: ReloadKey(edited: current.lastEditedTime, revision: model.pendingRevision)) {
             await reload()
-            if let message = await model.notice(pageID: note.id) {
+            if let message = await model.notice(pageID: pageID) {
                 notice = message
-                await model.clearNotice(pageID: note.id)
+                await model.clearNotice(pageID: pageID)
             }
         }
         .onChange(of: focusedID) { old, new in
@@ -115,6 +124,10 @@ struct NoteDetailView: View {
         }
         .onDisappear {
             model.isEditing = false
+            if startsWriting {
+                // 何も書いていなければ作らない。タイトルが空なら本文の1行目をタイトルにする
+                chain.enqueue { [model, pageID = pageID] in await model.finishNewNote(pageID: pageID) }
+            }
             chain.enqueue { [model] in model.sendPendingEdits(after: .zero) }
         }
     }
@@ -131,7 +144,9 @@ struct NoteDetailView: View {
         }
         // 書いた内容が端末に書き込み終わってから読む
         await chain.drain()
-        let loaded = await model.blocks(pageID: note.id)
+        let resolved = await model.resolvedID(note.id)
+        if resolved != resolvedPageID { resolvedPageID = resolved }
+        let loaded = await model.blocks(pageID: pageID)
         guard focusedID == nil else {
             reloadWhenDone = true
             return
@@ -139,7 +154,11 @@ struct NoteDetailView: View {
         blocks = loaded
         lines = loaded.map { EditLine(stored: $0, editable: canEdit) }
         titleDraft = current.title
-        pendingIDs = await model.pendingBlockIDs(pageID: note.id)
+        pendingIDs = await model.pendingBlockIDs(pageID: pageID)
+        if startsWriting, !didStartWriting {
+            didStartWriting = true
+            if lines.isEmpty, canEdit { appendLine() }
+        }
     }
 
     // MARK: - 見出し部分
@@ -176,7 +195,7 @@ struct NoteDetailView: View {
             .padding(.top, 14)
             HStack(spacing: 8) {
                 Text("最終更新 \(current.lastEditedTime.formatted(date: .abbreviated, time: .shortened))")
-                if model.pendingEditPageIDs.contains(note.id) {
+                if model.pendingEditPageIDs.contains(pageID) {
                     Label("送信待ち", systemImage: "clock")
                         .labelStyle(.titleAndIcon)
                 }
@@ -193,11 +212,11 @@ struct NoteDetailView: View {
     private var lineList: some View {
         let numbers = BlockNumbering.numbers(kinds: lines.map(\.numberingKind))
         let context = BlockContext(
-            pageID: note.id,
+            pageID: pageID,
             pageURL: current.url,
             pendingIDs: pendingIDs,
             onToggle: { blockID, checked in toggle(blockID, checked) },
-            loadImage: { [model, pageID = note.id] block in
+            loadImage: { [model, pageID = pageID] block in
                 try await model.imageFile(pageID: pageID, block: block)
             }
         )
@@ -309,7 +328,7 @@ struct NoteDetailView: View {
     private func titleChanged(_ title: String) {
         guard title != titleDraft else { return }
         titleDraft = title
-        chain.enqueue { [model, pageID = note.id] in await model.setTitle(pageID: pageID, title: title) }
+        chain.enqueue { [model, pageID = pageID] in await model.setTitle(pageID: pageID, title: title) }
     }
 
     /// タイトルで改行したら、本文の最初の行へ（無ければ作る）。
@@ -335,7 +354,7 @@ struct NoteDetailView: View {
     private func save(_ draft: EditableBlock, at i: Int) {
         lines[i].draft = draft
         let id = lines[i].id
-        chain.enqueue { [model, pageID = note.id] in await model.editBlock(pageID: pageID, blockID: id, to: draft) }
+        chain.enqueue { [model, pageID = pageID] in await model.editBlock(pageID: pageID, blockID: id, to: draft) }
     }
 
     private func returnPressed(_ id: String, cursor: Int) {
@@ -382,13 +401,13 @@ struct NoteDetailView: View {
     private func removeLine(at i: Int) {
         let id = lines[i].id
         lines.remove(at: i)
-        chain.enqueue { [model, pageID = note.id] in await model.deleteBlock(pageID: pageID, blockID: id) }
+        chain.enqueue { [model, pageID = pageID] in await model.deleteBlock(pageID: pageID, blockID: id) }
     }
 
     private func insertLine(_ block: EditableBlock, at position: Int, after afterID: String?) {
         let id = NoteStore.newLocalID()
         lines.insert(EditLine(id: id, draft: block), at: position)
-        chain.enqueue { [model, pageID = note.id] in
+        chain.enqueue { [model, pageID = pageID] in
             await model.insertBlock(pageID: pageID, after: afterID, block: block, id: id)
         }
         cursorRequest = .init(id: id, offset: 0)
@@ -415,7 +434,7 @@ struct NoteDetailView: View {
             draft.checked = checked
             lines[i].draft = draft
         }
-        chain.enqueue { [model, pageID = note.id] in
+        chain.enqueue { [model, pageID = pageID] in
             await model.toggleToDo(pageID: pageID, blockID: blockID, checked: checked)
         }
         if focusedID == nil {

@@ -257,6 +257,76 @@ final class EditSenderTests: XCTestCase {
         XCTAssertTrue(notes.contains { $0.id == pageID }, "送れていない新しいノートは同期で消さない")
     }
 
+    func testEmptyNewNoteIsDiscarded() async throws {
+        let pageID = try await store.createNote(dataSourceID: "ds-1", title: "", tagPropertyID: nil, tags: [])
+        try await store.insertBlock(pageID: pageID, after: nil, block: EditableBlock(kind: .paragraph, text: "  "))
+
+        let discarded = try await store.finishNewNote(pageID: pageID)
+
+        XCTAssertTrue(discarded)
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertFalse(notes.contains { $0.id == pageID }, "何も書いていなければ作らない")
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty, "Notionにも送らない")
+        try await sender.flush()
+        XCTAssertTrue(notion.requests.isEmpty)
+    }
+
+    func testNewNoteWithoutTitleUsesFirstLine() async throws {
+        let pageID = try await store.createNote(dataSourceID: "ds-1", title: "", tagPropertyID: nil, tags: [])
+        let first = try await store.insertBlock(pageID: pageID, after: nil, block: EditableBlock(kind: .paragraph, text: ""))
+        try await store.insertBlock(pageID: pageID, after: first, block: todo(String(repeating: "あ", count: 50)))
+
+        let discarded = try await store.finishNewNote(pageID: pageID)
+
+        XCTAssertFalse(discarded)
+        try await sender.flush()
+        let created = try XCTUnwrap(notion.pages.first { $0.id != "p1" })
+        XCTAssertEqual(created.title, String(repeating: "あ", count: 40), "空でない最初の行を40文字まで")
+    }
+
+    func testNewNoteIsHeldUntilScreenCloses() async throws {
+        let pageID = try await store.createNote(
+            dataSourceID: "ds-1", title: "", tagPropertyID: nil, tags: [], holdUntilFinished: true
+        )
+        try await sender.flush()
+        XCTAssertTrue(notion.requests.isEmpty, "書いている間（キーボードを閉じただけ）は作らない")
+
+        try await store.insertBlock(pageID: pageID, after: nil, block: todo("キャベツ"))
+        try await store.finishNewNote(pageID: pageID)
+        try await sender.flush()
+        let created = try XCTUnwrap(notion.pages.first { $0.id != "p1" })
+        XCTAssertEqual(created.title, "キャベツ")
+    }
+
+    func testNewNoteWithTitleKeepsIt() async throws {
+        let pageID = try await store.createNote(dataSourceID: "ds-1", title: "", tagPropertyID: nil, tags: [])
+        try await store.setTitle(pageID: pageID, title: "八百屋")
+        try await store.finishNewNote(pageID: pageID)
+        try await sender.flush()
+        XCTAssertEqual(notion.pages.first { $0.id != "p1" }?.title, "八百屋")
+    }
+
+    func testOldLocalIDsKeepWorkingAfterSend() async throws {
+        let pageID = try await store.createNote(dataSourceID: "ds-1", title: "八百屋", tagPropertyID: nil, tags: [])
+        let blockID = try await store.insertBlock(pageID: pageID, after: nil, block: todo("キャベツ"))
+        try await sender.flush()
+
+        let realPage = try await store.resolvedID(pageID)
+        let realBlock = try await store.resolvedID(blockID)
+        XCTAssertFalse(PendingEdit.isLocalID(realPage))
+        XCTAssertFalse(PendingEdit.isLocalID(realBlock))
+
+        // 開いたままの画面は古い仮IDのまま書き続ける
+        try await store.updateBlock(pageID: pageID, blockID: blockID, to: todo("キャベツ 半分"))
+        try await store.insertBlock(pageID: pageID, after: blockID, block: todo("にんじん"))
+        try await sender.flush()
+
+        XCTAssertEqual(notion.body(of: realPage).map(\.text), ["キャベツ 半分", "にんじん"])
+        let blocks = try await store.blocks(pageID: pageID)
+        XCTAssertEqual(blocks.map(\.block.plainText), ["キャベツ 半分", "にんじん"], "古いIDでも読める")
+    }
+
     func testPermissionErrorStopsAndIsReported() async throws {
         try await store.insertBlock(pageID: "p1", after: "t2", block: todo("豆腐"))
         notion.failNext = (status: 403, code: "restricted_resource")

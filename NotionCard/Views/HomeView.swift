@@ -11,6 +11,8 @@ struct HomeView: View {
     @State private var isShowingDatabaseSettings = false
     @State private var openedNote: NoteSummary?
     @State private var isShowingSearch = false
+    /// 一覧の＋で作ったノート（docs/editing.md 2.1）
+    @State private var newNote: NoteSummary?
 
     var body: some View {
         NavigationStack {
@@ -35,6 +37,9 @@ struct HomeView: View {
             }
             .navigationDestination(item: $openedNote) { note in
                 NoteDetailView(note: note, tagPropertyID: tagPropertyID)
+            }
+            .navigationDestination(item: $newNote) { note in
+                NoteDetailView(note: note, tagPropertyID: tagPropertyID, startsWriting: true)
             }
             .sheet(isPresented: $isShowingSwitcher) {
                 DatabaseSwitcherSheet()
@@ -98,11 +103,37 @@ struct HomeView: View {
                         .padding(.vertical, 12)
                 }
             }
-            .padding(.bottom, 24)
+            .padding(.bottom, 88)
         }
         .refreshable {
             await model.syncNow()
         }
+        .overlay(alignment: .bottomTrailing) {
+            newNoteButton(database, selectedTag: selectedTag)
+        }
+    }
+
+    /// 右下の＋。絞り込み中のタグを付けた新しいノートを作り、本文から書き始める。
+    private func newNoteButton(_ database: RegisteredDatabase, selectedTag: String?) -> some View {
+        Button {
+            Task {
+                let tag = selectedTag.flatMap { name in
+                    NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes)
+                        .first { $0.name == name }
+                }
+                if let note = await model.createNote(tag: tag) { newNote = note }
+            }
+        } label: {
+            Image(systemName: "plus")
+                .font(.system(size: 24, weight: .semibold))
+                .foregroundStyle(Palette.ground)
+                .frame(width: 56, height: 56)
+                .background(Palette.text, in: Circle())
+                .shadow(color: .black.opacity(0.22), radius: 7, y: 4)
+        }
+        .padding(.trailing, 20)
+        .padding(.bottom, 20)
+        .accessibilityLabel("新しいノート")
     }
 
     private func column(_ notes: [NoteSummary]) -> some View {
