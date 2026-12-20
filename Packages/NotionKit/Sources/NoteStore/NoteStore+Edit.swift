@@ -54,6 +54,12 @@ extension NoteStore {
     }
 
     /// 送れずに止まっている編集の理由（権限が無いなど）。無ければ nil。
+    /// 送れずに止まっている編集があるページの数（一覧の知らせ：issue #25）。
+    public func failedEditPageCount() throws -> Int {
+        let statement = try db.prepare("SELECT COUNT(DISTINCT page_id) FROM pending_edits WHERE last_error IS NOT NULL")
+        return try statement.step() ? statement.int(0) : 0
+    }
+
     public func editFailure() throws -> String? {
         let statement = try db.prepare("SELECT last_error FROM pending_edits WHERE last_error IS NOT NULL ORDER BY seq LIMIT 1")
         return try statement.step() ? statement.text(0) : nil

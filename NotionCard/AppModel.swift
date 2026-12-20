@@ -25,6 +25,8 @@ final class AppModel {
     private(set) var syncingDataSourceID: String?
     /// 最後の同期の失敗（成功したら消す）。
     private(set) var syncErrorMessage: String?
+    /// 最後の同期が401で止まった（接続し直すまで）。
+    private(set) var isDisconnected = false
 
     /// いま見ているDBのノート（端末に保存した分）。
     private(set) var notes: [NoteSummary] = []
@@ -49,8 +51,12 @@ final class AppModel {
     var isEditing = false
     /// 送信待ちの編集があるページ（カードの「送信待ち」の印）。
     private(set) var pendingEditPageIDs: Set<String> = []
+    /// Notionの内容に合わせたページ（カードの「Notionに合わせました」の印、issue #25）。
+    private(set) var mergedPageIDs: Set<String> = []
     /// 送れずに止まっている編集の理由（権限が無いなど）。
     private(set) var editFailure: String?
+    /// 送れずに止まっている編集があるページの数。
+    private(set) var failedEditPageCount = 0
     /// 送信待ちの件数（全文の「送信待ち」の印を読み直すきっかけに使う）。
     private(set) var pendingRevision = 0
 
@@ -121,6 +127,7 @@ final class AppModel {
         guard !token.isEmpty else { throw ConnectError.empty }
         _ = try await makeClient(StaticTokenProvider(token)).me()
         try tokenStore.save(token)
+        isDisconnected = false
         updatePhase()
     }
 
@@ -270,14 +277,16 @@ final class AppModel {
                 await self?.setSyncStatus(status, for: dataSourceID)
             }
             syncErrorMessage = nil
+            isDisconnected = false
             pendingRevision += 1
             if dataSourceID == currentDatabase?.dataSourceID { await loadNotes() }
             await pruneImages()
         } catch {
             if !Task.isCancelled && !(error is CancellationError) {
                 // 401は同期を止めて再接続を促す。保存済みの内容は読めるまま（仕様5.2）
-                syncErrorMessage = (error as? NotionError) == .unauthorized
-                    ? "Notionとの接続が切れました。アプリの設定から接続し直してください。"
+                isDisconnected = (error as? NotionError) == .unauthorized
+                syncErrorMessage = isDisconnected
+                    ? "Notionとの接続が切れました。一覧の上の「接続し直す」から、トークンを貼り付け直してください。"
                     : error.localizedDescription
             }
         }
@@ -388,6 +397,7 @@ final class AppModel {
 
     func clearNotice(pageID: String) async {
         try? await noteStore.clearNotice(pageID: pageID)
+        await editsChanged()
     }
 
     // MARK: - 入力・編集（docs/editing.md）
@@ -412,6 +422,43 @@ final class AppModel {
     func setTitle(pageID: String, title: String) async {
         try? await noteStore.setTitle(pageID: pageID, title: title)
         await editsChanged()
+    }
+
+    // MARK: - Notionを優先したときに残した自分の文章（docs/editing.md 3.3）
+
+    func keptEdits(pageID: String) async -> [KeptEdit] {
+        (try? await noteStore.keptEdits(pageID: pageID)) ?? []
+    }
+
+    /// 帯を閉じたとき。残した文章も消す。
+    func dismissKeptEdits(pageID: String) async {
+        try? await noteStore.dismissKeptEdits(pageID: pageID)
+        try? await noteStore.clearNotice(pageID: pageID)
+    }
+
+    /// 残した文章を本文の末尾に足す。Notion側の内容は書き換えず、新しい段落として足すだけ。
+    func appendToBody(pageID: String, text: String) async {
+        var after = (try? await noteStore.blocks(pageID: pageID))?.last?.block.id
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            after = try? await noteStore.insertBlock(
+                pageID: pageID, after: after, block: EditableBlock(kind: .paragraph, text: trimmed)
+            )
+        }
+        await editsChanged()
+        pendingRevision += 1
+        await loadNotes()
+        sendPendingEdits(after: .seconds(1))
+    }
+
+    /// 30日たった残した文章を消す（起動ごとに1回）。
+    @ObservationIgnored private var didPruneKeptEdits = false
+
+    private func pruneKeptEditsOnce() async {
+        guard !didPruneKeptEdits else { return }
+        didPruneKeptEdits = true
+        try? await noteStore.pruneKeptEdits(olderThan: Date().addingTimeInterval(-30 * 24 * 60 * 60))
     }
 
     /// タグを付ける・外す（docs/editing.md 2.3）。無い名前は送ったときにNotionで選択肢が増える。
@@ -452,6 +499,17 @@ final class AppModel {
 
     private func editsChanged() async {
         pendingEditPageIDs = (try? await noteStore.pageIDsWithPendingEdits()) ?? []
+        mergedPageIDs = (try? await noteStore.pageIDsWithNotices()) ?? []
+        editFailure = try? await noteStore.editFailure()
+        failedEditPageCount = (try? await noteStore.failedEditPageCount()) ?? 0
+    }
+
+    /// 送れずに止まった編集を、もう一度送る（権限を直したあとなど）。
+    func retryFailedEdits() async {
+        try? await noteStore.retryFailedEdits()
+        editFailure = nil
+        failedEditPageCount = 0
+        sendPendingEdits(after: .zero)
     }
 
     /// 送信待ちの編集を裏で送る。
@@ -501,6 +559,7 @@ final class AppModel {
             return
         }
         lastNotesReload = Date()
+        await pruneKeptEditsOnce()
         let loaded = (try? await noteStore.notes(dataSourceID: id)) ?? []
         let loadedSnapshot = try? await noteStore.snapshot(dataSourceID: id)
         // 読んでいる間にDBが切り替わっていたら捨てる

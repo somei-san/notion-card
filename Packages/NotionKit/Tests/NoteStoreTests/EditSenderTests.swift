@@ -159,6 +159,8 @@ final class EditSenderTests: XCTestCase {
         XCTAssertEqual(kept.first?.notion, "卵（10個入り）")
         let notice = try await store.notice(pageID: "p1")
         XCTAssertEqual(notice, EditSender.notionWinsNotice)
+        let merged = try await store.pageIDsWithNotices()
+        XCTAssertEqual(merged, ["p1"], "一覧のカードにも印を出す（issue #25）")
 
         try await store.dismissKeptEdits(pageID: "p1")
         let after = try await store.keptEdits(pageID: "p1")
@@ -337,6 +339,8 @@ final class EditSenderTests: XCTestCase {
         XCTAssertEqual(failure, EditSender.missingInsertPermission)
         let pending = try await store.pendingEdits()
         XCTAssertEqual(pending.count, 1, "送れなかった編集は残す")
+        let failedPages = try await store.failedEditPageCount()
+        XCTAssertEqual(failedPages, 1)
     }
 
     func testSyncSendsEditsAndThenRefreshes() async throws {

@@ -8,6 +8,8 @@ struct NoteCardView: View {
     let tagPropertyID: String?
     /// 送信待ちの編集がある（docs/editing.md 2.4）
     var isPending = false
+    /// Notionの内容に合わせた（競合。issue #25）
+    var isMerged = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -38,6 +40,14 @@ struct NoteCardView: View {
                     }
                 }
                 .padding(.top, 10)
+            }
+
+            if isMerged {
+                Label("Notionに合わせました", systemImage: "arrow.triangle.2.circlepath")
+                    .labelStyle(.titleAndIcon)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.infoAccent)
+                    .padding(.top, 8)
             }
 
             HStack(spacing: 6) {

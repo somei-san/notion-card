@@ -43,31 +43,3 @@ struct TagChipsBar: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 }
-
-/// オフラインのときだけ出す小さな帯（仕様4.8）。
-struct OfflineBanner: View {
-    let lastSyncedAt: Date?
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "wifi.slash")
-                .font(.system(size: 12, weight: .semibold))
-            Text(label)
-                .font(.system(size: 12))
-        }
-        .foregroundStyle(Palette.sub)
-        .padding(.horizontal, 12)
-        .frame(height: 32)
-        .background(Palette.banner, in: Capsule())
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 20)
-        .padding(.top, 2)
-        .accessibilityElement(children: .combine)
-    }
-
-    private var label: String {
-        guard let lastSyncedAt else { return "オフライン" }
-        let time = lastSyncedAt.formatted(.dateTime.hour().minute())
-        return "オフライン・\(NoteListLogic.dateLabel(lastSyncedAt)) \(time) に同期"
-    }
-}

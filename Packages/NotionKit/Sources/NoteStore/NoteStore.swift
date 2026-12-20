@@ -523,6 +523,14 @@ public actor NoteStore {
         return try statement.step() ? statement.text(0) : nil
     }
 
+    /// Notionの内容に合わせた知らせがあるページ（一覧の「Notionに合わせました」：issue #25）。
+    public func pageIDsWithNotices() throws -> Set<String> {
+        let statement = try db.prepare("SELECT page_id FROM notices")
+        var ids = Set<String>()
+        while try statement.step() { ids.insert(statement.text(0)) }
+        return ids
+    }
+
     public func clearNotice(pageID rawPageID: String) throws {
         let pageID = try resolvedID(rawPageID)
         try db.prepare("DELETE FROM notices WHERE page_id = ?").run(.text(pageID))

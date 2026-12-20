@@ -208,9 +208,17 @@ final class AppModelTests: XCTestCase {
                        json: #"{"object":"error","status":401,"code":"unauthorized","message":"invalid"}"#)
         await model.syncNow(dataSourceID: "ds-1")
 
-        XCTAssertEqual(model.syncErrorMessage, "Notionとの接続が切れました。アプリの設定から接続し直してください。")
+        XCTAssertEqual(model.syncErrorMessage, "Notionとの接続が切れました。一覧の上の「接続し直す」から、トークンを貼り付け直してください。")
+        XCTAssertTrue(model.isDisconnected)
         let notes = try await noteStore.notes(dataSourceID: "ds-1")
         XCTAssertEqual(notes.count, 1, "保存済みの内容は残る")
+
+        // 接続し直しても、保存済みのノートは消さない（issue #25）
+        transport.stub("GET", "/v1/users/me", json: Samples.me)
+        try await model.connect(token: "ntn_new")
+        XCTAssertFalse(model.isDisconnected)
+        let kept = try await noteStore.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(kept.count, 1)
     }
 
     // MARK: - チェックリスト
@@ -237,6 +245,23 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(patch?.httpBody.map { String(decoding: $0, as: UTF8.self) }, #"{"to_do":{"checked":true}}"#)
         let pendingAfter = await model.pendingBlockIDs(pageID: "p1")
         XCTAssertTrue(pendingAfter.isEmpty)
+    }
+
+    func testKeptTextIsAppendedAsNewParagraphs() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.toDo(id: "t1", text: "卵", checked: false))],"next_cursor":null,"has_more":false}"#)
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        await model.appendToBody(pageID: "p1", text: "牛乳\n\n豆腐")
+        model.holdPendingEdits()
+
+        let blocks = await model.blocks(pageID: "p1")
+        XCTAssertEqual(blocks.map(\.block.plainText), ["卵", "牛乳", "豆腐"], "Notionの内容はそのまま、末尾に足す")
+        XCTAssertEqual(blocks.last?.block.type, "paragraph")
+        XCTAssertTrue(model.pendingEditPageIDs.contains("p1"))
     }
 
     // MARK: - 検索・バックグラウンド更新
