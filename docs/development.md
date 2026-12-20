@@ -80,6 +80,13 @@ scripts/install-device.sh                               # 今すぐ入れる（N
 - 対応するブロックを増やしたとき（M8など）は、`schemaVersion` を上げてカードの冒頭と検索用の文字列だけ作り直す（本文はJSONのまま保存してあるので取り直さない）。
 - `ImageCache` / `ImageLoader`：全文で開いた画像だけを `Application Support/Notes/Images/<ページID>/<ブロックID>-<最終更新>` に保存する。NotionのファイルURLは約1時間で切れるので、期限切れやダウンロード失敗のときは `GET /v1/blocks/{id}` で新しいURLを取り直す。画像の取得にはNotionのトークンを付けない。消えたページの画像は同期のあとに片付け、接続の解除で全部消す。
 
+### アプリアイコン
+
+- 元は `design/app-icon/` の SVG（通常・ダーク・ティンテッドの3つ）。オレンジ地に白いカードの束と黒いN。Nは文字ではなく図形にしてあるので、フォントに左右されない。
+- 直したら `python3 scripts/export-app-icon.py`（要 `pip install cairosvg pillow`）で `AppIcon.appiconset` の PNG を書き出し直す。
+- 通常とダークは透過なし、ティンテッドは透過ありの白黒（iOSが色を付ける）。角丸はiOSが付けるので、正方形のまま書き出す。
+- NotionのロゴやNotionと紛らわしい見た目（白い四角に黒いセリフ体のNなど）は使わない（App Store公開時の商標のため）。
+
 ## テスト
 
 ```sh
