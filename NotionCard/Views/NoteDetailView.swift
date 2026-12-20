@@ -26,6 +26,9 @@ struct NoteDetailView: View {
     @State private var chain = EditChain()
     @State private var resolvedPageID: String?
     @State private var didStartWriting = false
+    /// Notionを優先したときに残した自分の文章（docs/editing.md 3.3）
+    @State private var kept: [KeptEdit] = []
+    @State private var isShowingKept = false
     /// 打っている途中の `#タグ`（行のID と範囲）
     @State private var tagQuery: (lineID: String, query: HashtagQuery)?
 
@@ -49,7 +52,9 @@ struct NoteDetailView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 header
-                if let notice {
+                if !kept.isEmpty {
+                    keptBanner
+                } else if let notice {
                     Label(notice, systemImage: "arrow.triangle.2.circlepath")
                         .font(.system(size: 13))
                         .foregroundStyle(Palette.sub)
@@ -106,6 +111,7 @@ struct NoteDetailView: View {
         // 開いたとき、同期で本文が変わったとき、送信が済んだときに読み直す
         .task(id: ReloadKey(edited: current.lastEditedTime, revision: model.pendingRevision)) {
             await reload()
+            kept = await model.keptEdits(pageID: pageID)
             if let message = await model.notice(pageID: pageID) {
                 notice = message
                 await model.clearNotice(pageID: pageID)
@@ -123,6 +129,14 @@ struct NoteDetailView: View {
                     Task { await reload() }
                 }
             }
+        }
+        .sheet(isPresented: $isShowingKept) {
+            KeptEditsSheet(
+                edits: kept,
+                onAppend: { text in
+                    Task { await model.appendToBody(pageID: pageID, text: text) }
+                }
+            )
         }
         .onDisappear {
             model.isEditing = false
@@ -161,6 +175,43 @@ struct NoteDetailView: View {
             didStartWriting = true
             if lines.isEmpty, canEdit { appendLine() }
         }
+    }
+
+    // MARK: - Notionに合わせた知らせ（docs/editing.md 3.3）
+
+    /// 「Notionの内容に合わせました（2か所）」。タップで合わせる前の自分の文章、×で閉じる（残した文章も消す）。
+    private var keptBanner: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Button { isShowingKept = true } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Notion側で変更されていたので、Notionの内容に合わせました（\(kept.count)か所）",
+                          systemImage: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.sub)
+                    Text("合わせる前の自分の文章を見る")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Palette.text)
+                        .padding(.leading, 26)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            Button {
+                kept = []
+                notice = nil
+                Task { await model.dismissKeptEdits(pageID: pageID) }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Palette.faint)
+                    .frame(width: 32, height: 32)
+            }
+            .accessibilityLabel("知らせを閉じる（残した文章も消す）")
+        }
+        .padding(12)
+        .background(Palette.banner, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.bottom, 14)
     }
 
     // MARK: - 見出し部分
