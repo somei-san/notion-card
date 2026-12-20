@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import NotionKit
 
 /// 決めておいたレスポンスを順に返し、受け取ったリクエストを記録する。

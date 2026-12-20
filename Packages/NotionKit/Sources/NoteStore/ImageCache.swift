@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import NotionKit
 
 /// 全文で開いた画像を端末に保存しておく場所（仕様4.8）。
