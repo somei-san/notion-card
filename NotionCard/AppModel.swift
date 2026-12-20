@@ -414,6 +414,35 @@ final class AppModel {
         await editsChanged()
     }
 
+    /// 一覧の＋（docs/editing.md 2.1）。端末にだけ作って一覧のいちばん上に出す。
+    /// 絞り込み中のタグは最初から付ける。何も書かずに閉じたら `finishNewNote` で消える。
+    func createNote(tag: SelectOption?) async -> NoteSummary? {
+        guard let database = currentDatabase else { return nil }
+        var tagPropertyID: String?
+        if case let .property(id, _) = database.tagProperty { tagPropertyID = id }
+        guard let pageID = try? await noteStore.createNote(
+            dataSourceID: database.dataSourceID,
+            title: "",
+            tagPropertyID: tagPropertyID,
+            tags: tag.map { [$0] } ?? [],
+            holdUntilFinished: true
+        ) else { return nil }
+        await loadNotes()
+        return note(id: pageID)
+    }
+
+    /// 新しいノートの画面を閉じたとき。何も書いていなければ作らない。タイトルが空なら本文の1行目にする。
+    func finishNewNote(pageID: String) async {
+        _ = try? await noteStore.finishNewNote(pageID: pageID)
+        await editsChanged()
+        await loadNotes()
+    }
+
+    /// 仮のID（local-…）が送ったあと付け替わっていれば、本当のID。
+    func resolvedID(_ id: String) async -> String {
+        (try? await noteStore.resolvedID(id)) ?? id
+    }
+
     private func editsChanged() async {
         pendingEditPageIDs = (try? await noteStore.pageIDsWithPendingEdits()) ?? []
     }

@@ -25,7 +25,9 @@ extension NoteStore {
     // MARK: - 読む
 
     /// 端末のブロックを、アプリで書ける形で。書けないブロック（装飾つきなど）や無いときは nil。
-    public func editableBlock(pageID: String, blockID: String) throws -> EditableBlock? {
+    public func editableBlock(pageID rawPageID: String, blockID rawBlockID: String) throws -> EditableBlock? {
+        let pageID = try resolvedID(rawPageID)
+        let blockID = try resolvedID(rawBlockID)
         guard let json = try blockJSON(pageID: pageID, blockID: blockID),
               let block = try? Block.decode(json: json)
         else { return nil }
@@ -68,9 +70,11 @@ extension NoteStore {
         title: String,
         tagPropertyID: String?,
         tags: [SelectOption],
+        holdUntilFinished: Bool = false,
         at now: Date = Date()
     ) throws -> String {
         let pageID = PendingEdit.newLocalID()
+        if holdUntilFinished { heldNewPages.insert(pageID) }
         var multiSelects: [String: [SelectOption]] = [:]
         if let tagPropertyID { multiSelects[tagPropertyID] = tags }
         try db.transaction {
@@ -99,13 +103,15 @@ extension NoteStore {
     /// - Parameter id: 画面で先に振った仮のID（`NoteStore.newLocalID()`）。nil ならここで振る。
     @discardableResult
     public func insertBlock(
-        pageID: String,
-        after afterBlockID: String?,
+        pageID rawPageID: String,
+        after rawAfterBlockID: String?,
         block: EditableBlock,
         id: String? = nil,
         at now: Date = Date()
     ) throws -> String {
         let blockID = id ?? PendingEdit.newLocalID()
+        let pageID = try resolvedID(rawPageID)
+        let afterBlockID = try rawAfterBlockID.map(resolvedID)
         try db.transaction {
             try insertLocalBlock(pageID: pageID, parentID: pageID, after: afterBlockID, id: blockID,
                                  json: try block.storedJSON(id: blockID, editedAt: now))
@@ -117,7 +123,9 @@ extension NoteStore {
     }
 
     /// ブロックの文字・種類・チェックを書き換える。書けないブロックなら何もしない。
-    public func updateBlock(pageID: String, blockID: String, to block: EditableBlock, at now: Date = Date()) throws {
+    public func updateBlock(pageID rawPageID: String, blockID rawBlockID: String, to block: EditableBlock, at now: Date = Date()) throws {
+        let pageID = try resolvedID(rawPageID)
+        let blockID = try resolvedID(rawBlockID)
         guard let json = try blockJSON(pageID: pageID, blockID: blockID),
               let current = (try? Block.decode(json: json)).flatMap(EditableBlock.init)
         else { return }
@@ -135,7 +143,9 @@ extension NoteStore {
     }
 
     /// ブロックを消す。書けないブロックは消さない（Notionで消す）。
-    public func deleteBlock(pageID: String, blockID: String, at now: Date = Date()) throws {
+    public func deleteBlock(pageID rawPageID: String, blockID rawBlockID: String, at now: Date = Date()) throws {
+        let pageID = try resolvedID(rawPageID)
+        let blockID = try resolvedID(rawBlockID)
         guard let before = try pendingCheckBefore(blockID: blockID) ?? editableBlock(pageID: pageID, blockID: blockID) else { return }
         try db.transaction {
             try db.prepare("DELETE FROM pending_checks WHERE block_id = ?").run(.text(blockID))
@@ -146,7 +156,8 @@ extension NoteStore {
         try recomputeSummary(pageID: pageID)
     }
 
-    public func setTitle(pageID: String, title: String, at now: Date = Date()) throws {
+    public func setTitle(pageID rawPageID: String, title: String, at now: Date = Date()) throws {
+        let pageID = try resolvedID(rawPageID)
         let statement = try db.prepare("SELECT title FROM pages WHERE id = ?")
         try statement.bind(.text(pageID))
         guard try statement.step() else { return }
@@ -161,7 +172,8 @@ extension NoteStore {
     }
 
     /// タグを付ける／外す。
-    public func setTag(pageID: String, propertyID: String, option: SelectOption, on: Bool, at now: Date = Date()) throws {
+    public func setTag(pageID rawPageID: String, propertyID: String, option: SelectOption, on: Bool, at now: Date = Date()) throws {
+        let pageID = try resolvedID(rawPageID)
         let statement = try db.prepare("SELECT multi_selects FROM pages WHERE id = ?")
         try statement.bind(.text(pageID))
         guard try statement.step() else { return }
@@ -184,7 +196,8 @@ extension NoteStore {
 
     // MARK: - 自分の文章を残す（docs/editing.md 3.3）
 
-    public func keptEdits(pageID: String) throws -> [KeptEdit] {
+    public func keptEdits(pageID rawPageID: String) throws -> [KeptEdit] {
+        let pageID = try resolvedID(rawPageID)
         let statement = try db.prepare("""
         SELECT id, page_id, label, mine, notion, created_at FROM kept_edits WHERE page_id = ? ORDER BY id
         """)
@@ -201,7 +214,8 @@ extension NoteStore {
     }
 
     /// 帯を閉じたとき。
-    public func dismissKeptEdits(pageID: String) throws {
+    public func dismissKeptEdits(pageID rawPageID: String) throws {
+        let pageID = try resolvedID(rawPageID)
         try db.prepare("DELETE FROM kept_edits WHERE page_id = ?").run(.text(pageID))
     }
 
@@ -215,7 +229,10 @@ extension NoteStore {
     func firstPendingEdit() throws -> EditQueue.Entry? {
         let statement = try db.prepare("SELECT seq, payload FROM pending_edits WHERE last_error IS NULL ORDER BY seq LIMIT 1")
         guard try statement.step() else { return nil }
-        return EditQueue.Entry(seq: statement.int(0), edit: try decoder.decode(PendingEdit.self, from: statement.blob(1)))
+        let entry = EditQueue.Entry(seq: statement.int(0), edit: try decoder.decode(PendingEdit.self, from: statement.blob(1)))
+        // 書きかけの新しいノートは、画面を閉じるまで送らない（後ろの編集も順番を守って待つ）
+        if case let .createPage(create) = entry.edit, heldNewPages.contains(create.pageID) { return nil }
+        return entry
     }
 
     func removePendingEdit(seq: Int) throws {
@@ -256,6 +273,7 @@ extension NoteStore {
                 .run(.text(newID), .text(pageID), .text(localID))
             try db.prepare("UPDATE pending_checks SET block_id = ? WHERE block_id = ?").run(.text(newID), .text(localID))
             try replaceQueuedID(localID, with: newID)
+            try addAlias(localID, newID)
         }
         try recomputeSummary(pageID: pageID)
     }
@@ -272,6 +290,7 @@ extension NoteStore {
                 try db.prepare("UPDATE \(table) SET page_id = ? WHERE page_id = ?").run(.text(page.id), .text(localID))
             }
             try replaceQueuedID(localID, with: page.id)
+            try addAlias(localID, page.id)
         }
     }
 
@@ -311,6 +330,73 @@ extension NoteStore {
         INSERT INTO notices (page_id, message) VALUES (?, ?)
         ON CONFLICT (page_id) DO UPDATE SET message = excluded.message
         """).run(.text(pageID), .text(message))
+    }
+
+    // MARK: - 仮のIDの付け替え
+
+    /// 仮のIDが付け替わっていれば、今のID。付け替わっていなければそのまま。
+    public func resolvedID(_ id: String) throws -> String {
+        guard PendingEdit.isLocalID(id) else { return id }
+        let statement = try db.prepare("SELECT new_id FROM id_aliases WHERE old_id = ?")
+        var current = id
+        // 種類を変えると、付け替えたIDがさらに付け替わることがある
+        for _ in 0..<8 {
+            try statement.bind(.text(current))
+            guard try statement.step() else { break }
+            current = statement.text(0)
+        }
+        return current
+    }
+
+    private func addAlias(_ old: String, _ new: String) throws {
+        try db.prepare("INSERT OR REPLACE INTO id_aliases (old_id, new_id) VALUES (?, ?)").run(.text(old), .text(new))
+    }
+
+    // MARK: - 新しいノートを閉じたとき（docs/editing.md 2.1）
+
+    /// 一覧の＋から作ったノートを閉じたとき。
+    /// - 何も書いていなければ、ノートを作らない（端末から消し、Notionにも送らない）
+    /// - タイトルが空なら、本文の1行目（最大40文字）をタイトルにする
+    /// - Returns: ノートを作らなかったら true
+    @discardableResult
+    public func finishNewNote(pageID rawPageID: String, at now: Date = Date()) throws -> Bool {
+        let pageID = try resolvedID(rawPageID)
+        heldNewPages.remove(rawPageID)
+        let titleStatement = try db.prepare("SELECT title FROM pages WHERE id = ?")
+        try titleStatement.bind(.text(pageID))
+        guard try titleStatement.step() else { return false }
+        let title = titleStatement.text(0)
+        let texts = try blocks(pageID: pageID).map { $0.block.plainText }
+
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           texts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            // まだNotionに送っていなければ消す。送ったあと（書いてから全部消したなど）はそのまま残す
+            guard PendingEdit.isLocalID(pageID) else { return false }
+            try db.transaction {
+                try db.prepare("DELETE FROM notes_fts WHERE rowid = (SELECT rowid FROM pages WHERE id = ?)").run(.text(pageID))
+                for table in ["blocks", "pending_checks", "notices", "pending_edits", "kept_edits"] {
+                    try db.prepare("DELETE FROM \(table) WHERE page_id = ?").run(.text(pageID))
+                }
+                try db.prepare("DELETE FROM pages WHERE id = ?").run(.text(pageID))
+            }
+            return true
+        }
+        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let fallback = Self.fallbackTitle(from: texts)
+            if !fallback.isEmpty { try setTitle(pageID: pageID, title: fallback, at: now) }
+        }
+        return false
+    }
+
+    /// タイトルが無いときのタイトル：本文の最初の、空でない行（最大40文字）。
+    static func fallbackTitle(from texts: [String]) -> String {
+        for text in texts {
+            for line in text.split(whereSeparator: \.isNewline) {
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty { return String(trimmed.prefix(40)) }
+            }
+        }
+        return ""
     }
 
     // MARK: - 内部

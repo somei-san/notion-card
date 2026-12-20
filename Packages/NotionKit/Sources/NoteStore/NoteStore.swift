@@ -7,11 +7,14 @@ import NotionKit
 /// - blocks：本文のブロックを、Notionが返したJSONのまま保存（親と順番つき）
 /// - data_sources：タグのチップと色を出すためのスキーマ
 public actor NoteStore {
-    static let schemaVersion = 5
+    static let schemaVersion = 6
 
     let db: SQLiteConnection
     let encoder = JSONEncoder()
     let decoder = JSONDecoder()
+    /// 一覧の＋で作り、まだ画面を閉じていないノート。閉じるまで作成を送らない（空なら作らないため）。
+    /// アプリを終了したら忘れる（書きかけでも送る）。
+    var heldNewPages: Set<String> = []
 
     /// - Parameter url: SQLiteのファイル。親フォルダーは作る。
     public init(url: URL) throws {
@@ -31,7 +34,19 @@ public actor NoteStore {
         if version < 3 { try migrateToV3(db) }
         if version < 4 { try migrateToV4(db) }
         if version < 5 { try migrateToV5(db) }
+        if version < 6 { try migrateToV6(db) }
         try db.execute("PRAGMA user_version = \(schemaVersion)")
+    }
+
+    /// 新しいノート（M11）：端末で振った仮のIDから、Notionで振られた本当のIDへの対応。
+    /// 開いたままの全文画面や、送る途中に書いた分が、付け替えのあとも同じノート・行を指せるようにする。
+    private static func migrateToV6(_ db: SQLiteConnection) throws {
+        try db.execute("""
+        CREATE TABLE IF NOT EXISTS id_aliases (
+            old_id TEXT PRIMARY KEY,
+            new_id TEXT NOT NULL
+        );
+        """)
     }
 
     /// 入力・編集（M9）：送信待ちの編集と、Notionを優先して送らなかった自分の文章（docs/editing.md 3章）。
@@ -396,7 +411,8 @@ public actor NoteStore {
     }
 
     /// 1ページの本文（子ブロックつき）。保存していなければ空。
-    public func blocks(pageID: String) throws -> [StoredBlock] {
+    public func blocks(pageID rawPageID: String) throws -> [StoredBlock] {
+        let pageID = try resolvedID(rawPageID)
         let statement = try db.prepare("""
         SELECT id, parent_id, json FROM blocks WHERE page_id = ? ORDER BY position
         """)
@@ -421,7 +437,9 @@ public actor NoteStore {
     /// 全文でToDoをタップしたとき。端末の本文をすぐ変え、送信待ちに入れる。
     /// 同じブロックへの操作が続いたら最後の1件だけ残し、変える前の内容は最初のものを残す。
     /// 元の状態に戻したら送信待ちから外す。
-    public func toggleCheck(pageID: String, blockID: String, checked: Bool) throws {
+    public func toggleCheck(pageID rawPageID: String, blockID rawBlockID: String, checked: Bool) throws {
+        let pageID = try resolvedID(rawPageID)
+        let blockID = try resolvedID(rawBlockID)
         // 書き換えや追加が送信待ちのブロックは、その編集にチェックもまとめる（送る順番が前後しないように）
         if try hasPendingEdit(blockID: blockID), var block = try editableBlock(pageID: pageID, blockID: blockID) {
             block.checked = checked
@@ -464,7 +482,8 @@ public actor NoteStore {
     }
 
     /// あるページで送信待ちのブロック（「送信待ち」の印に使う）。
-    public func pendingBlockIDs(pageID: String) throws -> Set<String> {
+    public func pendingBlockIDs(pageID rawPageID: String) throws -> Set<String> {
+        let pageID = try resolvedID(rawPageID)
         let statement = try db.prepare("SELECT block_id FROM pending_checks WHERE page_id = ?")
         try statement.bind(.text(pageID))
         var ids = Set<String>()
@@ -497,13 +516,15 @@ public actor NoteStore {
         try recomputePreview(pageID: check.pageID)
     }
 
-    public func notice(pageID: String) throws -> String? {
+    public func notice(pageID rawPageID: String) throws -> String? {
+        let pageID = try resolvedID(rawPageID)
         let statement = try db.prepare("SELECT message FROM notices WHERE page_id = ?")
         try statement.bind(.text(pageID))
         return try statement.step() ? statement.text(0) : nil
     }
 
-    public func clearNotice(pageID: String) throws {
+    public func clearNotice(pageID rawPageID: String) throws {
+        let pageID = try resolvedID(rawPageID)
         try db.prepare("DELETE FROM notices WHERE page_id = ?").run(.text(pageID))
     }
 
@@ -567,7 +588,7 @@ public actor NoteStore {
         try db.execute("""
         DELETE FROM blocks; DELETE FROM pages; DELETE FROM data_sources;
         DELETE FROM pending_checks; DELETE FROM notices; DELETE FROM notes_fts;
-        DELETE FROM pending_edits; DELETE FROM kept_edits;
+        DELETE FROM pending_edits; DELETE FROM kept_edits; DELETE FROM id_aliases;
         """)
     }
 }
