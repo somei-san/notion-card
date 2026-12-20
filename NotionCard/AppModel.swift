@@ -44,6 +44,13 @@ final class AppModel {
     private let client: NotionClient
     private var syncTask: Task<Void, Never>?
     private var sendTask: Task<Void, Never>?
+    private var editSendTask: Task<Void, Never>?
+    /// 全文画面で書いている途中（キーボードが出ている）か。
+    var isEditing = false
+    /// 送信待ちの編集があるページ（カードの「送信待ち」の印）。
+    private(set) var pendingEditPageIDs: Set<String> = []
+    /// 送れずに止まっている編集の理由（権限が無いなど）。
+    private(set) var editFailure: String?
     /// 送信待ちの件数（全文の「送信待ち」の印を読み直すきっかけに使う）。
     private(set) var pendingRevision = 0
 
@@ -258,7 +265,8 @@ final class AppModel {
     private func performSync(dataSourceID: String) async {
         let engine = SyncEngine(client: client, store: noteStore)
         do {
-            try await engine.sync(dataSourceID: dataSourceID) { [weak self] status in
+            // 書いている途中は編集を送らない（ブロックのIDが付け替わって、書いている行とずれるため）
+            try await engine.sync(dataSourceID: dataSourceID, sendEdits: !isEditing) { [weak self] status in
                 await self?.setSyncStatus(status, for: dataSourceID)
             }
             syncErrorMessage = nil
@@ -382,9 +390,63 @@ final class AppModel {
         try? await noteStore.clearNotice(pageID: pageID)
     }
 
+    // MARK: - 入力・編集（docs/editing.md）
+
+    /// 全文画面で書いたとき。端末の本文をすぐ書き換えて送信待ちに積む。送るのは `sendPendingEdits`。
+    func editBlock(pageID: String, blockID: String, to block: EditableBlock) async {
+        try? await noteStore.updateBlock(pageID: pageID, blockID: blockID, to: block)
+        await editsChanged()
+    }
+
+    /// 行を足す。`id` は画面で先に振った仮のID（`NoteStore.newLocalID()`）。
+    func insertBlock(pageID: String, after afterBlockID: String?, block: EditableBlock, id: String) async {
+        _ = try? await noteStore.insertBlock(pageID: pageID, after: afterBlockID, block: block, id: id)
+        await editsChanged()
+    }
+
+    func deleteBlock(pageID: String, blockID: String) async {
+        try? await noteStore.deleteBlock(pageID: pageID, blockID: blockID)
+        await editsChanged()
+    }
+
+    func setTitle(pageID: String, title: String) async {
+        try? await noteStore.setTitle(pageID: pageID, title: title)
+        await editsChanged()
+    }
+
+    private func editsChanged() async {
+        pendingEditPageIDs = (try? await noteStore.pageIDsWithPendingEdits()) ?? []
+    }
+
+    /// 送信待ちの編集を裏で送る。
+    /// 書いている途中（キーボードが出ている間）は呼ばない：送るとブロックのIDが付け替わり、書いている行とずれるため。
+    /// - Parameter delay: 送る前に待つ時間（続けて書いたときにまとめて送るため）。
+    func sendPendingEdits(after delay: Duration = .seconds(3)) {
+        editSendTask?.cancel()
+        let sender = EditSender(client: client, store: noteStore)
+        editSendTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled else { return }
+            _ = try? await sender.flush()
+            guard let self, !Task.isCancelled else { return }
+            self.editSendTask = nil
+            self.editFailure = try? await self.noteStore.editFailure()
+            await self.editsChanged()
+            self.pendingRevision += 1
+            await self.loadNotes()
+        }
+    }
+
+    /// 書いている途中で送るのをやめる（キーボードが出たとき）。
+    func holdPendingEdits() {
+        editSendTask?.cancel()
+        editSendTask = nil
+    }
+
     /// 送信を待つ（テスト用）。
     func waitForPendingSend() async {
         await sendTask?.value
+        await editSendTask?.value
     }
 
     /// 一覧にある最新のノート（同期で更新されたら差し替わる）。
@@ -410,6 +472,7 @@ final class AppModel {
         if notesLoadedFor != id || notes != loaded { notes = loaded }
         if snapshot != loadedSnapshot { snapshot = loadedSnapshot }
         notesLoadedFor = id
+        await editsChanged()
     }
 
     // MARK: -

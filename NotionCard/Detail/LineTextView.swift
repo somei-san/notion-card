@@ -1,0 +1,235 @@
+import NoteStore
+import SwiftUI
+import UIKit
+
+/// 全文画面の中で、そのまま書ける1行（docs/editing.md 2.2）。
+///
+/// SwiftUIの TextField では「行の先頭での削除」を受け取れないので、UITextView を包む。
+/// - 改行（Return）は文字に入れず `onReturn` に渡す（次の行を作る）
+/// - 先頭での削除は `onBackspaceAtStart` に渡す（前の行とつなげる・消す）
+/// - キーボードの上に、行の種類を切り替える道具の行を出す
+struct LineTextView: UIViewRepresentable {
+    /// この行のID（フォーカスの受け渡しに使う）
+    let id: String
+    @Binding var text: String
+    var fontSize: CGFloat = 16
+    var bold = false
+    var struck = false
+    var dimmed = false
+    var placeholder: String?
+    /// 今フォーカスがある行のID。ほかの行からこの行へ移すときにも使う。
+    @Binding var focusedID: String?
+    /// カーソルを置く位置の依頼（行のID、文字数）。受け取ったら nil に戻す。
+    @Binding var cursorRequest: CursorRequest?
+    /// キーボードの上の道具の行
+    var toolbar: KeyboardToolbar?
+    var onReturn: ((_ cursor: Int) -> Void)?
+    var onBackspaceAtStart: (() -> Void)?
+
+    struct CursorRequest: Equatable {
+        var id: String
+        var offset: Int
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> LineUITextView {
+        let view = LineUITextView()
+        view.delegate = context.coordinator
+        view.isScrollEnabled = false
+        view.backgroundColor = .clear
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        view.setContentHuggingPriority(.defaultHigh, for: .vertical)
+        view.adjustsFontForContentSizeCategory = true
+        view.onBackspaceAtStart = { context.coordinator.parent.onBackspaceAtStart?() }
+        return view
+    }
+
+    func updateUIView(_ view: LineUITextView, context: Context) {
+        context.coordinator.parent = self
+        let attributes = textAttributes
+        view.typingAttributes = attributes
+        let current = view.attributedText ?? NSAttributedString()
+        if current.string != text || context.coordinator.lastAttributes != AttributesKey(self) {
+            let selection = view.selectedRange
+            view.attributedText = NSAttributedString(string: text, attributes: attributes)
+            let length = (text as NSString).length
+            view.selectedRange = NSRange(location: min(selection.location, length), length: 0)
+            context.coordinator.lastAttributes = AttributesKey(self)
+        }
+        view.placeholderLabel.text = placeholder
+        view.placeholderLabel.font = attributes[.font] as? UIFont
+        view.placeholderLabel.isHidden = placeholder == nil || !text.isEmpty
+
+        if let toolbar {
+            view.toolbarHost.rootView = toolbar
+            if view.inputAccessoryView == nil {
+                view.toolbarHost.view.frame = CGRect(x: 0, y: 0, width: 0, height: 48)
+                view.toolbarHost.view.backgroundColor = .secondarySystemBackground
+                view.inputAccessoryView = view.toolbarHost.view
+                view.reloadInputViews()
+            }
+        }
+
+        if let request = cursorRequest, request.id == id {
+            DispatchQueue.main.async {
+                if !view.isFirstResponder { view.becomeFirstResponder() }
+                let length = (view.text as NSString).length
+                let offset = (text.prefix(request.offset) as Substring).utf16.count
+                view.selectedRange = NSRange(location: min(offset, length), length: 0)
+                if cursorRequest == request { cursorRequest = nil }
+            }
+        } else if focusedID == id, !view.isFirstResponder, view.window != nil {
+            DispatchQueue.main.async { view.becomeFirstResponder() }
+        } else if focusedID != id, view.isFirstResponder {
+            DispatchQueue.main.async { view.resignFirstResponder() }
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: LineUITextView, context: Context) -> CGSize? {
+        let width = proposal.width ?? 300
+        let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
+        return CGSize(width: width, height: max(size.height, (textAttributes[.font] as? UIFont)?.lineHeight ?? 20))
+    }
+
+    private var textAttributes: [NSAttributedString.Key: Any] {
+        let base = UIFont.systemFont(ofSize: fontSize, weight: bold ? .bold : .regular)
+        let font = UIFontMetrics.default.scaledFont(for: base)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = fontSize >= 18 ? 4 : 6
+        var attributes: [NSAttributedString.Key: Any] = [
+            .font: font,
+            .foregroundColor: dimmed ? UIColor(Palette.faint) : UIColor(Palette.text),
+            .paragraphStyle: paragraph,
+        ]
+        if struck { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        return attributes
+    }
+
+    /// 見た目が変わったときだけ文字を入れ直す（打っている途中にカーソルが動かないように）。
+    struct AttributesKey: Equatable {
+        let fontSize: CGFloat
+        let bold: Bool
+        let struck: Bool
+        let dimmed: Bool
+
+        init(_ view: LineTextView) {
+            fontSize = view.fontSize
+            bold = view.bold
+            struck = view.struck
+            dimmed = view.dimmed
+        }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: LineTextView
+        var lastAttributes: AttributesKey?
+
+        init(_ parent: LineTextView) {
+            self.parent = parent
+        }
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            if parent.focusedID != parent.id { parent.focusedID = parent.id }
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            // ほかの行へ移ったときは、そちらが focusedID を書き換える
+            DispatchQueue.main.async { [parent] in
+                if parent.focusedID == parent.id, !textView.isFirstResponder { parent.focusedID = nil }
+            }
+        }
+
+        func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            // 日本語の変換中の確定の改行は、文字の入力として扱わない
+            guard text == "\n", textView.markedTextRange == nil else { return true }
+            let prefix = (textView.text as NSString).substring(to: range.location)
+            parent.onReturn?(prefix.count)
+            return false
+        }
+
+        func textViewDidChange(_ textView: UITextView) {
+            // 変換中の文字は確定してから書き込む
+            guard textView.markedTextRange == nil else { return }
+            let newText = textView.text.replacingOccurrences(of: "\n", with: " ")
+            if parent.text != newText { parent.text = newText }
+        }
+    }
+}
+
+/// 先頭での削除を受け取れる UITextView。
+final class LineUITextView: UITextView {
+    var onBackspaceAtStart: (() -> Void)?
+    let placeholderLabel = UILabel()
+    lazy var toolbarHost = UIHostingController(rootView: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}))
+
+    override init(frame: CGRect, textContainer: NSTextContainer?) {
+        super.init(frame: frame, textContainer: textContainer)
+        placeholderLabel.textColor = UIColor(Palette.faint)
+        placeholderLabel.isUserInteractionEnabled = false
+        placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(placeholderLabel)
+        NSLayoutConstraint.activate([
+            placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
+            placeholderLabel.topAnchor.constraint(equalTo: topAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not supported")
+    }
+
+    override func deleteBackward() {
+        if selectedRange.location == 0, selectedRange.length == 0, markedTextRange == nil {
+            onBackspaceAtStart?()
+            return
+        }
+        super.deleteBackward()
+    }
+}
+
+/// キーボードの上の道具の行：今の行の種類の切り替えと、キーボードを閉じる（docs/editing.md 2.2）。
+struct KeyboardToolbar: View {
+    var current: EditableBlock.Kind?
+    var onPick: (EditableBlock.Kind) -> Void
+    var onDone: () -> Void
+
+    private static let kinds: [(EditableBlock.Kind, String)] = [
+        (.paragraph, "本文"), (.heading2, "見出し"), (.bulletedListItem, "箇条書き"), (.toDo, "ToDo"),
+    ]
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(Self.kinds, id: \.0) { kind, label in
+                let selected = Self.matches(current, kind)
+                Button(label) { onPick(kind) }
+                    .font(.system(size: 14, weight: .medium))
+                    .padding(.horizontal, 12)
+                    .frame(height: 36)
+                    .foregroundStyle(selected ? Palette.page : Palette.text)
+                    .background(selected ? Palette.text : Color.clear, in: RoundedRectangle(cornerRadius: 10))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .disabled(current == nil)
+            }
+            Spacer()
+            Button(action: onDone) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 18))
+                    .frame(width: 44, height: 36)
+            }
+            .foregroundStyle(Palette.text)
+            .accessibilityLabel("キーボードを閉じる")
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 48)
+    }
+
+    /// 見出しは1〜3のどれでも「見出し」を選んでいることにする。
+    static func matches(_ current: EditableBlock.Kind?, _ kind: EditableBlock.Kind) -> Bool {
+        guard let current else { return false }
+        if kind == .heading2 { return [.heading1, .heading2, .heading3].contains(current) }
+        return current == kind
+    }
+}

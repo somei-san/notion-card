@@ -6,6 +6,8 @@ import SwiftUI
 struct NoteCardView: View {
     let note: NoteSummary
     let tagPropertyID: String?
+    /// 送信待ちの編集がある（docs/editing.md 2.4）
+    var isPending = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -38,10 +40,16 @@ struct NoteCardView: View {
                 .padding(.top, 10)
             }
 
-            Text(NoteListLogic.dateLabel(note.lastEditedTime))
-                .font(.system(size: 11))
-                .foregroundStyle(Palette.sub)
-                .padding(.top, 6)
+            HStack(spacing: 6) {
+                Text(NoteListLogic.dateLabel(note.lastEditedTime))
+                if isPending {
+                    Label("送信待ち", systemImage: "clock")
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+            .font(.system(size: 11))
+            .foregroundStyle(Palette.sub)
+            .padding(.top, 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(EdgeInsets(top: 14, leading: 14, bottom: 12, trailing: 14))

@@ -111,7 +111,7 @@ struct HomeView: View {
                 Button {
                     openedNote = note
                 } label: {
-                    NoteCardView(note: note, tagPropertyID: tagPropertyID)
+                    NoteCardView(note: note, tagPropertyID: tagPropertyID, isPending: model.pendingEditPageIDs.contains(note.id))
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
