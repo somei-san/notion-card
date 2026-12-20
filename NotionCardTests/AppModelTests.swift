@@ -208,9 +208,17 @@ final class AppModelTests: XCTestCase {
                        json: #"{"object":"error","status":401,"code":"unauthorized","message":"invalid"}"#)
         await model.syncNow(dataSourceID: "ds-1")
 
-        XCTAssertEqual(model.syncErrorMessage, "Notionとの接続が切れました。アプリの設定から接続し直してください。")
+        XCTAssertEqual(model.syncErrorMessage, "Notionとの接続が切れました。一覧の上の「接続し直す」から、トークンを貼り付け直してください。")
+        XCTAssertTrue(model.isDisconnected)
         let notes = try await noteStore.notes(dataSourceID: "ds-1")
         XCTAssertEqual(notes.count, 1, "保存済みの内容は残る")
+
+        // 接続し直しても、保存済みのノートは消さない（issue #25）
+        transport.stub("GET", "/v1/users/me", json: Samples.me)
+        try await model.connect(token: "ntn_new")
+        XCTAssertFalse(model.isDisconnected)
+        let kept = try await noteStore.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(kept.count, 1)
     }
 
     // MARK: - チェックリスト
