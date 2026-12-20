@@ -1,4 +1,5 @@
 import NoteStore
+import NotionKit
 import SwiftUI
 import UIKit
 
@@ -25,6 +26,16 @@ struct LineTextView: UIViewRepresentable {
     var toolbar: KeyboardToolbar?
     var onReturn: ((_ cursor: Int) -> Void)?
     var onBackspaceAtStart: (() -> Void)?
+    /// `#タグ` の入力（docs/editing.md 2.3）。タグ項目を使わないDBでは nil（`#` はただの文字）。
+    var tagInput: TagInputCallbacks?
+
+    /// 打っている `#タグ` を知らせる・チップに変える。
+    struct TagInputCallbacks {
+        /// カーソルの前の `#タグ` が変わったとき（無くなったら nil）
+        var onQuery: (HashtagQuery?) -> Void
+        /// 空白か改行を打って `#タグ` を確定したとき。空白・改行は文字に入れない
+        var onCommit: (HashtagQuery) -> Void
+    }
 
     struct CursorRequest: Equatable {
         var id: String
@@ -126,6 +137,7 @@ struct LineTextView: UIViewRepresentable {
     final class Coordinator: NSObject, UITextViewDelegate {
         var parent: LineTextView
         var lastAttributes: AttributesKey?
+        var lastQuery: HashtagQuery?
 
         init(_ parent: LineTextView) {
             self.parent = parent
@@ -144,8 +156,16 @@ struct LineTextView: UIViewRepresentable {
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
             // 日本語の変換中の確定の改行は、文字の入力として扱わない
-            guard text == "\n", textView.markedTextRange == nil else { return true }
+            guard textView.markedTextRange == nil else { return true }
             let prefix = (textView.text as NSString).substring(to: range.location)
+            // 空白・改行で `#タグ` をチップにする
+            if let tagInput = parent.tagInput, range.length == 0, ["\n", " ", "　"].contains(text),
+               let query = TagInput.query(in: textView.text, cursor: prefix.count), query.isConvertible {
+                lastQuery = nil
+                tagInput.onCommit(query)
+                return false
+            }
+            guard text == "\n" else { return true }
             parent.onReturn?(prefix.count)
             return false
         }
@@ -155,6 +175,27 @@ struct LineTextView: UIViewRepresentable {
             guard textView.markedTextRange == nil else { return }
             let newText = textView.text.replacingOccurrences(of: "\n", with: " ")
             if parent.text != newText { parent.text = newText }
+            updateQuery(textView)
+        }
+
+        func textViewDidChangeSelection(_ textView: UITextView) {
+            guard textView.markedTextRange == nil else { return }
+            updateQuery(textView)
+        }
+
+        /// カーソルの前の `#タグ` を調べて、変わっていれば知らせる。
+        private func updateQuery(_ textView: UITextView) {
+            guard let tagInput = parent.tagInput else { return }
+            var query: HashtagQuery?
+            if textView.isFirstResponder, textView.selectedRange.length == 0 {
+                let location = min(textView.selectedRange.location, (textView.text as NSString).length)
+                let cursor = (textView.text as NSString).substring(to: location).count
+                query = TagInput.query(in: textView.text, cursor: cursor)
+            }
+            guard query != lastQuery else { return }
+            lastQuery = query
+            // 画面の更新中に呼ばれることがあるので、次の回で知らせる
+            DispatchQueue.main.async { tagInput.onQuery(query) }
         }
     }
 }
@@ -195,12 +236,77 @@ struct KeyboardToolbar: View {
     var current: EditableBlock.Kind?
     var onPick: (EditableBlock.Kind) -> Void
     var onDone: () -> Void
+    /// `#タグ` を打っている間は、種類の切り替えの代わりにタグの候補を出す（docs/editing.md 2.3）
+    var tagSuggestions: TagSuggestions?
+
+    struct TagSuggestions {
+        var options: [SelectOption]
+        /// 同じ名前の選択肢が無いとき「＋ 新しいタグ」
+        var newName: String?
+        var onPick: (SelectOption) -> Void
+    }
 
     private static let kinds: [(EditableBlock.Kind, String)] = [
         (.paragraph, "本文"), (.heading2, "見出し"), (.bulletedListItem, "箇条書き"), (.toDo, "ToDo"),
     ]
 
     var body: some View {
+        if let tagSuggestions {
+            suggestionRow(tagSuggestions)
+        } else {
+            kindRow
+        }
+    }
+
+    private func suggestionRow(_ suggestions: TagSuggestions) -> some View {
+        HStack(spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if let name = suggestions.newName {
+                        Button {
+                            suggestions.onPick(SelectOption(id: nil, name: name, color: .default))
+                        } label: {
+                            Text("＋ 新しいタグ「#\(name)」")
+                                .font(.system(size: 14, weight: .medium))
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .overlay(Capsule().strokeBorder(Palette.line))
+                        }
+                        .foregroundStyle(Palette.text)
+                    }
+                    ForEach(suggestions.options, id: \.name) { option in
+                        let colors = TagColors.of(option.color)
+                        Button { suggestions.onPick(option) } label: {
+                            Text("#\(option.name)")
+                                .font(.system(size: 14, weight: .medium))
+                                .foregroundStyle(colors.foreground)
+                                .padding(.horizontal, 12)
+                                .frame(height: 36)
+                                .background(colors.background, in: Capsule())
+                        }
+                        .accessibilityLabel("タグ \(option.name) を付ける")
+                    }
+                    if suggestions.options.isEmpty && suggestions.newName == nil {
+                        Text("タグの名前を打つと候補が出ます")
+                            .font(.system(size: 13))
+                            .foregroundStyle(Palette.sub)
+                    }
+                }
+                .padding(.horizontal, 8)
+            }
+            Button(action: onDone) {
+                Image(systemName: "keyboard.chevron.compact.down")
+                    .font(.system(size: 18))
+                    .frame(width: 44, height: 36)
+            }
+            .foregroundStyle(Palette.text)
+            .accessibilityLabel("キーボードを閉じる")
+            .padding(.trailing, 8)
+        }
+        .frame(height: 48)
+    }
+
+    private var kindRow: some View {
         HStack(spacing: 4) {
             ForEach(Self.kinds, id: \.0) { kind, label in
                 let selected = Self.matches(current, kind)

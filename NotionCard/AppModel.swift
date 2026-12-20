@@ -414,6 +414,13 @@ final class AppModel {
         await editsChanged()
     }
 
+    /// タグを付ける・外す（docs/editing.md 2.3）。無い名前は送ったときにNotionで選択肢が増える。
+    func setTag(pageID: String, propertyID: String, option: SelectOption, on: Bool) async {
+        try? await noteStore.setTag(pageID: pageID, propertyID: propertyID, option: option, on: on)
+        await editsChanged()
+        await loadNotes()
+    }
+
     /// 一覧の＋（docs/editing.md 2.1）。端末にだけ作って一覧のいちばん上に出す。
     /// 絞り込み中のタグは最初から付ける。何も書かずに閉じたら `finishNewNote` で消える。
     func createNote(tag: SelectOption?) async -> NoteSummary? {
