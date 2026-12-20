@@ -32,9 +32,17 @@ struct BlockListView: View {
 enum BlockNumbering {
     /// 各ブロックの番号（番号付きリストでなければ nil）。
     static func numbers(for blocks: [Block]) -> [Int?] {
+        numbers(kinds: blocks.map { block in
+            if case .numberedListItem = block.content { return true }
+            return false
+        })
+    }
+
+    /// 番号付きリストかどうかの並びから、各行の番号を数える（続いている間だけ数える）。
+    static func numbers(kinds isNumbered: [Bool]) -> [Int?] {
         var current = 0
-        return blocks.map { block in
-            if case .numberedListItem = block.content {
+        return isNumbered.map { numbered in
+            if numbered {
                 current += 1
                 return current
             }

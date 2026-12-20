@@ -2,19 +2,36 @@ import NoteStore
 import NotionKit
 import SwiftUI
 
-/// S3 全文（仕様4.6）。端末に保存したブロックを表示する。右上に常に「Notionで開く」。
+/// S3 全文（仕様4.6）兼 S10 編集（docs/editing.md 2.2）。
+///
+/// 読む画面と書く画面を分けない（モードレス）。書けるブロックは文字をタップすればそのまま書ける。
+/// 書いた内容はすぐ端末に残し、キーボードを閉じたら裏でNotionへ送る。
+/// 書けないブロック（装飾つき、画像、表など）は今まで通りの表示のまま。
 struct NoteDetailView: View {
     let note: NoteSummary
     let tagPropertyID: String?
 
     @Environment(AppModel.self) private var model
     @State private var blocks: [StoredBlock]?
+    @State private var lines: [EditLine] = []
     @State private var pendingIDs: Set<String> = []
     @State private var notice: String?
+    @State private var titleDraft = ""
+    @State private var focusedID: String?
+    @State private var cursorRequest: LineTextView.CursorRequest?
+    /// 書いている間に同期などで本文が変わったら、キーボードを閉じてから読み直す（docs/editing.md 3.4）
+    @State private var reloadWhenDone = false
+    @State private var chain = EditChain()
+
+    private static let titleID = "title"
 
     /// 同期で更新されていれば新しい方。
     private var current: NoteSummary {
         model.note(id: note.id) ?? note
+    }
+
+    private var canEdit: Bool {
+        current.isBodyStored
     }
 
     var body: some View {
@@ -30,20 +47,22 @@ struct NoteDetailView: View {
                         .background(Palette.banner, in: RoundedRectangle(cornerRadius: 10))
                         .padding(.bottom, 14)
                 }
-                if let blocks {
-                    if blocks.isEmpty {
+                if let failure = model.editFailure, model.pendingEditPageIDs.contains(note.id) {
+                    Label("送れませんでした：\(failure)", systemImage: "exclamationmark.triangle")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Palette.sub)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Palette.banner, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(.bottom, 14)
+                }
+                if blocks != nil {
+                    if lines.isEmpty && !canEdit {
                         emptyBody
                     } else {
-                        progress(blocks)
-                        BlockListView(blocks: blocks, context: BlockContext(
-                            pageID: note.id,
-                            pageURL: current.url,
-                            pendingIDs: pendingIDs,
-                            onToggle: { blockID, checked in toggle(blockID, checked) },
-                            loadImage: { [model, pageID = note.id] block in
-                                try await model.imageFile(pageID: pageID, block: block)
-                            }
-                        ))
+                        progress
+                        lineList
+                        if canEdit { continueButton }
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
@@ -54,11 +73,16 @@ struct NoteDetailView: View {
             .padding(.top, 8)
             .padding(.bottom, 40)
         }
+        .scrollDismissesKeyboard(.interactively)
         .background(Palette.page)
         .foregroundStyle(Palette.text)
         .toolbar {
-            if let url = current.url {
-                ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarTrailing) {
+                if focusedID != nil {
+                    // キーボードを閉じるだけ。書いた内容はもう端末に残っている
+                    Button("完了") { focusedID = nil }
+                        .font(.system(size: 15, weight: .bold))
+                } else if let url = current.url {
                     Link(destination: url) {
                         Label("Notionで開く", systemImage: "arrow.up.right.square")
                             .labelStyle(.titleAndIcon)
@@ -76,6 +100,23 @@ struct NoteDetailView: View {
                 await model.clearNotice(pageID: note.id)
             }
         }
+        .onChange(of: focusedID) { old, new in
+            if new != nil, old == nil {
+                model.isEditing = true
+                model.holdPendingEdits()
+            } else if new == nil, old != nil {
+                model.isEditing = false
+                chain.enqueue { [model] in model.sendPendingEdits(after: .seconds(1)) }
+                if reloadWhenDone {
+                    reloadWhenDone = false
+                    Task { await reload() }
+                }
+            }
+        }
+        .onDisappear {
+            model.isEditing = false
+            chain.enqueue { [model] in model.sendPendingEdits(after: .zero) }
+        }
     }
 
     private struct ReloadKey: Equatable {
@@ -84,21 +125,143 @@ struct NoteDetailView: View {
     }
 
     private func reload() async {
-        blocks = await model.blocks(pageID: note.id)
+        guard focusedID == nil else {
+            reloadWhenDone = true
+            return
+        }
+        // 書いた内容が端末に書き込み終わってから読む
+        await chain.drain()
+        let loaded = await model.blocks(pageID: note.id)
+        guard focusedID == nil else {
+            reloadWhenDone = true
+            return
+        }
+        blocks = loaded
+        lines = loaded.map { EditLine(stored: $0, editable: canEdit) }
+        titleDraft = current.title
         pendingIDs = await model.pendingBlockIDs(pageID: note.id)
     }
 
-    private func toggle(_ blockID: String, _ checked: Bool) {
-        Task {
-            await model.toggleToDo(pageID: note.id, blockID: blockID, checked: checked)
-            await reload()
+    // MARK: - 見出し部分
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            let tags = tagPropertyID.map { current.tags(propertyID: $0) } ?? []
+            if !tags.isEmpty {
+                FlowLayout(spacing: 6) {
+                    ForEach(tags, id: \.name) { SmallTagChip(option: $0) }
+                }
+            }
+            Group {
+                if canEdit {
+                    LineTextView(
+                        id: Self.titleID,
+                        text: Binding(get: { titleDraft }, set: { titleChanged($0) }),
+                        fontSize: 24,
+                        bold: true,
+                        placeholder: "タイトル",
+                        focusedID: $focusedID,
+                        cursorRequest: $cursorRequest,
+                        toolbar: toolbar,
+                        onReturn: { _ in titleReturn() }
+                    )
+                    .accessibilityLabel("タイトル")
+                } else {
+                    Text(current.title.isEmpty ? "無題" : current.title)
+                        .font(.system(size: 24, weight: .bold))
+                        .lineSpacing(4)
+                        .textSelection(.enabled)
+                }
+            }
+            .padding(.top, 14)
+            HStack(spacing: 8) {
+                Text("最終更新 \(current.lastEditedTime.formatted(date: .abbreviated, time: .shortened))")
+                if model.pendingEditPageIDs.contains(note.id) {
+                    Label("送信待ち", systemImage: "clock")
+                        .labelStyle(.titleAndIcon)
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(Palette.sub)
+            .padding(.top, 4)
+            .padding(.bottom, 16)
         }
+    }
+
+    // MARK: - 本文
+
+    private var lineList: some View {
+        let numbers = BlockNumbering.numbers(kinds: lines.map(\.numberingKind))
+        let context = BlockContext(
+            pageID: note.id,
+            pageURL: current.url,
+            pendingIDs: pendingIDs,
+            onToggle: { blockID, checked in toggle(blockID, checked) },
+            loadImage: { [model, pageID = note.id] block in
+                try await model.imageFile(pageID: pageID, block: block)
+            }
+        )
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+                if let draft = line.draft {
+                    EditableLineRow(
+                        id: line.id,
+                        block: draft,
+                        number: numbers[index],
+                        text: Binding(get: { lines.first { $0.id == line.id }?.draft?.text ?? "" },
+                                      set: { textChanged(line.id, $0) }),
+                        focusedID: $focusedID,
+                        cursorRequest: $cursorRequest,
+                        toolbar: toolbar,
+                        isPending: pendingIDs.contains(line.id),
+                        onToggle: { toggle(line.id, !draft.checked) },
+                        onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
+                        onBackspaceAtStart: { backspaceAtStart(line.id) }
+                    )
+                    if !line.children.isEmpty {
+                        BlockListView(blocks: line.children, context: context, depth: 1)
+                            .padding(.leading, 20)
+                    }
+                } else if let stored = line.stored {
+                    BlockView(stored: stored, number: numbers[index], context: context, depth: 0)
+                }
+            }
+        }
+    }
+
+    /// 本文のいちばん下：タップすると最後に行を足して書き始める。
+    private var continueButton: some View {
+        Button {
+            appendLine()
+        } label: {
+            Text(lines.isEmpty ? "ここをタップして書く" : "ここをタップして続きを書く")
+                .font(.system(size: 15))
+                .foregroundStyle(Palette.faint)
+                .frame(maxWidth: .infinity, minHeight: 56, alignment: .topLeading)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 6)
     }
 
     /// 「3 / 7 完了」（仕様4.7）。ToDoが無ければ出さない。
     @ViewBuilder
-    private func progress(_ blocks: [StoredBlock]) -> some View {
-        let count = ToDoProgress.count(blocks)
+    private var progress: some View {
+        let count = lines.reduce(into: (done: 0, total: 0)) { result, line in
+            if let draft = line.draft {
+                if draft.kind == .toDo {
+                    result.total += 1
+                    if draft.checked { result.done += 1 }
+                }
+                let children = ToDoProgress.count(line.children)
+                result.done += children.done
+                result.total += children.total
+            } else if let stored = line.stored {
+                let inner = ToDoProgress.count([stored])
+                result.done += inner.done
+                result.total += inner.total
+            }
+        }
         if count.total > 0 {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(count.done) / \(count.total) 完了")
@@ -113,43 +276,285 @@ struct NoteDetailView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            let tags = tagPropertyID.map { current.tags(propertyID: $0) } ?? []
-            if !tags.isEmpty {
-                FlowLayout(spacing: 6) {
-                    ForEach(tags, id: \.name) { SmallTagChip(option: $0) }
-                }
-            }
-            Text(current.title.isEmpty ? "無題" : current.title)
-                .font(.system(size: 24, weight: .bold))
-                .lineSpacing(4)
-                .padding(.top, 14)
-                .textSelection(.enabled)
-            Text("最終更新 \(current.lastEditedTime.formatted(date: .abbreviated, time: .shortened))")
-                .font(.system(size: 12))
+    @ViewBuilder
+    private var emptyBody: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("本文を保存しています。少し待つと読めるようになります。", systemImage: "arrow.down.circle")
+                .font(.system(size: 14))
                 .foregroundStyle(Palette.sub)
-                .padding(.top, 4)
-                .padding(.bottom, 16)
+            if let url = current.url {
+                Link("Notionで開く", destination: url)
+                    .font(.system(size: 14, weight: .medium))
+            }
         }
     }
 
-    @ViewBuilder
-    private var emptyBody: some View {
-        if current.isBodyStored {
-            Text("本文はありません")
-                .font(.system(size: 15))
-                .foregroundStyle(Palette.sub)
+    // MARK: - キーボードの上の道具の行
+
+    private var toolbar: KeyboardToolbar {
+        let kind = lines.first { $0.id == focusedID }?.draft?.kind
+        return KeyboardToolbar(
+            current: kind,
+            onPick: { changeKind(to: $0) },
+            onDone: { focusedID = nil }
+        )
+    }
+
+    // MARK: - 書く
+
+    private func index(of id: String) -> Int? {
+        lines.firstIndex { $0.id == id }
+    }
+
+    private func titleChanged(_ title: String) {
+        guard title != titleDraft else { return }
+        titleDraft = title
+        chain.enqueue { [model, pageID = note.id] in await model.setTitle(pageID: pageID, title: title) }
+    }
+
+    /// タイトルで改行したら、本文の最初の行へ（無ければ作る）。
+    private func titleReturn() {
+        if let first = lines.first, first.draft != nil {
+            cursorRequest = .init(id: first.id, offset: 0)
+            focusedID = first.id
         } else {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("本文を保存しています。少し待つと読めるようになります。", systemImage: "arrow.down.circle")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Palette.sub)
-                if let url = current.url {
-                    Link("Notionで開く", destination: url)
-                        .font(.system(size: 14, weight: .medium))
+            insertLine(EditableBlock(kind: .paragraph, text: ""), at: 0, after: nil)
+        }
+    }
+
+    private func textChanged(_ id: String, _ text: String) {
+        guard let i = index(of: id), var draft = lines[i].draft, draft.text != text else { return }
+        draft.text = text
+        if let converted = LineEditing.applyingShortcut(draft) {
+            draft = converted
+            cursorRequest = .init(id: id, offset: 0)
+        }
+        save(draft, at: i)
+    }
+
+    private func save(_ draft: EditableBlock, at i: Int) {
+        lines[i].draft = draft
+        let id = lines[i].id
+        chain.enqueue { [model, pageID = note.id] in await model.editBlock(pageID: pageID, blockID: id, to: draft) }
+    }
+
+    private func returnPressed(_ id: String, cursor: Int) {
+        guard let i = index(of: id), let draft = lines[i].draft else { return }
+        switch LineEditing.onReturn(draft, cursor: cursor) {
+        case let .convert(block):
+            save(block, at: i)
+        case let .split(current, next):
+            save(current, at: i)
+            insertLine(next, at: i + 1, after: id)
+        }
+    }
+
+    private func backspaceAtStart(_ id: String) {
+        guard let i = index(of: id), let draft = lines[i].draft else { return }
+        let previous = i > 0 ? lines[i - 1] : nil
+        // 子ブロックのある行は、つなげたり消したりしない（子ごと消えてしまうため）
+        let previousEditable = (previous?.children.isEmpty ?? false) ? previous?.draft : nil
+        let result: LineEditing.BackspaceResult = lines[i].children.isEmpty
+            ? LineEditing.onBackspaceAtStart(draft, previous: previousEditable, hasPrevious: previous != nil)
+            : (draft.kind == .paragraph ? .none : .convert(EditableBlock(kind: .paragraph, text: draft.text)))
+        switch result {
+        case let .convert(block):
+            save(block, at: i)
+        case let .merge(merged, cursor):
+            guard let previous else { return }
+            save(merged, at: i - 1)
+            removeLine(at: i)
+            cursorRequest = .init(id: previous.id, offset: cursor)
+            focusedID = previous.id
+        case .delete:
+            removeLine(at: i)
+            if let previous, previous.draft != nil {
+                cursorRequest = .init(id: previous.id, offset: previous.draft?.text.count ?? 0)
+                focusedID = previous.id
+            } else {
+                focusedID = nil
+            }
+        case .none:
+            break
+        }
+    }
+
+    private func removeLine(at i: Int) {
+        let id = lines[i].id
+        lines.remove(at: i)
+        chain.enqueue { [model, pageID = note.id] in await model.deleteBlock(pageID: pageID, blockID: id) }
+    }
+
+    private func insertLine(_ block: EditableBlock, at position: Int, after afterID: String?) {
+        let id = NoteStore.newLocalID()
+        lines.insert(EditLine(id: id, draft: block), at: position)
+        chain.enqueue { [model, pageID = note.id] in
+            await model.insertBlock(pageID: pageID, after: afterID, block: block, id: id)
+        }
+        cursorRequest = .init(id: id, offset: 0)
+        focusedID = id
+    }
+
+    /// いちばん下に行を足す。最後の行が空の段落なら、足さずにそこへ移る。
+    private func appendLine() {
+        if let last = lines.last, let draft = last.draft, draft.text.isEmpty, last.children.isEmpty {
+            cursorRequest = .init(id: last.id, offset: 0)
+            focusedID = last.id
+            return
+        }
+        insertLine(EditableBlock(kind: .paragraph, text: ""), at: lines.count, after: lines.last?.id)
+    }
+
+    private func changeKind(to kind: EditableBlock.Kind) {
+        guard let id = focusedID, let i = index(of: id), let draft = lines[i].draft, draft.kind != kind else { return }
+        save(EditableBlock(kind: kind, text: draft.text), at: i)
+    }
+
+    private func toggle(_ blockID: String, _ checked: Bool) {
+        if let i = index(of: blockID), var draft = lines[i].draft {
+            draft.checked = checked
+            lines[i].draft = draft
+        }
+        chain.enqueue { [model, pageID = note.id] in
+            await model.toggleToDo(pageID: pageID, blockID: blockID, checked: checked)
+        }
+        if focusedID == nil {
+            Task { await reload() }
+        }
+    }
+}
+
+/// 全文の1行。書けるブロックなら中身（draft）を持ち、書けないブロックなら保存したブロックを表示する。
+struct EditLine: Identifiable, Equatable {
+    let id: String
+    var draft: EditableBlock?
+    var stored: StoredBlock?
+    var children: [StoredBlock] = []
+
+    init(id: String, draft: EditableBlock) {
+        self.id = id
+        self.draft = draft
+    }
+
+    init(stored: StoredBlock, editable: Bool) {
+        id = stored.block.id
+        self.stored = stored
+        draft = editable ? EditableBlock(stored.block) : nil
+        children = stored.children
+    }
+
+    /// 番号付きリストの番号を数えるための種類。
+    var numberingKind: Bool {
+        if let draft { return draft.kind == .numberedListItem }
+        if let stored, case .numberedListItem = stored.block.content { return true }
+        return false
+    }
+}
+
+/// 端末への書き込みを、打った順に1つずつ行う（足した行をすぐ書き換えても順番が入れ替わらないように）。
+@MainActor
+final class EditChain {
+    private var last: Task<Void, Never>?
+
+    func enqueue(_ operation: @escaping @MainActor () async -> Void) {
+        let previous = last
+        last = Task { @MainActor in
+            await previous?.value
+            await operation()
+        }
+    }
+
+    /// ここまでに積んだ書き込みが終わるのを待つ。
+    func drain() async {
+        await last?.value
+    }
+}
+
+/// 書ける1行（docs/editing.md 2.2）。種類ごとに、表示のときと同じ見た目にする。
+struct EditableLineRow: View {
+    let id: String
+    let block: EditableBlock
+    let number: Int?
+    @Binding var text: String
+    @Binding var focusedID: String?
+    @Binding var cursorRequest: LineTextView.CursorRequest?
+    let toolbar: KeyboardToolbar
+    var isPending = false
+    var onToggle: () -> Void
+    var onReturn: (Int) -> Void
+    var onBackspaceAtStart: () -> Void
+
+    var body: some View {
+        switch block.kind {
+        case .paragraph:
+            field(size: 16).padding(.bottom, 10)
+        case .heading1:
+            field(size: 24, bold: true).padding(.top, 24).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+        case .heading2:
+            field(size: 20, bold: true).padding(.top, 20).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+        case .heading3:
+            field(size: 18, bold: true).padding(.top, 16).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+        case .bulletedListItem:
+            HStack(alignment: .top, spacing: 10) {
+                Text("•").font(.system(size: 16)).foregroundStyle(Palette.sub)
+                field(size: 16)
+            }
+            .padding(.bottom, 4)
+        case .numberedListItem:
+            HStack(alignment: .top, spacing: 8) {
+                Text("\(number ?? 1).").font(.system(size: 16)).foregroundStyle(Palette.sub).monospacedDigit()
+                field(size: 16)
+            }
+            .padding(.bottom, 4)
+        case .toDo:
+            HStack(spacing: 0) {
+                // チェックは左の四角で。文字のタップは書き換え（docs/editing.md 2.2）
+                Button(action: onToggle) {
+                    Image(systemName: block.checked ? "checkmark.square.fill" : "square")
+                        .font(.system(size: 22))
+                        .foregroundStyle(block.checked ? Palette.faint : Palette.sub)
+                        .frame(width: 56, height: 48, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .sensoryFeedback(.selection, trigger: block.checked)
+                .accessibilityLabel(block.text)
+                .accessibilityValue(block.checked ? "完了" : "未完了")
+                field(size: 17, struck: block.checked, dimmed: block.checked)
+                    .padding(.vertical, 12)
+                if isPending {
+                    Text("送信待ち")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.sub)
                 }
             }
+            .frame(minHeight: 48)
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Palette.line).frame(height: 1)
+            }
+        case .quote:
+            HStack(spacing: 12) {
+                Rectangle().fill(Palette.sub).frame(width: 3)
+                field(size: 15, dimmed: true)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 6)
         }
+    }
+
+    private func field(size: CGFloat, bold: Bool = false, struck: Bool = false, dimmed: Bool = false) -> some View {
+        LineTextView(
+            id: id,
+            text: $text,
+            fontSize: size,
+            bold: bold,
+            struck: struck,
+            dimmed: dimmed,
+            focusedID: $focusedID,
+            cursorRequest: $cursorRequest,
+            toolbar: toolbar,
+            onReturn: onReturn,
+            onBackspaceAtStart: onBackspaceAtStart
+        )
     }
 }

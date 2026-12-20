@@ -1,0 +1,64 @@
+import NoteStore
+import XCTest
+@testable import NotionCard
+
+/// 全文画面でそのまま書くときの行の操作（docs/editing.md 2.2）。
+final class LineEditingTests: XCTestCase {
+    private func p(_ text: String) -> EditableBlock { EditableBlock(kind: .paragraph, text: text) }
+    private func todo(_ text: String, _ checked: Bool = false) -> EditableBlock { EditableBlock(kind: .toDo, text: text, checked: checked) }
+
+    func testShortcutsAtLineStartChangeKind() {
+        XCTAssertEqual(LineEditing.applyingShortcut(p("- 卵")), EditableBlock(kind: .bulletedListItem, text: "卵"))
+        XCTAssertEqual(LineEditing.applyingShortcut(p("[] 卵")), todo("卵"))
+        XCTAssertEqual(LineEditing.applyingShortcut(p("## 材料")), EditableBlock(kind: .heading2, text: "材料"))
+        XCTAssertEqual(LineEditing.applyingShortcut(p("> 引用")), EditableBlock(kind: .quote, text: "引用"))
+        XCTAssertNil(LineEditing.applyingShortcut(p("#料理")), "#の後に空白が無ければ見出しにしない（#タグ用）")
+        XCTAssertNil(LineEditing.applyingShortcut(EditableBlock(kind: .bulletedListItem, text: "- 卵")), "段落のときだけ")
+    }
+
+    func testReturnSplitsAtCursorAndContinuesToDo() {
+        XCTAssertEqual(
+            LineEditing.onReturn(todo("卵牛乳", true), cursor: 1),
+            .split(current: todo("卵", true), next: todo("牛乳"))
+        )
+    }
+
+    func testReturnAfterHeadingStartsParagraph() {
+        XCTAssertEqual(
+            LineEditing.onReturn(EditableBlock(kind: .heading2, text: "材料"), cursor: 2),
+            .split(current: EditableBlock(kind: .heading2, text: "材料"), next: p(""))
+        )
+    }
+
+    func testReturnOnEmptyListItemEndsTheList() {
+        XCTAssertEqual(LineEditing.onReturn(todo(""), cursor: 0), .convert(p("")))
+    }
+
+    func testBackspaceAtStartConvertsThenMerges() {
+        XCTAssertEqual(
+            LineEditing.onBackspaceAtStart(todo("卵"), previous: p("前"), hasPrevious: true),
+            .convert(p("卵")),
+            "段落以外は、まず段落に戻す"
+        )
+        XCTAssertEqual(
+            LineEditing.onBackspaceAtStart(p("卵"), previous: p("前の行"), hasPrevious: true),
+            .merge(previous: p("前の行卵"), cursor: 3)
+        )
+    }
+
+    func testBackspaceOnEmptyLineAfterUneditableDeletesIt() {
+        XCTAssertEqual(LineEditing.onBackspaceAtStart(p(""), previous: nil, hasPrevious: true), .delete)
+        XCTAssertEqual(LineEditing.onBackspaceAtStart(p("文字"), previous: nil, hasPrevious: true), .none)
+        XCTAssertEqual(LineEditing.onBackspaceAtStart(p(""), previous: nil, hasPrevious: false), .none)
+    }
+
+    func testToolbarTreatsAllHeadingsAsHeading() {
+        XCTAssertTrue(KeyboardToolbar.matches(.heading3, .heading2))
+        XCTAssertFalse(KeyboardToolbar.matches(.paragraph, .heading2))
+        XCTAssertFalse(KeyboardToolbar.matches(nil, .paragraph))
+    }
+
+    func testNumberingFromKinds() {
+        XCTAssertEqual(BlockNumbering.numbers(kinds: [true, true, false, true]), [1, 2, nil, 1])
+    }
+}

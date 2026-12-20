@@ -17,6 +17,11 @@ public struct KeptEdit: Equatable, Sendable, Identifiable {
 /// 入力・編集（docs/editing.md）。編集はまず端末の本文を書き換え、同時に送信待ちの列に積む。
 /// Notionへは `EditSender` が古い順に送る。
 extension NoteStore {
+    /// 端末で作るブロックの仮のID。画面で先に振っておくと、Notionに届く前の行を続けて書き換えられる。
+    public static func newLocalID() -> String {
+        PendingEdit.newLocalID()
+    }
+
     // MARK: - 読む
 
     /// 端末のブロックを、アプリで書ける形で。書けないブロック（装飾つきなど）や無いときは nil。
@@ -91,9 +96,16 @@ extension NoteStore {
 
     /// ブロックを足す。仮のIDを返す。
     /// - Parameter afterBlockID: このブロックの後ろに足す。nil ならページの先頭。
+    /// - Parameter id: 画面で先に振った仮のID（`NoteStore.newLocalID()`）。nil ならここで振る。
     @discardableResult
-    public func insertBlock(pageID: String, after afterBlockID: String?, block: EditableBlock, at now: Date = Date()) throws -> String {
-        let blockID = PendingEdit.newLocalID()
+    public func insertBlock(
+        pageID: String,
+        after afterBlockID: String?,
+        block: EditableBlock,
+        id: String? = nil,
+        at now: Date = Date()
+    ) throws -> String {
+        let blockID = id ?? PendingEdit.newLocalID()
         try db.transaction {
             try insertLocalBlock(pageID: pageID, parentID: pageID, after: afterBlockID, id: blockID,
                                  json: try block.storedJSON(id: blockID, editedAt: now))
