@@ -239,6 +239,23 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(pendingAfter.isEmpty)
     }
 
+    func testKeptTextIsAppendedAsNewParagraphs() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.toDo(id: "t1", text: "卵", checked: false))],"next_cursor":null,"has_more":false}"#)
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        await model.appendToBody(pageID: "p1", text: "牛乳\n\n豆腐")
+        model.holdPendingEdits()
+
+        let blocks = await model.blocks(pageID: "p1")
+        XCTAssertEqual(blocks.map(\.block.plainText), ["卵", "牛乳", "豆腐"], "Notionの内容はそのまま、末尾に足す")
+        XCTAssertEqual(blocks.last?.block.type, "paragraph")
+        XCTAssertTrue(model.pendingEditPageIDs.contains("p1"))
+    }
+
     // MARK: - 検索・バックグラウンド更新
 
     func testSearchFindsStoredNotesOffline() async throws {

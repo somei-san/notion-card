@@ -414,6 +414,43 @@ final class AppModel {
         await editsChanged()
     }
 
+    // MARK: - Notionを優先したときに残した自分の文章（docs/editing.md 3.3）
+
+    func keptEdits(pageID: String) async -> [KeptEdit] {
+        (try? await noteStore.keptEdits(pageID: pageID)) ?? []
+    }
+
+    /// 帯を閉じたとき。残した文章も消す。
+    func dismissKeptEdits(pageID: String) async {
+        try? await noteStore.dismissKeptEdits(pageID: pageID)
+        try? await noteStore.clearNotice(pageID: pageID)
+    }
+
+    /// 残した文章を本文の末尾に足す。Notion側の内容は書き換えず、新しい段落として足すだけ。
+    func appendToBody(pageID: String, text: String) async {
+        var after = (try? await noteStore.blocks(pageID: pageID))?.last?.block.id
+        for line in text.split(whereSeparator: \.isNewline) {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard !trimmed.isEmpty else { continue }
+            after = try? await noteStore.insertBlock(
+                pageID: pageID, after: after, block: EditableBlock(kind: .paragraph, text: trimmed)
+            )
+        }
+        await editsChanged()
+        pendingRevision += 1
+        await loadNotes()
+        sendPendingEdits(after: .seconds(1))
+    }
+
+    /// 30日たった残した文章を消す（起動ごとに1回）。
+    @ObservationIgnored private var didPruneKeptEdits = false
+
+    private func pruneKeptEditsOnce() async {
+        guard !didPruneKeptEdits else { return }
+        didPruneKeptEdits = true
+        try? await noteStore.pruneKeptEdits(olderThan: Date().addingTimeInterval(-30 * 24 * 60 * 60))
+    }
+
     /// タグを付ける・外す（docs/editing.md 2.3）。無い名前は送ったときにNotionで選択肢が増える。
     func setTag(pageID: String, propertyID: String, option: SelectOption, on: Bool) async {
         try? await noteStore.setTag(pageID: pageID, propertyID: propertyID, option: option, on: on)
@@ -501,6 +538,7 @@ final class AppModel {
             return
         }
         lastNotesReload = Date()
+        await pruneKeptEditsOnce()
         let loaded = (try? await noteStore.notes(dataSourceID: id)) ?? []
         let loadedSnapshot = try? await noteStore.snapshot(dataSourceID: id)
         // 読んでいる間にDBが切り替わっていたら捨てる
