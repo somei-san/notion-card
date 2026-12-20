@@ -55,6 +55,8 @@ final class ModelDecodingTests: XCTestCase {
         XCTAssertEqual(dataSource.multiSelectProperties.map(\.name).sorted(), ["タグ", "場所"])
         let tag = try XCTUnwrap(dataSource.properties["タグ"]?.multiSelect)
         XCTAssertEqual(tag.options.map(\.name), ["料理", "筋トレ"])
+        XCTAssertEqual(dataSource.parent?.databaseId, "1a2b3c4d-0000-1111-2222-333344445555")
+        XCTAssertEqual(dataSource.notionURL?.absoluteString, "https://www.notion.so/1a2b3c4d000011112222333344445555")
     }
 
     func testOlderArchivedFieldIsReadAsInTrash() throws {

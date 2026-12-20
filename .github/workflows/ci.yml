@@ -35,6 +35,8 @@ jobs:
           UDID=$(xcrun simctl list devices available --json \
             | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
+      # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
+      # チームなしのローカル署名（Sign to Run Locally）でビルドする。
       - name: ビルドとテスト
         run: |
           set -o pipefail
@@ -42,5 +44,7 @@ jobs:
             -project NotionCard.xcodeproj \
             -scheme NotionCard \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY=- \
+            DEVELOPMENT_TEAM= \
             | tail -n 80

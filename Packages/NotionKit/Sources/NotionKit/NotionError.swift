@@ -22,3 +22,25 @@ struct NotionErrorBody: Decodable {
     let code: String
     let message: String
 }
+
+extension NotionError: LocalizedError {
+    public var errorDescription: String? {
+        switch self {
+        case .missingToken:
+            return "Notionとの接続が設定されていません。"
+        case .unauthorized:
+            return "トークンが無効です。Notionのインテグレーションの設定を確かめて、もう一度貼り付けてください。"
+        case .rateLimited:
+            return "Notionへのアクセスが混み合っています。少し待ってからもう一度試してください。"
+        case let .api(status, code, message):
+            if code == "object_not_found" {
+                return "見つかりませんでした。データベースがインテグレーションに共有されているか確かめてください。"
+            }
+            return "Notionがエラーを返しました（\(status) \(code)）。\(message)"
+        case .invalidResponse:
+            return "Notionから想定外の応答がありました。"
+        case .decoding:
+            return "Notionの応答を読めませんでした。"
+        }
+    }
+}
