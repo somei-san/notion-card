@@ -28,9 +28,26 @@ Apple Developer Program に入らなくても、Xcode から自分のiPhoneに�
 
 無料アカウントの制限：
 
-- 入れたアプリは7日で起動できなくなる。もう一度 Xcode から実行すれば直る（端末の保存データとKeychainのトークンは残る）。
+- 入れたアプリは7日で起動できなくなる。もう一度 Xcode から実行すれば直る（端末の保存データとKeychainのトークンは残る）。下の「Macから自動で入れ直す」を登録しておけば、手で入れ直さなくてよい。
 - 同時に入れられる自作アプリは3つまで。
 - このアプリが使う機能（Keychain、Face ID、バックグラウンド更新、ネットワーク）は無料アカウントでも使える。プッシュ通知やiCloudは使っていない。
+
+### Macから自動で入れ直す
+
+上の手順で一度 Xcode から入れたあと、`scripts/schedule-install.sh` を登録すると、Mac が GitHub の main の最新をビルドして iPhone に入れ直す。
+
+```sh
+NOTION_CARD_TEAM=チームID scripts/schedule-install.sh   # 登録する（登録し直すときも同じ）
+scripts/schedule-install.sh --remove                    # 登録を外す
+scripts/install-device.sh                               # 今すぐ入れる（NOTION_CARD_TEAM が要る）
+```
+
+- launchd が6時間おきに `scripts/install-device.sh --auto` を回す。回すのは手元のブランチではなく main にあるスクリプト。
+- 前に入れてから1日たったら、main が変わっていなくても入れる。毎日入れるのは、「最後に入れた日」だけで止まっていないかを見張れるようにするため。署名の期限まで2日を切ったときは、署名のプロファイルを消して Xcode に作り直させてから入れる（Xcode が開く）。
+- Mac に失敗を通知するのは、署名の期限が近いときと、前に入れてから5日たったときだけ。それ以外の失敗は iPhone が近くに無いだけのことが多いので、次の回に任せる。
+- 止まっていたら知らせる：入れるたびに、入れた時刻・署名の期限・コミットを、非公開リポジトリ `somei-san/device-install-status` に `gh` で書く（Mac で `gh auth login` 済みのこと。日時が公開リポジトリに出ないよう、別の非公開リポジトリにしている）。クラウドの Claude の定期タスクが毎朝これを読み、5日入れられていないか、署名の期限まで2日を切っていたら知らせる。Mac がスリープしたままだと Mac は何も知らせられないので、見張りを Mac の外に置いている。
+- iPhone は USB でつなぐか、Xcode の Devices で「Connect via network」を入れて同じ Wi-Fi に置く。ペアリング済みの iPhone が2台以上あるときは、`NOTION_CARD_DEVICE` に名前か UDID を入れる。
+- ログは `~/Library/Logs/notion-card-install.log`。ビルドは `~/Library/Caches/notion-card-device`（worktree）で行い、手元の作業ツリーには触らない。
 
 ## 構成
 
