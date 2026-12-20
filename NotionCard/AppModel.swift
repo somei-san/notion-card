@@ -208,6 +208,11 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    func setGroupCheckedToDos(_ enabled: Bool) throws {
+        settings.groupCheckedToDos = enabled
+        try settingsStore.save(settings)
+    }
+
     /// 一覧で選んでいるタグ（nil は「すべて」）。DBごとに覚える（仕様4.2）。
     func setSelectedTag(_ tag: String?, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }

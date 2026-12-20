@@ -32,6 +32,9 @@ struct NoteDetailView: View {
     /// 打っている途中の `#タグ`（行のID と範囲）
     @State private var tagQuery: (lineID: String, query: HashtagQuery)?
     @State private var isShowingTagPicker = false
+    /// チェック済みを下にまとめるか。キーボードを閉じている時だけ決め直す（書いている間に行が飛ばないように）
+    @State private var groupsChecked = false
+    @State private var isCheckedExpanded = true
 
     private static let titleID = "title"
 
@@ -172,6 +175,7 @@ struct NoteDetailView: View {
         }
         blocks = loaded
         lines = loaded.map { EditLine(stored: $0, editable: canEdit) }
+        groupsChecked = model.settings.groupCheckedToDos && CheckedGrouping.applies(lines.map(\.groupingItem))
         titleDraft = current.title
         pendingIDs = await model.pendingBlockIDs(pageID: pageID)
         if startsWriting, !didStartWriting {
@@ -279,33 +283,75 @@ struct NoteDetailView: View {
                 try await model.imageFile(pageID: pageID, block: block)
             }
         )
+        let indexed = Array(lines.enumerated())
+        let open = groupsChecked ? indexed.filter { !$0.element.isCheckedToDo } : indexed
+        let done = groupsChecked ? indexed.filter { $0.element.isCheckedToDo } : []
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
-                if let draft = line.draft {
-                    EditableLineRow(
-                        id: line.id,
-                        block: draft,
-                        number: numbers[index],
-                        text: Binding(get: { lines.first { $0.id == line.id }?.draft?.text ?? "" },
-                                      set: { textChanged(line.id, $0) }),
-                        focusedID: $focusedID,
-                        cursorRequest: $cursorRequest,
-                        toolbar: toolbar,
-                        isPending: pendingIDs.contains(line.id),
-                        onToggle: { toggle(line.id, !draft.checked) },
-                        onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
-                        onBackspaceAtStart: { backspaceAtStart(line.id) },
-                        tagInput: tagInput(for: line.id)
-                    )
-                    if !line.children.isEmpty {
-                        BlockListView(blocks: line.children, context: context, depth: 1)
-                            .padding(.leading, 20)
+            ForEach(open, id: \.element.id) { index, line in
+                lineRow(line, number: numbers[index], context: context)
+            }
+            if !done.isEmpty {
+                checkedHeader(count: done.count)
+                if isCheckedExpanded {
+                    ForEach(done, id: \.element.id) { index, line in
+                        lineRow(line, number: numbers[index], context: context)
                     }
-                } else if let stored = line.stored {
-                    BlockView(stored: stored, number: numbers[index], context: context, depth: 0)
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private func lineRow(_ line: EditLine, number: Int?, context: BlockContext) -> some View {
+        if let draft = line.draft {
+            EditableLineRow(
+                id: line.id,
+                block: draft,
+                number: number,
+                text: Binding(get: { lines.first { $0.id == line.id }?.draft?.text ?? "" },
+                              set: { textChanged(line.id, $0) }),
+                focusedID: $focusedID,
+                cursorRequest: $cursorRequest,
+                toolbar: toolbar,
+                isPending: pendingIDs.contains(line.id),
+                onToggle: { toggle(line.id, !draft.checked) },
+                onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
+                onBackspaceAtStart: { backspaceAtStart(line.id) },
+                tagInput: tagInput(for: line.id)
+            )
+            if !line.children.isEmpty {
+                BlockListView(blocks: line.children, context: context, depth: 1)
+                    .padding(.leading, 20)
+            }
+        } else if let stored = line.stored {
+            BlockView(stored: stored, number: number, context: context, depth: 0)
+        }
+    }
+
+    /// 「チェック済み 3件」：押すと折りたたむ・開く（Google Keepと同じ。issue #32）。
+    private func checkedHeader(count: Int) -> some View {
+        Button {
+            isCheckedExpanded.toggle()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .rotationEffect(.degrees(isCheckedExpanded ? 0 : -90))
+                Text("チェック済み \(count)件")
+                    .font(.system(size: 14))
+                Spacer()
+            }
+            .foregroundStyle(Palette.sub)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 10)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Palette.line).frame(height: 0.5).padding(.top, 4)
+        }
+        .accessibilityLabel("チェック済み \(count)件")
+        .accessibilityValue(isCheckedExpanded ? "開いている" : "閉じている")
     }
 
     /// 本文の下の余白：タップすると最後に続けて書ける（文字は出さない。Keepと同じ）。
@@ -513,7 +559,11 @@ struct NoteDetailView: View {
 
     private func backspaceAtStart(_ id: String) {
         guard let i = index(of: id), let draft = lines[i].draft else { return }
-        let previous = i > 0 ? lines[i - 1] : nil
+        // チェック済みを下にまとめているときは、見えている並び（同じまとまり）の1つ前
+        let previousIndex = groupsChecked
+            ? lines[..<i].lastIndex { $0.isCheckedToDo == lines[i].isCheckedToDo }
+            : (i > 0 ? i - 1 : nil)
+        let previous = previousIndex.map { lines[$0] }
         // 子ブロックのある行は、つなげたり消したりしない（子ごと消えてしまうため）
         let previousEditable = (previous?.children.isEmpty ?? false) ? previous?.draft : nil
         let result: LineEditing.BackspaceResult = lines[i].children.isEmpty
@@ -523,8 +573,8 @@ struct NoteDetailView: View {
         case let .convert(block):
             save(block, at: i)
         case let .merge(merged, cursor):
-            guard let previous else { return }
-            save(merged, at: i - 1)
+            guard let previous, let previousIndex else { return }
+            save(merged, at: previousIndex)
             removeLine(at: i)
             cursorRequest = .init(id: previous.id, offset: cursor)
             focusedID = previous.id
@@ -559,6 +609,18 @@ struct NoteDetailView: View {
 
     /// いちばん下に行を足す。最後の行が空の段落なら、足さずにそこへ移る。
     private func appendLine() {
+        if groupsChecked {
+            // ToDoだけのページ：まだのToDoの最後に、ToDoを足す
+            let lastOpen = lines.lastIndex { !$0.isCheckedToDo }
+            if let lastOpen, let draft = lines[lastOpen].draft, draft.text.isEmpty, lines[lastOpen].children.isEmpty {
+                cursorRequest = .init(id: lines[lastOpen].id, offset: 0)
+                focusedID = lines[lastOpen].id
+                return
+            }
+            let position = lastOpen.map { $0 + 1 } ?? 0
+            insertLine(EditableBlock(kind: .toDo, text: ""), at: position, after: lastOpen.map { lines[$0].id })
+            return
+        }
         if let last = lines.last, let draft = last.draft, draft.text.isEmpty, last.children.isEmpty {
             cursorRequest = .init(id: last.id, offset: 0)
             focusedID = last.id
@@ -592,6 +654,18 @@ struct EditLine: Identifiable, Equatable {
     var draft: EditableBlock?
     var stored: StoredBlock?
     var children: [StoredBlock] = []
+
+    /// チェック済みのToDo（書ける行だけ）
+    var isCheckedToDo: Bool {
+        draft?.kind == .toDo && draft?.checked == true
+    }
+
+    var groupingItem: CheckedGrouping.Item {
+        guard let draft else { return .other }
+        if draft.kind == .toDo { return .toDo(checked: draft.checked) }
+        if draft.kind == .paragraph, draft.text.isEmpty, children.isEmpty { return .emptyParagraph }
+        return .other
+    }
 
     init(id: String, draft: EditableBlock) {
         self.id = id
@@ -720,5 +794,20 @@ struct EditableLineRow: View {
             onBackspaceAtStart: onBackspaceAtStart,
             tagInput: tagInput
         )
+    }
+}
+
+/// チェック済みのToDoを下にまとめるか（issue #32）。画面から切り離してテストできるようにしている。
+enum CheckedGrouping {
+    enum Item: Equatable {
+        case toDo(checked: Bool)
+        case emptyParagraph
+        case other
+    }
+
+    /// ToDoだけのページ（空の段落は数えない）で、チェック済みが1つ以上あるとき。
+    static func applies(_ items: [Item]) -> Bool {
+        guard !items.contains(.other) else { return false }
+        return items.contains(.toDo(checked: true))
     }
 }
