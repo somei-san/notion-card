@@ -9,8 +9,15 @@ struct AppSettingsView: View {
         Form {
             Section("データベース") {
                 ForEach(model.settings.databases) { database in
-                    NavigationLink(database.title) {
+                    NavigationLink {
                         DatabaseSettingsView(dataSourceID: database.dataSourceID)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(database.title)
+                            Text(DatabaseSummary.meta(database, status: model.syncStatuses[database.dataSourceID]))
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 NavigationLink {
@@ -18,6 +25,13 @@ struct AppSettingsView: View {
                 } label: {
                     Label("データベースを追加", systemImage: "plus")
                 }
+            }
+
+            Section {
+                Text("タップすると、そのデータベースの設定（絞り込みに使う項目など）を開きます。")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(Color.clear)
             }
 
             Section {

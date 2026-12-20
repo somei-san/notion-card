@@ -179,9 +179,15 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    /// 表示するDBを切り替える（仕様4.3）。最後に開いたDBとして覚える。
     func selectDatabase(_ dataSourceID: String) throws {
+        guard settings.currentDataSourceID != dataSourceID else { return }
         settings.currentDataSourceID = dataSourceID
         try settingsStore.save(settings)
+        // 前のDBのカードが一瞬見えないよう、すぐ空にする（保存済みの内容はすぐ読み直す）
+        notes = []
+        snapshot = nil
+        notesLoadedFor = nil
     }
 
     func removeDatabase(_ dataSourceID: String) async throws {
