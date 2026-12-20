@@ -13,6 +13,9 @@ struct HomeView: View {
     @State private var isShowingSearch = false
     /// 一覧の＋で作ったノート（docs/editing.md 2.1）
     @State private var newNote: NoteSummary?
+    /// 閉じた同期の知らせ（issue #25）。中身が変わったらまた出す。
+    @State private var dismissedNotices: Set<String> = []
+    @State private var isShowingReconnect = false
 
     var body: some View {
         NavigationStack {
@@ -44,6 +47,13 @@ struct HomeView: View {
             .sheet(isPresented: $isShowingSwitcher) {
                 DatabaseSwitcherSheet()
             }
+            .sheet(isPresented: $isShowingReconnect) {
+                // トークンを貼り直すだけ。保存済みのノートは消さない
+                ConnectView {
+                    isShowingReconnect = false
+                    model.startSync()
+                }
+            }
             // 開いたとき・DBを切り替えたとき：保存済みの内容をすぐ出し、裏で同期
             .task(id: model.currentDatabase?.dataSourceID) {
                 await model.loadNotes()
@@ -74,8 +84,16 @@ struct HomeView: View {
 
         ScrollView {
             VStack(spacing: 0) {
-                if !network.isOnline {
-                    OfflineBanner(lastSyncedAt: model.syncStatuses[database.dataSourceID]?.lastSyncedAt)
+                let notice = syncNotice(database)
+                if let lastSynced = notice.quietLastSynced {
+                    QuietSyncLine(lastSyncedAt: lastSynced)
+                }
+                if let issue = notice.issue {
+                    SyncIssueCard(issue: issue) {
+                        perform(issue)
+                    } onDismiss: {
+                        dismissedNotices.insert(issue.key)
+                    }
                 }
                 if tagPropertyID != nil {
                     TagChipsBar(
@@ -113,6 +131,34 @@ struct HomeView: View {
         }
     }
 
+    /// 同期の知らせ（issue #25）：できているときは何も出さず、できないときは最終同期を薄く、対応が要るときだけ説明する。
+    private func syncNotice(_ database: RegisteredDatabase) -> SyncNotice {
+        let mergedPages = model.notes.filter { model.mergedPageIDs.contains($0.id) }.count
+        return SyncNotice.make(
+            isOnline: network.isOnline,
+            syncFailed: model.syncErrorMessage != nil && !model.isDisconnected,
+            isDisconnected: model.isDisconnected,
+            lastSyncedAt: model.syncStatuses[database.dataSourceID]?.lastSyncedAt,
+            sendFailureReason: model.editFailure,
+            failedSendPages: model.failedEditPageCount,
+            mergedPages: mergedPages,
+            dismissed: dismissedNotices
+        )
+    }
+
+    private func perform(_ issue: SyncNotice.Issue) {
+        switch issue {
+        case .disconnected:
+            isShowingReconnect = true
+        case .sendFailed:
+            Task { await model.retryFailedEdits() }
+        case .mergedFromNotion:
+            openedNote = model.notes.first { model.mergedPageIDs.contains($0.id) }
+        case .stale:
+            Task { await model.syncNow() }
+        }
+    }
+
     /// 右下の＋。絞り込み中のタグを付けた新しいノートを作り、本文から書き始める。
     private func newNoteButton(_ database: RegisteredDatabase, selectedTag: String?) -> some View {
         Button {
@@ -142,7 +188,8 @@ struct HomeView: View {
                 Button {
                     openedNote = note
                 } label: {
-                    NoteCardView(note: note, tagPropertyID: tagPropertyID, isPending: model.pendingEditPageIDs.contains(note.id))
+                    NoteCardView(note: note, tagPropertyID: tagPropertyID, isPending: model.pendingEditPageIDs.contains(note.id),
+                        isMerged: model.mergedPageIDs.contains(note.id))
                 }
                 .buttonStyle(.plain)
                 .contextMenu {

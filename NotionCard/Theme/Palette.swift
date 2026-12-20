@@ -39,6 +39,18 @@ enum Palette {
     })
     /// 全文の背景
     static let page = Color(light: 0xFFFFFF, dark: 0x121212)
+
+    // 同期の知らせ（issue #25、モック「同期の見せ方（案）」）
+    /// 同期できないときの薄い1行
+    static let quiet = Color(light: 0x6B6B6B, dark: 0x8C8C8C)
+    /// 対応が要る知らせ（接続切れ・送れない・何日も同期できない）
+    static let warnAccent = Color(light: 0xA65A00, dark: 0xF5B36B)
+    static let warnBackground = Color(light: 0xFFF6E5, dark: 0x2E2616)
+    /// 情報の知らせ（Notionに合わせた）
+    static let infoAccent = Color(light: 0x1F55C4, dark: 0x8DB4FF)
+    static let infoBackground = Color(light: 0xEEF4FF, dark: 0x1C2638)
+    /// 色つきのボタンの上の文字
+    static let onAccent = Color(light: 0xFFFFFF, dark: 0x1F1F1F)
 }
 
 /// Notionの選択肢の色を、アプリの色に置き換える（仕様4.2）。

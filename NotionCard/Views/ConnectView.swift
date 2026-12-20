@@ -6,6 +6,12 @@ struct ConnectView: View {
     @State private var token = ""
     @State private var isConnecting = false
     @State private var errorMessage: String?
+    /// 接続し直すとき（一覧の知らせから）に、つないだあと閉じる。
+    private let onConnected: (() -> Void)?
+
+    init(onConnected: (() -> Void)? = nil) {
+        self.onConnected = onConnected
+    }
 
     var body: some View {
         NavigationStack {
@@ -60,6 +66,7 @@ struct ConnectView: View {
             do {
                 try await model.connect(token: token)
                 token = ""
+                onConnected?()
             } catch {
                 errorMessage = error.localizedDescription
             }
