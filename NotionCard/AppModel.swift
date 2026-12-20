@@ -251,6 +251,18 @@ final class AppModel {
         }
     }
 
+    // MARK: - 全文（仕様4.6）
+
+    /// 1ページの本文（端末に保存した分）。オフラインでも読める。
+    func blocks(pageID: String) async -> [StoredBlock] {
+        (try? await noteStore.blocks(pageID: pageID)) ?? []
+    }
+
+    /// 一覧にある最新のノート（同期で更新されたら差し替わる）。
+    func note(id: String) -> NoteSummary? {
+        notes.first { $0.id == id }
+    }
+
     // MARK: - 一覧（仕様4.1）
 
     /// いま見ているDBのノートを端末から読む。

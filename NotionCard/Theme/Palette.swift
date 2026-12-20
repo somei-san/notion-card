@@ -33,6 +33,12 @@ enum Palette {
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06)
     })
     static let banner = Color(light: 0xECEAE4, dark: 0x2A2A2A)
+    static let codeBackground = Color(light: 0xF3F2EF, dark: 0x1E1E1E)
+    static let line = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.1)
+    })
+    /// 全文の背景
+    static let page = Color(light: 0xFFFFFF, dark: 0x121212)
 }
 
 /// Notionの選択肢の色を、アプリの色に置き換える（仕様4.2）。
