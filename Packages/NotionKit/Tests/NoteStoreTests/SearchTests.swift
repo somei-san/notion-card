@@ -79,4 +79,28 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(snippet!.contains("目印"))
         XCTAssertTrue(snippet!.hasPrefix("…") && snippet!.hasSuffix("…"))
     }
+
+    /// トグルの中身やコールアウトも本文として探せる（M8）。
+    func testFindsTextInsideToggleAndCallout() async throws {
+        notion.pages.append(.init(id: "p4", title: "カレー", lastEdited: "2026-12-19T10:00:00.000Z"))
+        notion.setBody("p4", [
+            .init(id: "t", type: "toggle", text: "作り方", children: [
+                .init(id: "t1", type: "to_do", text: "玉ねぎを飴色に炒める"),
+            ]),
+            .init(id: "c", type: "callout", text: "ルーは火を止めてから"),
+        ])
+        try await engine.sync(dataSourceID: "ds-1")
+
+        let inToggle = try await store.search(dataSourceID: "ds-1", query: "飴色")
+        XCTAssertEqual(inToggle.map(\.id), ["p4"])
+        let inCallout = try await store.search(dataSourceID: "ds-1", query: "火を止めて")
+        XCTAssertEqual(inCallout.map(\.id), ["p4"])
+
+        let blocks = try await store.blocks(pageID: "p4")
+        guard case .toggle = blocks[0].block.content else { return XCTFail("トグルのはず") }
+        XCTAssertEqual(blocks[0].children.map(\.block.id), ["t1"], "トグルの中身も保存する")
+
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.first { $0.id == "p4" }?.preview, [.text("作り方"), .text("ルーは火を止めてから")])
+    }
 }

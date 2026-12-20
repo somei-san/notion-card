@@ -117,7 +117,7 @@ enum BodySummary {
             switch block.content {
             case let .toDo(toDo):
                 lines.append(.toDo(toDo.richText.plainText, checked: toDo.checked))
-            case .divider, .unsupported:
+            case .divider, .table, .tableRow, .image, .unsupported:
                 continue
             default:
                 let text = block.plainText.trimmingCharacters(in: .whitespacesAndNewlines)

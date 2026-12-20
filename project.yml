@@ -47,7 +47,8 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_PREVIEWS: YES
-        # 実機で動かすときは Xcode の Signing & Capabilities で自分のチームを選ぶ
+        # 実機用のチーム。`NOTION_CARD_TEAM=チームID xcodegen generate` で入れる（作り直しても消えない）
+        DEVELOPMENT_TEAM: ${NOTION_CARD_TEAM}
         CODE_SIGN_STYLE: Automatic
     scheme:
       testTargets:

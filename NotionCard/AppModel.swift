@@ -34,6 +34,9 @@ final class AppModel {
     private var lastNotesReload = Date.distantPast
 
     let noteStore: NoteStore
+    /// 全文で開いた画像（M8）。
+    let imageCache: ImageCache
+    private let imageLoader: ImageLoader
     private let tokenStore: TokenStore
     private let settingsStore: SettingsStore
     private let makeClient: (NotionTokenProvider) -> NotionClient
@@ -48,21 +51,29 @@ final class AppModel {
         tokenStore: TokenStore = KeychainTokenStore(),
         settingsStore: SettingsStore = FileSettingsStore.default(),
         noteStore: NoteStore = AppModel.openDefaultNoteStore(),
+        imageCache: ImageCache = ImageCache(directory: AppModel.notesDirectory.appendingPathComponent("Images", isDirectory: true)),
+        imageTransport: HTTPTransport = URLSessionTransport(),
         makeClient: @escaping (NotionTokenProvider) -> NotionClient = { NotionClient(tokenProvider: $0) }
     ) {
         self.tokenStore = tokenStore
         self.settingsStore = settingsStore
         self.noteStore = noteStore
+        self.imageCache = imageCache
         self.makeClient = makeClient
         client = makeClient(tokenStore)
+        imageLoader = ImageLoader(cache: imageCache, client: client, transport: imageTransport)
         settings = settingsStore.load()
         updatePhase()
     }
 
     /// Application Support/Notes/notes.sqlite。フォルダーにデータ保護をかける（仕様5.2）。
-    nonisolated static func openDefaultNoteStore() -> NoteStore {
-        let directory = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+    nonisolated static var notesDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Notes", isDirectory: true)
+    }
+
+    nonisolated static func openDefaultNoteStore() -> NoteStore {
+        let directory = notesDirectory
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)
         try? FileManager.default.setAttributes(
@@ -115,6 +126,7 @@ final class AppModel {
         settings = AppSettings()
         try settingsStore.save(settings)
         try await noteStore.deleteAll()
+        await imageCache.removeAll()
         syncStatuses = [:]
         syncErrorMessage = nil
         notes = []
@@ -208,6 +220,7 @@ final class AppModel {
         }
         try settingsStore.save(settings)
         try await noteStore.deleteDataSource(dataSourceID)
+        await pruneImages()
         syncStatuses[dataSourceID] = nil
         updatePhase()
     }
@@ -251,6 +264,7 @@ final class AppModel {
             syncErrorMessage = nil
             pendingRevision += 1
             if dataSourceID == currentDatabase?.dataSourceID { await loadNotes() }
+            await pruneImages()
         } catch {
             if !Task.isCancelled && !(error is CancellationError) {
                 // 401は同期を止めて再接続を促す。保存済みの内容は読めるまま（仕様5.2）
@@ -305,6 +319,19 @@ final class AppModel {
     /// 1ページの本文（端末に保存した分）。オフラインでも読める。
     func blocks(pageID: String) async -> [StoredBlock] {
         (try? await noteStore.blocks(pageID: pageID)) ?? []
+    }
+
+    // MARK: - 画像（M8）
+
+    /// 画像のファイル。保存済みなら通信しない。無ければ取ってきて保存する。
+    func imageFile(pageID: String, block: Block) async throws -> URL {
+        try await imageLoader.load(pageID: pageID, block: block)
+    }
+
+    /// Notionで消されたページの画像を消す。
+    private func pruneImages() async {
+        guard let ids = try? await noteStore.allPageIDs() else { return }
+        await imageCache.prune(keepingPages: ids)
     }
 
     // MARK: - チェックリスト（仕様4.7）

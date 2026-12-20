@@ -4,11 +4,14 @@ import SwiftUI
 
 /// 全文の中のブロックに渡すもの。
 struct BlockContext {
+    var pageID: String = ""
     var pageURL: URL?
     /// 送信待ちのToDo
     var pendingIDs: Set<String> = []
     /// ToDoをタップしたとき（ブロックID、新しい値）
     var onToggle: ((String, Bool) -> Void)?
+    /// 画像のファイルを取る（保存済みなら端末から）。無ければ画像は出さず枠だけにする。
+    var loadImage: ((Block) async throws -> URL)?
 }
 
 /// ブロックの並び。番号付きリストの番号は、続いている間だけ数える。
@@ -53,17 +56,49 @@ struct BlockView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             content
-            // 対応しているブロックの中の子だけ字下げして表示する（仕様4.6）
-            if !stored.children.isEmpty, block.content != .unsupported, depth < 8 {
+            // 対応しているブロックの中の子だけ字下げして表示する（仕様4.6）。
+            // トグル・コールアウト・表は、子を自分の中に出す。
+            if !stored.children.isEmpty, Self.showsChildrenBelow(block), depth < 8 {
                 BlockListView(blocks: stored.children, context: context, depth: depth + 1)
                     .padding(.leading, 20)
             }
         }
     }
 
+    /// 子ブロックを、このブロックの下に字下げして出すか。
+    static func showsChildrenBelow(_ block: Block) -> Bool {
+        switch block.content {
+        case .unsupported, .toggle, .callout, .table, .tableRow, .image:
+            return false
+        case let .heading1(text), let .heading2(text), let .heading3(text):
+            return !text.isToggleable
+        default:
+            return true
+        }
+    }
+
+    private var childList: BlockListView {
+        BlockListView(blocks: stored.children, context: context, depth: depth + 1)
+    }
+
     @ViewBuilder
     private var content: some View {
         switch block.content {
+        case let .heading1(text) where text.isToggleable:
+            ToggleBlockView(children: stored.children.isEmpty ? nil : childList) {
+                rich(text.richText, size: 24, bold: true).accessibilityAddTraits(.isHeader)
+            }
+            .padding(.top, 16)
+        case let .heading2(text) where text.isToggleable:
+            ToggleBlockView(children: stored.children.isEmpty ? nil : childList) {
+                rich(text.richText, size: 20, bold: true).accessibilityAddTraits(.isHeader)
+            }
+            .padding(.top, 12)
+        case let .heading3(text) where text.isToggleable:
+            ToggleBlockView(children: stored.children.isEmpty ? nil : childList) {
+                rich(text.richText, size: 18, bold: true).accessibilityAddTraits(.isHeader)
+            }
+            .padding(.top, 8)
         case let .paragraph(text):
             if text.richText.isEmpty {
                 Spacer().frame(height: 12)
@@ -125,6 +160,22 @@ struct BlockView: View {
         case .divider:
             Rectangle().fill(Palette.line).frame(height: 1)
                 .padding(.vertical, 18)
+        case let .toggle(text):
+            ToggleBlockView(children: stored.children.isEmpty ? nil : childList) {
+                rich(text.richText, size: 16).lineSpacing(6)
+            }
+        case let .callout(callout):
+            CalloutBlockView(callout: callout, text: rich(callout.richText, size: 15), children: stored.children.isEmpty ? nil : childList)
+        case let .table(table):
+            TableBlockView(table: table, rows: stored.children.compactMap { child in
+                if case let .tableRow(row) = child.block.content { return row }
+                return nil
+            })
+        case .tableRow:
+            // 表の行は表の中で出す。表の外に出てきたときは何も出さない
+            EmptyView()
+        case let .image(image):
+            ImageBlockView(block: block, image: image, context: context)
         case .unsupported:
             UnsupportedBlockView(type: block.type, pageURL: context.pageURL)
         }

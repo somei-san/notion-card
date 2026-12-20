@@ -1,0 +1,291 @@
+import ImageIO
+import NotionKit
+import SwiftUI
+import UIKit
+
+// M8で足したブロック：トグル、コールアウト、表、画像。
+
+/// トグル（と、見出しのトグル）。最初は閉じている。行全体がタップ対象。
+struct ToggleBlockView<Label: View>: View {
+    let children: BlockListView?
+    @ViewBuilder let label: () -> Label
+    @State private var isOpen = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { isOpen.toggle() }
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.sub)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .frame(width: 14)
+                    label()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 36)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityValue(isOpen ? "開いています" : "閉じています")
+            .accessibilityHint(children == nil ? "中身はありません" : "タップで開閉します")
+
+            if isOpen {
+                if let children {
+                    children.padding(.leading, 22)
+                } else {
+                    Text("中身はありません")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.faint)
+                        .padding(.leading, 22)
+                        .padding(.vertical, 4)
+                }
+            }
+        }
+        .padding(.bottom, 4)
+    }
+}
+
+/// コールアウト：絵文字のアイコンと背景色つきの囲み。子ブロックも中に出す。
+struct CalloutBlockView: View {
+    let callout: Block.Callout
+    let text: Text
+    let children: BlockListView?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            if let emoji = callout.emoji {
+                Text(emoji)
+                    .font(.system(size: 18))
+                    .accessibilityHidden(true)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                text.lineSpacing(6)
+                if let children { children }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .background(Self.background(callout.color), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, 6)
+    }
+
+    /// 背景色。Notionの「〜の背景」はその色、文字色や指定なしは薄いグレー。
+    static func background(_ color: NotionColor?) -> Color {
+        switch color {
+        case .orangeBackground, .blueBackground, .greenBackground, .purpleBackground, .redBackground,
+             .yellowBackground, .pinkBackground, .brownBackground, .grayBackground:
+            return TagColors.of(color ?? .default).background
+        default:
+            return Palette.codeBackground
+        }
+    }
+}
+
+/// 表。はみ出すときは横にスクロールする。見出しの行・列は太字で薄い背景。
+struct TableBlockView: View {
+    let table: Block.Table
+    let rows: [Block.TableRow]
+
+    private var columnCount: Int {
+        max(table.width, rows.map(\.cells.count).max() ?? 0)
+    }
+
+    var body: some View {
+        if rows.isEmpty {
+            EmptyView()
+        } else {
+            ScrollView(.horizontal, showsIndicators: true) {
+                Grid(horizontalSpacing: 0, verticalSpacing: 0) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { rowIndex, row in
+                        GridRow {
+                            ForEach(0..<columnCount, id: \.self) { column in
+                                cell(row: row, rowIndex: rowIndex, column: column)
+                            }
+                        }
+                    }
+                }
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.line))
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+            }
+            .padding(.vertical, 8)
+        }
+    }
+
+    private func isHeader(rowIndex: Int, column: Int) -> Bool {
+        (table.hasColumnHeader && rowIndex == 0) || (table.hasRowHeader && column == 0)
+    }
+
+    private func cell(row: Block.TableRow, rowIndex: Int, column: Int) -> some View {
+        let texts = column < row.cells.count ? row.cells[column] : []
+        let header = isHeader(rowIndex: rowIndex, column: column)
+        return Text(RichTextRenderer.attributed(texts, baseSize: 14, bold: header))
+            .lineSpacing(3)
+            .frame(minWidth: 72, maxWidth: 220, minHeight: 36, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(header ? Palette.codeBackground : Color.clear)
+            .overlay(alignment: .trailing) {
+                Rectangle().fill(Palette.line).frame(width: column < columnCount - 1 ? 1 : 0)
+            }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(Palette.line).frame(height: rowIndex < rows.count - 1 ? 1 : 0)
+            }
+            .textSelection(.enabled)
+    }
+}
+
+/// 画像。開いたときに端末へ保存し、次からはオフラインでも出す（仕様4.8）。
+struct ImageBlockView: View {
+    let block: Block
+    let image: Block.Image
+    let context: BlockContext
+
+    enum Phase {
+        case loading
+        case loaded(UIImage)
+        case failed
+    }
+
+    @State private var phase: Phase = .loading
+    @State private var attempt = 0
+    @State private var showsFull = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            switch phase {
+            case .loading:
+                RoundedRectangle(cornerRadius: 8)
+                    .fill(Palette.codeBackground)
+                    .frame(height: 180)
+                    .overlay(ProgressView())
+                    .accessibilityLabel("画像を読み込んでいます")
+            case let .loaded(uiImage):
+                Button {
+                    showsFull = true
+                } label: {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity, maxHeight: 520)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(image.caption.isEmpty ? "画像" : image.caption.plainText)
+                .accessibilityHint("タップで大きく表示します")
+                .fullScreenCover(isPresented: $showsFull) {
+                    FullImageView(image: uiImage)
+                }
+            case .failed:
+                failedFrame
+            }
+            if !image.caption.isEmpty {
+                Text(RichTextRenderer.attributed(image.caption, baseSize: 13))
+                    .foregroundStyle(Palette.sub)
+            }
+        }
+        .padding(.vertical, 8)
+        .task(id: "\(block.id)-\(attempt)") { await load() }
+    }
+
+    private var failedFrame: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "photo")
+                .font(.system(size: 20))
+                .foregroundStyle(Palette.sub)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("画像を読み込めませんでした")
+                    .font(.system(size: 14, weight: .medium))
+                Text("一度開いた画像はオフラインでも表示できます")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.sub)
+            }
+            Spacer()
+            Button("再読み込み") { attempt += 1 }
+                .font(.system(size: 13, weight: .medium))
+            if let url = context.pageURL {
+                Link("Notionで開く", destination: url)
+                    .font(.system(size: 13, weight: .medium))
+            }
+        }
+        .padding(14)
+        .background(Palette.codeBackground, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func load() async {
+        guard let loadImage = context.loadImage else {
+            phase = .failed
+            return
+        }
+        if case .loaded = phase { return }
+        phase = .loading
+        do {
+            let file = try await loadImage(block)
+            let decoded = await Task.detached(priority: .userInitiated) {
+                ImageDecoding.downsampled(file, maxPixelSize: 2048)
+            }.value
+            phase = decoded.map(Phase.loaded) ?? .failed
+        } catch {
+            phase = .failed
+        }
+    }
+}
+
+/// 画像を大きく表示する。ピンチで拡大、下のボタンで閉じる。
+struct FullImageView: View {
+    let image: UIImage
+    @Environment(\.dismiss) private var dismiss
+    @State private var scale: CGFloat = 1
+    @GestureState private var pinch: CGFloat = 1
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            GeometryReader { geometry in
+                ScrollView([.horizontal, .vertical], showsIndicators: false) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: geometry.size.width * scale * pinch)
+                        .frame(minHeight: geometry.size.height)
+                }
+            }
+            .gesture(
+                MagnificationGesture()
+                    .updating($pinch) { value, state, _ in state = value }
+                    .onEnded { value in scale = min(max(scale * value, 1), 5) }
+            )
+            .onTapGesture(count: 2) {
+                withAnimation { scale = scale > 1 ? 1 : 2.5 }
+            }
+            Button {
+                dismiss()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 30))
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, .white.opacity(0.25))
+                    .padding(16)
+            }
+            .accessibilityLabel("閉じる")
+        }
+    }
+}
+
+enum ImageDecoding {
+    /// 大きな写真をそのまま読むとメモリを食うので、縮小して読む。
+    static func downsampled(_ url: URL, maxPixelSize: Int) -> UIImage? {
+        let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, sourceOptions) else { return nil }
+        let options = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ] as CFDictionary
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+}

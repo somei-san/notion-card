@@ -13,7 +13,24 @@ open NotionCard.xcodeproj
 ```
 
 - `.xcodeproj` はコミットしない。ターゲットや設定を変えるときは `project.yml` を直して作り直す。
-- 実機で動かすときは、Xcode の「Signing & Capabilities」で自分のチームを選ぶ。
+- 実機で動かすときは、下の「iPhoneに入れる」を見る。
+
+## iPhoneに入れる（無料のApple Account）
+
+Apple Developer Program に入らなくても、Xcode から自分のiPhoneに直接入れられる。
+
+1. Xcode の Settings → Accounts で Apple Account を追加する（「Personal Team」ができる）。
+2. iPhone をケーブルでつなぎ、iPhone の 設定 → プライバシーとセキュリティ → デベロッパモード をオンにする（再起動あり）。
+3. チームIDを調べる：Xcode で一度プロジェクトを開き、Signing & Capabilities の Team で Personal Team を選ぶと、ビルド設定の `DEVELOPMENT_TEAM` に10文字のIDが入る。
+4. `NOTION_CARD_TEAM=チームID xcodegen generate` で作り直す（以後、作り直してもチームが消えない）。
+5. 実行先に自分のiPhoneを選んで実行（⌘R）。初回は iPhone の 設定 → 一般 → VPNとデバイス管理 で自分の開発元を「信頼」する。
+6. バンドルIDが使われていると言われたら、`project.yml` の `PRODUCT_BUNDLE_IDENTIFIER` を自分だけの名前に変える。
+
+無料アカウントの制限：
+
+- 入れたアプリは7日で起動できなくなる。もう一度 Xcode から実行すれば直る（端末の保存データとKeychainのトークンは残る）。
+- 同時に入れられる自作アプリは3つまで。
+- このアプリが使う機能（Keychain、Face ID、バックグラウンド更新、ネットワーク）は無料アカウントでも使える。プッシュ通知やiCloudは使っていない。
 
 ## 構成
 
@@ -43,6 +60,8 @@ open NotionCard.xcodeproj
 - `SyncEngine`：同期の手順（仕様4.8）。スキーマ → ページの一覧を全部 → 一覧に無いページを削除 → `last_edited_time` が変わったページだけ新しい順に本文を取る。本文は1ページずつ保存するので、途中で止まっても次の同期で続きから進む。
 - 子ページ・子DBの中身は取らない（`Block.shouldFetchChildren`）。
 - 保存先は `Application Support/Notes/notes.sqlite`。フォルダーに `completeUntilFirstUserAuthentication` のデータ保護をかける。
+- 対応するブロックを増やしたとき（M8など）は、`schemaVersion` を上げてカードの冒頭と検索用の文字列だけ作り直す（本文はJSONのまま保存してあるので取り直さない）。
+- `ImageCache` / `ImageLoader`：全文で開いた画像だけを `Application Support/Notes/Images/<ページID>/<ブロックID>-<最終更新>` に保存する。NotionのファイルURLは約1時間で切れるので、期限切れやダウンロード失敗のときは `GET /v1/blocks/{id}` で新しいURLを取り直す。画像の取得にはNotionのトークンを付けない。消えたページの画像は同期のあとに片付け、接続の解除で全部消す。
 
 ## テスト
 
