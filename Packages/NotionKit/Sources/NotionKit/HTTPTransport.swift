@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// HTTP通信の差し替え口。本番は `URLSessionTransport`、テストではモックを使う。
 public protocol HTTPTransport: Sendable {

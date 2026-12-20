@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Notion APIのクライアント。
 ///
@@ -155,7 +158,7 @@ public final class NotionClient: Sendable {
         ))
     }
 
-    private func rawBlock(from data: Data) throws -> RawBlock {
+    func rawBlock(from data: Data) throws -> RawBlock {
         do {
             return RawBlock(block: try Block.decode(json: data), json: data)
         } catch {
@@ -196,11 +199,11 @@ public final class NotionClient: Sendable {
         return request
     }
 
-    private func send<Response: Decodable>(_ endpoint: Endpoint) async throws -> Response {
+    func send<Response: Decodable>(_ endpoint: Endpoint) async throws -> Response {
         try decode(Response.self, from: try await sendData(endpoint))
     }
 
-    private func sendData(_ endpoint: Endpoint) async throws -> Data {
+    func sendData(_ endpoint: Endpoint) async throws -> Data {
         let token = try await tokenProvider.token()
         let request = try makeRequest(endpoint, token: token)
 
@@ -230,7 +233,7 @@ public final class NotionClient: Sendable {
         }
     }
 
-    private func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
+    func decode<T: Decodable>(_ type: T.Type, from data: Data) throws -> T {
         do {
             return try NotionJSON.decoder.decode(type, from: data)
         } catch {
@@ -238,7 +241,7 @@ public final class NotionClient: Sendable {
         }
     }
 
-    private func encode<T: Encodable>(_ value: T) throws -> Data {
+    func encode<T: Encodable>(_ value: T) throws -> Data {
         try NotionJSON.encoder.encode(value)
     }
 }

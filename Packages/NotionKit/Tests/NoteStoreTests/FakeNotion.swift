@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import NotionKit
 
 /// テスト用の小さなNotion。データソース1つ、ページと本文を持ち、APIの形で答える。
@@ -25,6 +28,28 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
     private var _requests: [String] = []
     /// 1回で返す件数（ページ送りを試すため小さくできる）。
     var pageSize = 100
+    private var _lastBodies: [String: Data] = [:]
+    private var _nextID = 0
+    /// 次のリクエストにこの状態コードで答える（権限エラーなどを試すため）。
+    var failNext: (status: Int, code: String)?
+
+    /// 最後に受けたリクエストの本文（"PATCH /v1/blocks/b1" をキーに）。
+    func lastBody(_ key: String) -> [String: Any]? {
+        lock.withLock { _lastBodies[key] }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+    }
+
+    func body(of pageID: String) -> [FakeBlock] {
+        lock.withLock { _bodies[pageID] ?? [] }
+    }
+
+    private func newID(_ prefix: String) -> String {
+        lock.withLock { _nextID += 1; return "\(prefix)\(_nextID)" }
+    }
+
+    private static func text(of content: Any?) -> String {
+        guard let content = content as? [String: Any], let richText = content["rich_text"] as? [[String: Any]] else { return "" }
+        return richText.compactMap { ($0["text"] as? [String: Any])?["content"] as? String }.joined()
+    }
 
     var pages: [Page] {
         get { lock.withLock { _pages } }
@@ -91,24 +116,87 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
         let path = components.path
         let method = request.httpMethod ?? "GET"
-        lock.withLock { _requests.append("\(method) \(path)") }
+        lock.withLock {
+            _requests.append("\(method) \(path)")
+            if let body = request.httpBody { _lastBodies["\(method) \(path)"] = body }
+        }
+        if let fail = failNext {
+            failNext = nil
+            let error: [String: Any] = ["object": "error", "status": fail.status, "code": fail.code, "message": "fake"]
+            return (try JSONSerialization.data(withJSONObject: error), response(url, fail.status))
+        }
+        let json = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
 
         let body: Any
         if method == "GET", path == "/v1/data_sources/ds-1" {
             body = dataSourceJSON()
         } else if method == "POST", path == "/v1/data_sources/ds-1/query" {
-            let json = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
             body = queryJSON(cursor: json?["start_cursor"] as? String)
+        } else if method == "POST", path == "/v1/pages" {
+            let properties = json?["properties"] as? [String: Any] ?? [:]
+            let titleItems = (properties["title"] as? [String: Any])?["title"] as? [[String: Any]] ?? []
+            let title = titleItems.compactMap { ($0["text"] as? [String: Any])?["content"] as? String }.joined()
+            let tags = ((properties["tag"] as? [String: Any])?["multi_select"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+            let page = Page(id: newID("np"), title: title, lastEdited: "2026-12-20T00:00:00.000Z", tags: tags)
+            lock.withLock { _pages.append(page); _bodies[page.id] = [] }
+            body = pageJSON(page)
+        } else if path.hasPrefix("/v1/pages/"), method == "GET" || method == "PATCH" {
+            let id = String(path.dropFirst("/v1/pages/".count))
+            guard let index = pages.firstIndex(where: { $0.id == id }) else {
+                let error: [String: Any] = ["object": "error", "status": 404, "code": "object_not_found", "message": path]
+                return (try JSONSerialization.data(withJSONObject: error), response(url, 404))
+            }
+            if method == "PATCH" {
+                let properties = json?["properties"] as? [String: Any] ?? [:]
+                var page = pages[index]
+                if let title = (properties["title"] as? [String: Any])?["title"] as? [[String: Any]] {
+                    page.title = title.compactMap { ($0["text"] as? [String: Any])?["content"] as? String }.joined()
+                }
+                if let tags = (properties["tag"] as? [String: Any])?["multi_select"] as? [[String: Any]] {
+                    page.tags = tags.compactMap { $0["name"] as? String }
+                }
+                pages[index] = page
+            }
+            body = pageJSON(pages[index])
+        } else if method == "PATCH", path.hasPrefix("/v1/blocks/"), path.hasSuffix("/children") {
+            let parentID = String(path.dropFirst("/v1/blocks/".count).dropLast("/children".count))
+            let children = (json?["children"] as? [[String: Any]] ?? []).map { child -> FakeBlock in
+                let type = child["type"] as? String ?? "paragraph"
+                let content = child[type] as? [String: Any]
+                return FakeBlock(id: newID("nb"), type: type, text: Self.text(of: content), checked: content?["checked"] as? Bool ?? false)
+            }
+            let position = json?["position"] as? [String: Any]
+            let afterID = (position?["after_block"] as? [String: Any])?["id"] as? String
+            lock.withLock {
+                var blocks = _bodies[parentID] ?? []
+                var index = 0
+                if position?["type"] as? String == "end" || position == nil { index = blocks.count }
+                if let afterID, let found = blocks.firstIndex(where: { $0.id == afterID }) { index = found + 1 }
+                blocks.insert(contentsOf: children, at: index)
+                _bodies[parentID] = blocks
+            }
+            body = ["object": "list", "results": children.map(blockJSON), "next_cursor": NSNull(), "has_more": false]
+        } else if method == "DELETE", path.hasPrefix("/v1/blocks/") {
+            let id = String(path.dropFirst("/v1/blocks/".count))
+            guard let block = findBlock(id) else {
+                let error: [String: Any] = ["object": "error", "status": 404, "code": "object_not_found", "message": path]
+                return (try JSONSerialization.data(withJSONObject: error), response(url, 404))
+            }
+            removeBlock(id)
+            var deleted = blockJSON(block)
+            deleted["in_trash"] = true
+            body = deleted
         } else if method == "GET", path.hasPrefix("/v1/blocks/"), path.hasSuffix("/children") {
             let id = path.dropFirst("/v1/blocks/".count).dropLast("/children".count)
             let cursor = components.queryItems?.first { $0.name == "start_cursor" }?.value
             body = childrenJSON(of: String(id), cursor: cursor)
         } else if path.hasPrefix("/v1/blocks/"), method == "GET" || method == "PATCH" {
             let id = String(path.dropFirst("/v1/blocks/".count))
-            if method == "PATCH" {
-                let json = try JSONSerialization.jsonObject(with: request.httpBody ?? Data()) as? [String: Any]
-                let checked = (json?["to_do"] as? [String: Any])?["checked"] as? Bool ?? false
-                updateBlock(id) { $0.checked = checked }
+            if method == "PATCH", let type = findBlock(id)?.type, let content = json?[type] as? [String: Any] {
+                updateBlock(id) { block in
+                    if let checked = content["checked"] as? Bool { block.checked = checked }
+                    if content["rich_text"] != nil { block.text = Self.text(of: content) }
+                }
             }
             guard let block = findBlock(id) else {
                 let error: [String: Any] = ["object": "error", "status": 404, "code": "object_not_found", "message": path]

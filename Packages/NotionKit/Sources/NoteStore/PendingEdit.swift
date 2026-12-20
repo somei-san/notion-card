@@ -1,0 +1,256 @@
+import Foundation
+
+/// 送信待ちの編集1件（docs/editing.md 3.1）。
+///
+/// 端末で作ったページやブロックには、Notionから本当のIDが返るまで仮のID（`local-` で始まる）を振る。
+public enum PendingEdit: Codable, Equatable, Sendable {
+    case createPage(CreatePage)
+    case insertBlock(InsertBlock)
+    case updateBlock(UpdateBlock)
+    case deleteBlock(DeleteBlock)
+    case setTitle(SetTitle)
+    case changeTags(ChangeTags)
+
+    public struct CreatePage: Codable, Equatable, Sendable {
+        public var pageID: String
+        public var dataSourceID: String
+        public var title: String
+        /// タグ項目（マルチセレクト）のID。タグで絞り込まないDBなら nil。
+        public var tagPropertyID: String?
+        public var tags: [String]
+    }
+
+    public struct InsertBlock: Codable, Equatable, Sendable {
+        public var blockID: String
+        public var pageID: String
+        /// このブロックの後ろに足す。nil ならページの先頭。
+        public var afterBlockID: String?
+        public var block: EditableBlock
+    }
+
+    public struct UpdateBlock: Codable, Equatable, Sendable {
+        public var blockID: String
+        public var pageID: String
+        /// 最初に書き換える前に端末が持っていた内容（送る直前にNotionと比べる）。
+        public var before: EditableBlock
+        public var after: EditableBlock
+    }
+
+    public struct DeleteBlock: Codable, Equatable, Sendable {
+        public var blockID: String
+        public var pageID: String
+        public var before: EditableBlock
+    }
+
+    public struct SetTitle: Codable, Equatable, Sendable {
+        public var pageID: String
+        public var before: String
+        public var after: String
+    }
+
+    /// タグは集合として足す／外す。両方でタグを足しても両方残るので、競合にしない。
+    public struct ChangeTags: Codable, Equatable, Sendable {
+        public var pageID: String
+        public var propertyID: String
+        public var add: [String]
+        public var remove: [String]
+    }
+
+    public var pageID: String {
+        switch self {
+        case let .createPage(edit): return edit.pageID
+        case let .insertBlock(edit): return edit.pageID
+        case let .updateBlock(edit): return edit.pageID
+        case let .deleteBlock(edit): return edit.pageID
+        case let .setTitle(edit): return edit.pageID
+        case let .changeTags(edit): return edit.pageID
+        }
+    }
+
+    /// 操作するブロック（ブロックの操作のとき）。
+    public var blockID: String? {
+        switch self {
+        case let .insertBlock(edit): return edit.blockID
+        case let .updateBlock(edit): return edit.blockID
+        case let .deleteBlock(edit): return edit.blockID
+        case .createPage, .setTitle, .changeTags: return nil
+        }
+    }
+
+    /// 仮のIDを本当のIDに付け替える。
+    func replacingID(_ old: String, with new: String) -> PendingEdit {
+        func swap(_ id: String) -> String { id == old ? new : id }
+        switch self {
+        case var .createPage(edit):
+            edit.pageID = swap(edit.pageID)
+            return .createPage(edit)
+        case var .insertBlock(edit):
+            edit.blockID = swap(edit.blockID)
+            edit.pageID = swap(edit.pageID)
+            edit.afterBlockID = edit.afterBlockID.map(swap)
+            return .insertBlock(edit)
+        case var .updateBlock(edit):
+            edit.blockID = swap(edit.blockID)
+            edit.pageID = swap(edit.pageID)
+            return .updateBlock(edit)
+        case var .deleteBlock(edit):
+            edit.blockID = swap(edit.blockID)
+            edit.pageID = swap(edit.pageID)
+            return .deleteBlock(edit)
+        case var .setTitle(edit):
+            edit.pageID = swap(edit.pageID)
+            return .setTitle(edit)
+        case var .changeTags(edit):
+            edit.pageID = swap(edit.pageID)
+            return .changeTags(edit)
+        }
+    }
+
+    static let localIDPrefix = "local-"
+
+    static func newLocalID() -> String {
+        localIDPrefix + UUID().uuidString.lowercased()
+    }
+
+    public static func isLocalID(_ id: String) -> Bool {
+        id.hasPrefix(localIDPrefix)
+    }
+}
+
+/// 送信待ちの列（古い順）。新しい操作を積むときに、同じものへの操作をまとめる（docs/editing.md 3.1）。
+///
+/// 端末のデータベースに触らない純粋な処理にして、まとめ方をテストしやすくしている。
+struct EditQueue: Equatable {
+    struct Entry: Equatable {
+        /// 積んだ順番。まとめても、残った操作の順番は変えない（「後ろに足す」の位置がずれないように）。
+        var seq: Int
+        var edit: PendingEdit
+    }
+
+    var entries: [Entry]
+
+    private var nextSeq: Int { (entries.map(\.seq).max() ?? 0) + 1 }
+
+    mutating func enqueue(_ edit: PendingEdit) {
+        switch edit {
+        case .createPage:
+            append(edit)
+
+        case let .insertBlock(insert):
+            append(.insertBlock(insert))
+
+        case let .updateBlock(update):
+            // まだ送っていない「足す」なら、足す中身を書き換えるだけ
+            if let index = index(where: { if case let .insertBlock(e) = $0 { return e.blockID == update.blockID }; return false }),
+               case var .insertBlock(insert) = entries[index].edit {
+                insert.block = update.after
+                entries[index].edit = .insertBlock(insert)
+                return
+            }
+            // 同じブロックの書き換えが続いたら1件に（変える前は最初のまま）
+            if let index = index(where: { if case let .updateBlock(e) = $0 { return e.blockID == update.blockID }; return false }),
+               case var .updateBlock(existing) = entries[index].edit {
+                existing.after = update.after
+                if existing.after == existing.before {
+                    entries.remove(at: index)
+                } else {
+                    entries[index].edit = .updateBlock(existing)
+                }
+                return
+            }
+            if update.after != update.before { append(.updateBlock(update)) }
+
+        case var .deleteBlock(delete):
+            // 足してまだ送っていないブロックを消したら、両方捨てる。
+            // そのブロックの後ろに足すはずだった操作は、消したブロックの位置（その前）に付け替える。
+            if let index = index(where: { if case let .insertBlock(e) = $0 { return e.blockID == delete.blockID }; return false }),
+               case let .insertBlock(insert) = entries[index].edit {
+                entries.remove(at: index)
+                entries = entries.map { entry in
+                    guard case var .insertBlock(other) = entry.edit, other.afterBlockID == delete.blockID else { return entry }
+                    other.afterBlockID = insert.afterBlockID
+                    return Entry(seq: entry.seq, edit: .insertBlock(other))
+                }
+                return
+            }
+            // 書き換えてから消したら、消す前の内容は書き換える前のもの
+            if let index = index(where: { if case let .updateBlock(e) = $0 { return e.blockID == delete.blockID }; return false }),
+               case let .updateBlock(update) = entries[index].edit {
+                delete.before = update.before
+                entries.remove(at: index)
+            }
+            append(.deleteBlock(delete))
+
+        case let .setTitle(title):
+            if let index = index(where: { if case let .setTitle(e) = $0 { return e.pageID == title.pageID }; return false }),
+               case var .setTitle(existing) = entries[index].edit {
+                existing.after = title.after
+                if existing.after == existing.before {
+                    entries.remove(at: index)
+                } else {
+                    entries[index].edit = .setTitle(existing)
+                }
+                return
+            }
+            // まだ送っていない新しいページなら、作るときのタイトルを変える
+            if let index = createIndex(pageID: title.pageID), case var .createPage(create) = entries[index].edit {
+                create.title = title.after
+                entries[index].edit = .createPage(create)
+                return
+            }
+            if title.after != title.before { append(.setTitle(title)) }
+
+        case let .changeTags(change):
+            if let index = createIndex(pageID: change.pageID), case var .createPage(create) = entries[index].edit,
+               create.tagPropertyID == change.propertyID {
+                create.tags = Self.merged(create.tags, adding: change.add, removing: change.remove)
+                entries[index].edit = .createPage(create)
+                return
+            }
+            if let index = index(where: {
+                if case let .changeTags(e) = $0 { return e.pageID == change.pageID && e.propertyID == change.propertyID }
+                return false
+            }), case var .changeTags(existing) = entries[index].edit {
+                for name in change.add {
+                    if let i = existing.remove.firstIndex(of: name) { existing.remove.remove(at: i) }
+                    else if !existing.add.contains(name) { existing.add.append(name) }
+                }
+                for name in change.remove {
+                    if let i = existing.add.firstIndex(of: name) { existing.add.remove(at: i) }
+                    else if !existing.remove.contains(name) { existing.remove.append(name) }
+                }
+                if existing.add.isEmpty && existing.remove.isEmpty {
+                    entries.remove(at: index)
+                } else {
+                    entries[index].edit = .changeTags(existing)
+                }
+                return
+            }
+            if !change.add.isEmpty || !change.remove.isEmpty { append(.changeTags(change)) }
+        }
+    }
+
+    /// 仮のIDを本当のIDに付け替える（Notionに作れたとき）。
+    mutating func replaceID(_ old: String, with new: String) {
+        entries = entries.map { Entry(seq: $0.seq, edit: $0.edit.replacingID(old, with: new)) }
+    }
+
+    /// タグの並びに足す／外す（今の並びを保ち、足したものは後ろに）。
+    static func merged(_ current: [String], adding: [String], removing: [String]) -> [String] {
+        var result = current.filter { !removing.contains($0) }
+        for name in adding where !result.contains(name) { result.append(name) }
+        return result
+    }
+
+    private mutating func append(_ edit: PendingEdit) {
+        entries.append(Entry(seq: nextSeq, edit: edit))
+    }
+
+    private func index(where predicate: (PendingEdit) -> Bool) -> Int? {
+        entries.firstIndex { predicate($0.edit) }
+    }
+
+    private func createIndex(pageID: String) -> Int? {
+        index { if case let .createPage(e) = $0 { return e.pageID == pageID }; return false }
+    }
+}

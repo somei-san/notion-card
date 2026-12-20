@@ -1,0 +1,392 @@
+import Foundation
+import NotionKit
+
+/// Notionを優先して送らなかった、自分の文章（docs/editing.md 3.3）。
+public struct KeptEdit: Equatable, Sendable, Identifiable {
+    public let id: Int
+    public let pageID: String
+    /// どこをどうしたか（「ToDoを書き換えた」など）。
+    public let label: String
+    /// 自分が書いた内容。
+    public let mine: String
+    /// Notionに残した内容。
+    public let notion: String
+    public let createdAt: Date
+}
+
+/// 入力・編集（docs/editing.md）。編集はまず端末の本文を書き換え、同時に送信待ちの列に積む。
+/// Notionへは `EditSender` が古い順に送る。
+extension NoteStore {
+    // MARK: - 読む
+
+    /// 端末のブロックを、アプリで書ける形で。書けないブロック（装飾つきなど）や無いときは nil。
+    public func editableBlock(pageID: String, blockID: String) throws -> EditableBlock? {
+        guard let json = try blockJSON(pageID: pageID, blockID: blockID),
+              let block = try? Block.decode(json: json)
+        else { return nil }
+        return EditableBlock(block)
+    }
+
+    /// 送信待ちの編集（古い順）。
+    public func pendingEdits() throws -> [PendingEdit] {
+        try editQueue().entries.map(\.edit)
+    }
+
+    /// 送信待ちの編集があるページ（カードと全文の「送信待ち」の印に使う）。
+    public func pageIDsWithPendingEdits() throws -> Set<String> {
+        let statement = try db.prepare("SELECT DISTINCT page_id FROM pending_edits")
+        var ids = Set<String>()
+        while try statement.step() { ids.insert(statement.text(0)) }
+        return ids
+    }
+
+    func hasPendingEdit(blockID: String) throws -> Bool {
+        let statement = try db.prepare("SELECT 1 FROM pending_edits WHERE block_id = ? LIMIT 1")
+        try statement.bind(.text(blockID))
+        return try statement.step()
+    }
+
+    /// 送れずに止まっている編集の理由（権限が無いなど）。無ければ nil。
+    public func editFailure() throws -> String? {
+        let statement = try db.prepare("SELECT last_error FROM pending_edits WHERE last_error IS NOT NULL ORDER BY seq LIMIT 1")
+        return try statement.step() ? statement.text(0) : nil
+    }
+
+    // MARK: - 編集する
+
+    /// 新しいノートを作る（docs/editing.md 2.1）。仮のIDを返す。
+    /// - Parameters:
+    ///   - tagPropertyID: タグ項目（マルチセレクト）のID。タグで絞り込まないDBなら nil。
+    ///   - tags: 最初から付けておくタグ（絞り込み中のタグ）。
+    public func createNote(
+        dataSourceID: String,
+        title: String,
+        tagPropertyID: String?,
+        tags: [SelectOption],
+        at now: Date = Date()
+    ) throws -> String {
+        let pageID = PendingEdit.newLocalID()
+        var multiSelects: [String: [SelectOption]] = [:]
+        if let tagPropertyID { multiSelects[tagPropertyID] = tags }
+        try db.transaction {
+            try db.prepare("""
+            INSERT INTO pages (id, data_source_id, title, url, created_time, last_edited_time, multi_selects,
+                               body_edited_time, preview, body_text)
+            VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, '')
+            """).run(
+                .text(pageID), .text(dataSourceID), .text(title), .date(now), .date(now),
+                .blob(try encoder.encode(multiSelects)), .date(now), .blob(try encoder.encode([PreviewLine]()))
+            )
+            try reindex(pageID: pageID)
+            try enqueue(.createPage(.init(
+                pageID: pageID,
+                dataSourceID: dataSourceID,
+                title: title,
+                tagPropertyID: tagPropertyID,
+                tags: tagPropertyID == nil ? [] : tags.map(\.name)
+            )))
+        }
+        return pageID
+    }
+
+    /// ブロックを足す。仮のIDを返す。
+    /// - Parameter afterBlockID: このブロックの後ろに足す。nil ならページの先頭。
+    @discardableResult
+    public func insertBlock(pageID: String, after afterBlockID: String?, block: EditableBlock, at now: Date = Date()) throws -> String {
+        let blockID = PendingEdit.newLocalID()
+        try db.transaction {
+            try insertLocalBlock(pageID: pageID, parentID: pageID, after: afterBlockID, id: blockID,
+                                 json: try block.storedJSON(id: blockID, editedAt: now))
+            try enqueue(.insertBlock(.init(blockID: blockID, pageID: pageID, afterBlockID: afterBlockID, block: block)))
+            try touch(pageID: pageID, at: now)
+        }
+        try recomputeSummary(pageID: pageID)
+        return blockID
+    }
+
+    /// ブロックの文字・種類・チェックを書き換える。書けないブロックなら何もしない。
+    public func updateBlock(pageID: String, blockID: String, to block: EditableBlock, at now: Date = Date()) throws {
+        guard let json = try blockJSON(pageID: pageID, blockID: blockID),
+              let current = (try? Block.decode(json: json)).flatMap(EditableBlock.init)
+        else { return }
+        guard current != block else { return }
+        // チェックだけが送信待ちなら、その「変える前」を引き継いで1件にまとめる
+        let before = try pendingCheckBefore(blockID: blockID) ?? current
+        try db.transaction {
+            try db.prepare("DELETE FROM pending_checks WHERE block_id = ?").run(.text(blockID))
+            try db.prepare("UPDATE blocks SET json = ? WHERE page_id = ? AND id = ?")
+                .run(.blob(try block.applied(to: json, editedAt: now)), .text(pageID), .text(blockID))
+            try enqueue(.updateBlock(.init(blockID: blockID, pageID: pageID, before: before, after: block)))
+            try touch(pageID: pageID, at: now)
+        }
+        try recomputeSummary(pageID: pageID)
+    }
+
+    /// ブロックを消す。書けないブロックは消さない（Notionで消す）。
+    public func deleteBlock(pageID: String, blockID: String, at now: Date = Date()) throws {
+        guard let before = try pendingCheckBefore(blockID: blockID) ?? editableBlock(pageID: pageID, blockID: blockID) else { return }
+        try db.transaction {
+            try db.prepare("DELETE FROM pending_checks WHERE block_id = ?").run(.text(blockID))
+            try deleteLocalBlock(pageID: pageID, blockID: blockID)
+            try enqueue(.deleteBlock(.init(blockID: blockID, pageID: pageID, before: before)))
+            try touch(pageID: pageID, at: now)
+        }
+        try recomputeSummary(pageID: pageID)
+    }
+
+    public func setTitle(pageID: String, title: String, at now: Date = Date()) throws {
+        let statement = try db.prepare("SELECT title FROM pages WHERE id = ?")
+        try statement.bind(.text(pageID))
+        guard try statement.step() else { return }
+        let before = statement.text(0)
+        guard before != title else { return }
+        try db.transaction {
+            try db.prepare("UPDATE pages SET title = ? WHERE id = ?").run(.text(title), .text(pageID))
+            try enqueue(.setTitle(.init(pageID: pageID, before: before, after: title)))
+            try touch(pageID: pageID, at: now)
+            try reindex(pageID: pageID)
+        }
+    }
+
+    /// タグを付ける／外す。
+    public func setTag(pageID: String, propertyID: String, option: SelectOption, on: Bool, at now: Date = Date()) throws {
+        let statement = try db.prepare("SELECT multi_selects FROM pages WHERE id = ?")
+        try statement.bind(.text(pageID))
+        guard try statement.step() else { return }
+        var multiSelects = (try? decoder.decode([String: [SelectOption]].self, from: statement.blob(0))) ?? [:]
+        var tags = multiSelects[propertyID] ?? []
+        let has = tags.contains { $0.name == option.name }
+        guard has != on else { return }
+        if on { tags.append(option) } else { tags.removeAll { $0.name == option.name } }
+        multiSelects[propertyID] = tags
+        try db.transaction {
+            try db.prepare("UPDATE pages SET multi_selects = ? WHERE id = ?")
+                .run(.blob(try encoder.encode(multiSelects)), .text(pageID))
+            try enqueue(.changeTags(.init(
+                pageID: pageID, propertyID: propertyID,
+                add: on ? [option.name] : [], remove: on ? [] : [option.name]
+            )))
+            try touch(pageID: pageID, at: now)
+        }
+    }
+
+    // MARK: - 自分の文章を残す（docs/editing.md 3.3）
+
+    public func keptEdits(pageID: String) throws -> [KeptEdit] {
+        let statement = try db.prepare("""
+        SELECT id, page_id, label, mine, notion, created_at FROM kept_edits WHERE page_id = ? ORDER BY id
+        """)
+        try statement.bind(.text(pageID))
+        var result: [KeptEdit] = []
+        while try statement.step() {
+            result.append(KeptEdit(
+                id: statement.int(0), pageID: statement.text(1), label: statement.text(2),
+                mine: statement.text(3), notion: statement.text(4),
+                createdAt: Date(timeIntervalSince1970: statement.double(5))
+            ))
+        }
+        return result
+    }
+
+    /// 帯を閉じたとき。
+    public func dismissKeptEdits(pageID: String) throws {
+        try db.prepare("DELETE FROM kept_edits WHERE page_id = ?").run(.text(pageID))
+    }
+
+    /// 30日たったものを消す。
+    public func pruneKeptEdits(olderThan date: Date) throws {
+        try db.prepare("DELETE FROM kept_edits WHERE created_at < ?").run(.date(date))
+    }
+
+    // MARK: - 送る側（EditSender）から使う
+
+    func firstPendingEdit() throws -> EditQueue.Entry? {
+        let statement = try db.prepare("SELECT seq, payload FROM pending_edits WHERE last_error IS NULL ORDER BY seq LIMIT 1")
+        guard try statement.step() else { return nil }
+        return EditQueue.Entry(seq: statement.int(0), edit: try decoder.decode(PendingEdit.self, from: statement.blob(1)))
+    }
+
+    func removePendingEdit(seq: Int) throws {
+        try db.prepare("DELETE FROM pending_edits WHERE seq = ?").run(.int(seq))
+    }
+
+    func removePendingEdits(pageID: String) throws {
+        try db.prepare("DELETE FROM pending_edits WHERE page_id = ?").run(.text(pageID))
+    }
+
+    func failPendingEdit(seq: Int, message: String) throws {
+        try db.prepare("UPDATE pending_edits SET last_error = ? WHERE seq = ?").run(.text(message), .int(seq))
+    }
+
+    /// 失敗した編集をもう一度送れるようにする（権限を直したあとなど）。
+    public func retryFailedEdits() throws {
+        try db.execute("UPDATE pending_edits SET last_error = NULL")
+    }
+
+    func keep(pageID: String, label: String, mine: String, notion: String, at now: Date = Date()) throws {
+        try db.prepare("INSERT INTO kept_edits (page_id, label, mine, notion, created_at) VALUES (?, ?, ?, ?, ?)")
+            .run(.text(pageID), .text(label), .text(mine), .text(notion), .date(now))
+    }
+
+    /// 端末のブロックをNotionの内容に入れ替える。
+    func replaceLocalBlock(pageID: String, blockID: String, json: Data) throws {
+        try db.prepare("UPDATE blocks SET json = ? WHERE page_id = ? AND id = ?")
+            .run(.blob(json), .text(pageID), .text(blockID))
+        try recomputeSummary(pageID: pageID)
+    }
+
+    /// 端末のブロックのIDを付け替え、中身をNotionが返したものにする。
+    func adoptBlock(pageID: String, localID: String, json: Data, newID: String) throws {
+        try db.transaction {
+            try db.prepare("UPDATE blocks SET id = ?, json = ? WHERE page_id = ? AND id = ?")
+                .run(.text(newID), .blob(json), .text(pageID), .text(localID))
+            try db.prepare("UPDATE blocks SET parent_id = ? WHERE page_id = ? AND parent_id = ?")
+                .run(.text(newID), .text(pageID), .text(localID))
+            try db.prepare("UPDATE pending_checks SET block_id = ? WHERE block_id = ?").run(.text(newID), .text(localID))
+            try replaceQueuedID(localID, with: newID)
+        }
+        try recomputeSummary(pageID: pageID)
+    }
+
+    /// 端末で作ったページをNotionで作れたとき。IDとURLを付け替える。
+    func adoptPage(localID: String, page: NotionPage) throws {
+        try db.transaction {
+            try db.prepare("UPDATE pages SET id = ?, url = ?, created_time = ? WHERE id = ?")
+                .run(.text(page.id), .text(page.url), .date(page.createdTime), .text(localID))
+            try db.prepare("UPDATE blocks SET page_id = ? WHERE page_id = ?").run(.text(page.id), .text(localID))
+            try db.prepare("UPDATE blocks SET parent_id = ? WHERE page_id = ? AND parent_id = ?")
+                .run(.text(page.id), .text(page.id), .text(localID))
+            for table in ["pending_checks", "notices", "kept_edits"] {
+                try db.prepare("UPDATE \(table) SET page_id = ? WHERE page_id = ?").run(.text(page.id), .text(localID))
+            }
+            try replaceQueuedID(localID, with: page.id)
+        }
+    }
+
+    /// 端末の本文で、あるブロックより前にある兄弟ブロック（近い順）。足す位置の代わりを探すのに使う。
+    func previousSiblings(pageID: String, of blockID: String) throws -> [String] {
+        let statement = try db.prepare("SELECT parent_id, position FROM blocks WHERE page_id = ? AND id = ?")
+        try statement.bind(.text(pageID), .text(blockID))
+        guard try statement.step() else { return [] }
+        let parentID = statement.text(0)
+        let position = statement.int(1)
+        let siblings = try db.prepare("""
+        SELECT id FROM blocks WHERE page_id = ? AND parent_id = ? AND position < ? ORDER BY position DESC
+        """)
+        try siblings.bind(.text(pageID), .text(parentID), .int(position))
+        var ids: [String] = []
+        while try siblings.step() { ids.append(siblings.text(0)) }
+        return ids
+    }
+
+    /// 本文を次の同期で取り直す。
+    func markNeedsRefetch(pageID: String) throws {
+        try db.prepare("UPDATE pages SET body_edited_time = NULL WHERE id = ?").run(.text(pageID))
+    }
+
+    func setLocalTitle(pageID: String, title: String) throws {
+        try db.prepare("UPDATE pages SET title = ? WHERE id = ?").run(.text(title), .text(pageID))
+        try reindex(pageID: pageID)
+    }
+
+    func setLocalMultiSelects(pageID: String, page: NotionPage) throws {
+        try db.prepare("UPDATE pages SET multi_selects = ? WHERE id = ?")
+            .run(.blob(try encoder.encode(page.multiSelectsByPropertyID)), .text(pageID))
+    }
+
+    func setNotice(pageID: String, message: String) throws {
+        try db.prepare("""
+        INSERT INTO notices (page_id, message) VALUES (?, ?)
+        ON CONFLICT (page_id) DO UPDATE SET message = excluded.message
+        """).run(.text(pageID), .text(message))
+    }
+
+    // MARK: - 内部
+
+    func editQueue() throws -> EditQueue {
+        let statement = try db.prepare("SELECT seq, payload FROM pending_edits ORDER BY seq")
+        var entries: [EditQueue.Entry] = []
+        while try statement.step() {
+            entries.append(.init(seq: statement.int(0), edit: try decoder.decode(PendingEdit.self, from: statement.blob(1))))
+        }
+        return EditQueue(entries: entries)
+    }
+
+    private func writeQueue(_ queue: EditQueue) throws {
+        try db.execute("DELETE FROM pending_edits")
+        let insert = try db.prepare("INSERT INTO pending_edits (seq, page_id, block_id, payload) VALUES (?, ?, ?, ?)")
+        for entry in queue.entries {
+            try insert.run(
+                .int(entry.seq), .text(entry.edit.pageID),
+                entry.edit.blockID.map(SQLValue.text) ?? .null,
+                .blob(try encoder.encode(entry.edit))
+            )
+        }
+    }
+
+    private func enqueue(_ edit: PendingEdit) throws {
+        var queue = try editQueue()
+        queue.enqueue(edit)
+        try writeQueue(queue)
+    }
+
+    private func replaceQueuedID(_ old: String, with new: String) throws {
+        var queue = try editQueue()
+        queue.replaceID(old, with: new)
+        try writeQueue(queue)
+    }
+
+    /// チェックだけが送信待ちのとき、その「変える前」の内容。
+    private func pendingCheckBefore(blockID: String) throws -> EditableBlock? {
+        let statement = try db.prepare("SELECT before_json FROM pending_checks WHERE block_id = ?")
+        try statement.bind(.text(blockID))
+        guard try statement.step() else { return nil }
+        return (try? Block.decode(json: statement.blob(0))).flatMap(EditableBlock.init)
+    }
+
+    /// 編集したページを一覧のいちばん上に。本文はもう端末にあるので、取り直しの対象にはしない。
+    private func touch(pageID: String, at now: Date) throws {
+        try db.prepare("UPDATE pages SET last_edited_time = ?, body_edited_time = ? WHERE id = ?")
+            .run(.date(now), .date(now), .text(pageID))
+    }
+
+    private func insertLocalBlock(pageID: String, parentID: String, after afterBlockID: String?, id: String, json: Data) throws {
+        var position = 0
+        if let afterBlockID {
+            let statement = try db.prepare("SELECT position FROM blocks WHERE page_id = ? AND id = ?")
+            try statement.bind(.text(pageID), .text(afterBlockID))
+            if try statement.step() { position = statement.int(0) + 1 }
+        }
+        try db.prepare("UPDATE blocks SET position = position + 1 WHERE page_id = ? AND parent_id = ? AND position >= ?")
+            .run(.text(pageID), .text(parentID), .int(position))
+        try db.prepare("INSERT INTO blocks (page_id, id, parent_id, position, json) VALUES (?, ?, ?, ?, ?)")
+            .run(.text(pageID), .text(id), .text(parentID), .int(position), .blob(json))
+    }
+
+    /// ブロックを子ブロックごと消す（Notionでも子ごと消える）。
+    private func deleteLocalBlock(pageID: String, blockID: String) throws {
+        let children = try db.prepare("SELECT id FROM blocks WHERE page_id = ? AND parent_id = ?")
+        try children.bind(.text(pageID), .text(blockID))
+        var childIDs: [String] = []
+        while try children.step() { childIDs.append(children.text(0)) }
+        for child in childIDs { try deleteLocalBlock(pageID: pageID, blockID: child) }
+        try db.prepare("DELETE FROM blocks WHERE page_id = ? AND id = ?").run(.text(pageID), .text(blockID))
+    }
+
+    /// カードの冒頭と検索用の文字列を作り直す（本文を編集したとき）。
+    func recomputeSummary(pageID: String) throws {
+        let statement = try db.prepare("SELECT parent_id, json FROM blocks WHERE page_id = ? ORDER BY position")
+        try statement.bind(.text(pageID))
+        var topLevel: [Block] = []
+        var all: [Block] = []
+        while try statement.step() {
+            guard let block = try? Block.decode(json: statement.blob(1)) else { continue }
+            all.append(block)
+            if statement.text(0) == pageID { topLevel.append(block) }
+        }
+        try db.prepare("UPDATE pages SET preview = ?, body_text = ? WHERE id = ?")
+            .run(.blob(try encoder.encode(BodySummary.preview(of: topLevel))),
+                 .text(BodySummary.searchText(of: all)), .text(pageID))
+        try reindex(pageID: pageID)
+    }
+}

@@ -7,11 +7,11 @@ import NotionKit
 /// - blocks：本文のブロックを、Notionが返したJSONのまま保存（親と順番つき）
 /// - data_sources：タグのチップと色を出すためのスキーマ
 public actor NoteStore {
-    static let schemaVersion = 4
+    static let schemaVersion = 5
 
-    private let db: SQLiteConnection
-    private let encoder = JSONEncoder()
-    private let decoder = JSONDecoder()
+    let db: SQLiteConnection
+    let encoder = JSONEncoder()
+    let decoder = JSONDecoder()
 
     /// - Parameter url: SQLiteのファイル。親フォルダーは作る。
     public init(url: URL) throws {
@@ -30,7 +30,30 @@ public actor NoteStore {
         if version < 2 { try migrateToV2(db) }
         if version < 3 { try migrateToV3(db) }
         if version < 4 { try migrateToV4(db) }
+        if version < 5 { try migrateToV5(db) }
         try db.execute("PRAGMA user_version = \(schemaVersion)")
+    }
+
+    /// 入力・編集（M9）：送信待ちの編集と、Notionを優先して送らなかった自分の文章（docs/editing.md 3章）。
+    private static func migrateToV5(_ db: SQLiteConnection) throws {
+        try db.execute("""
+        CREATE TABLE IF NOT EXISTS pending_edits (
+            seq INTEGER PRIMARY KEY,
+            page_id TEXT NOT NULL,
+            block_id TEXT,
+            payload BLOB NOT NULL,
+            last_error TEXT
+        );
+        CREATE INDEX IF NOT EXISTS pending_edits_by_page ON pending_edits (page_id);
+        CREATE TABLE IF NOT EXISTS kept_edits (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            page_id TEXT NOT NULL,
+            label TEXT NOT NULL,
+            mine TEXT NOT NULL,
+            notion TEXT NOT NULL,
+            created_at REAL NOT NULL
+        );
+        """)
     }
 
     /// M8でトグル・コールアウト・表・画像を読めるようにした。
@@ -179,8 +202,10 @@ public actor NoteStore {
             multi_selects = excluded.multi_selects
         """)
         let currentTitle = try db.prepare("SELECT title FROM pages WHERE id = ?")
+        // 送れていない編集があるページは、端末の内容を残す（送り終えたら次の同期で取り直す）
+        let editing = try pageIDsWithPendingEdits()
         try db.transaction {
-            for page in pages where !page.inTrash {
+            for page in pages where !page.inTrash && !editing.contains(page.id) {
                 try currentTitle.bind(.text(page.id))
                 let needsIndex = try !currentTitle.step() || currentTitle.text(0) != page.title
                 try statement.run(
@@ -198,7 +223,7 @@ public actor NoteStore {
     }
 
     /// 1ページ分の検索の索引を作り直す。
-    private func reindex(pageID: String) throws {
+    func reindex(pageID: String) throws {
         try db.prepare("DELETE FROM notes_fts WHERE rowid = (SELECT rowid FROM pages WHERE id = ?)").run(.text(pageID))
         try db.prepare("""
         INSERT INTO notes_fts (rowid, title, body) SELECT rowid, title, COALESCE(body_text, '') FROM pages WHERE id = ?
@@ -213,7 +238,8 @@ public actor NoteStore {
         var removed: [String] = []
         while try existing.step() {
             let id = existing.text(0)
-            if !ids.contains(id) { removed.append(id) }
+            // 端末で作ってまだNotionに送っていないページは残す
+            if !ids.contains(id) && !PendingEdit.isLocalID(id) { removed.append(id) }
         }
         guard !removed.isEmpty else { return 0 }
         let deletePage = try db.prepare("DELETE FROM pages WHERE id = ?")
@@ -236,8 +262,11 @@ public actor NoteStore {
         ORDER BY last_edited_time DESC
         """)
         try statement.bind(.text(dataSourceID))
+        let editing = try pageIDsWithPendingEdits()
         var result: [(id: String, lastEditedTime: Date)] = []
         while try statement.step() {
+            // 送れていない編集があるページは、取り直すと書いたものが消えるので後回し
+            if editing.contains(statement.text(0)) { continue }
             result.append((id: statement.text(0), lastEditedTime: Date(timeIntervalSince1970: statement.double(1))))
         }
         return result
@@ -393,6 +422,12 @@ public actor NoteStore {
     /// 同じブロックへの操作が続いたら最後の1件だけ残し、変える前の内容は最初のものを残す。
     /// 元の状態に戻したら送信待ちから外す。
     public func toggleCheck(pageID: String, blockID: String, checked: Bool) throws {
+        // 書き換えや追加が送信待ちのブロックは、その編集にチェックもまとめる（送る順番が前後しないように）
+        if try hasPendingEdit(blockID: blockID), var block = try editableBlock(pageID: pageID, blockID: blockID) {
+            block.checked = checked
+            try updateBlock(pageID: pageID, blockID: blockID, to: block)
+            return
+        }
         guard let currentJSON = try blockJSON(pageID: pageID, blockID: blockID) else { return }
         let existing = try db.prepare("SELECT before_json FROM pending_checks WHERE block_id = ?")
         try existing.bind(.text(blockID))
@@ -472,7 +507,7 @@ public actor NoteStore {
         try db.prepare("DELETE FROM notices WHERE page_id = ?").run(.text(pageID))
     }
 
-    private func blockJSON(pageID: String, blockID: String) throws -> Data? {
+    func blockJSON(pageID: String, blockID: String) throws -> Data? {
         let statement = try db.prepare("SELECT json FROM blocks WHERE page_id = ? AND id = ?")
         try statement.bind(.text(pageID), .text(blockID))
         return try statement.step() ? statement.blob(0) : nil
@@ -485,7 +520,7 @@ public actor NoteStore {
     }
 
     /// カードの冒頭を作り直す（チェックの状態が変わったとき）。
-    private func recomputePreview(pageID: String) throws {
+    func recomputePreview(pageID: String) throws {
         let statement = try db.prepare("SELECT json FROM blocks WHERE page_id = ? AND parent_id = ? ORDER BY position")
         try statement.bind(.text(pageID), .text(pageID))
         var topLevel: [Block] = []
@@ -518,7 +553,7 @@ public actor NoteStore {
         try db.transaction {
             try db.prepare("DELETE FROM notes_fts WHERE rowid IN (SELECT rowid FROM pages WHERE data_source_id = ?)")
                 .run(.text(dataSourceID))
-            for table in ["blocks", "pending_checks", "notices"] {
+            for table in ["blocks", "pending_checks", "notices", "pending_edits", "kept_edits"] {
                 try db.prepare("DELETE FROM \(table) WHERE page_id IN (SELECT id FROM pages WHERE data_source_id = ?)")
                     .run(.text(dataSourceID))
             }
@@ -532,6 +567,7 @@ public actor NoteStore {
         try db.execute("""
         DELETE FROM blocks; DELETE FROM pages; DELETE FROM data_sources;
         DELETE FROM pending_checks; DELETE FROM notices; DELETE FROM notes_fts;
+        DELETE FROM pending_edits; DELETE FROM kept_edits;
         """)
     }
 }
