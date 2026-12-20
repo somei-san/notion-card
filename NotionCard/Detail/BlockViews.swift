@@ -2,16 +2,25 @@ import NoteStore
 import NotionKit
 import SwiftUI
 
+/// 全文の中のブロックに渡すもの。
+struct BlockContext {
+    var pageURL: URL?
+    /// 送信待ちのToDo
+    var pendingIDs: Set<String> = []
+    /// ToDoをタップしたとき（ブロックID、新しい値）
+    var onToggle: ((String, Bool) -> Void)?
+}
+
 /// ブロックの並び。番号付きリストの番号は、続いている間だけ数える。
 struct BlockListView: View {
     let blocks: [StoredBlock]
-    let pageURL: URL?
+    let context: BlockContext
     var depth = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(BlockNumbering.numbers(for: blocks.map(\.block)).enumerated()), id: \.offset) { index, number in
-                BlockView(stored: blocks[index], number: number, pageURL: pageURL, depth: depth)
+                BlockView(stored: blocks[index], number: number, context: context, depth: depth)
             }
         }
     }
@@ -36,7 +45,7 @@ enum BlockNumbering {
 struct BlockView: View {
     let stored: StoredBlock
     let number: Int?
-    let pageURL: URL?
+    let context: BlockContext
     let depth: Int
 
     private var block: Block { stored.block }
@@ -46,7 +55,7 @@ struct BlockView: View {
             content
             // 対応しているブロックの中の子だけ字下げして表示する（仕様4.6）
             if !stored.children.isEmpty, block.content != .unsupported, depth < 8 {
-                BlockListView(blocks: stored.children, pageURL: pageURL, depth: depth + 1)
+                BlockListView(blocks: stored.children, context: context, depth: depth + 1)
                     .padding(.leading, 20)
             }
         }
@@ -90,7 +99,9 @@ struct BlockView: View {
             }
             .padding(.bottom, 4)
         case let .toDo(toDo):
-            ToDoRow(toDo: toDo)
+            ToDoRow(toDo: toDo, isPending: context.pendingIDs.contains(block.id)) {
+                context.onToggle?(block.id, !toDo.checked)
+            }
         case let .quote(text):
             HStack(spacing: 12) {
                 Rectangle().fill(Palette.sub).frame(width: 3)
@@ -115,7 +126,7 @@ struct BlockView: View {
             Rectangle().fill(Palette.line).frame(height: 1)
                 .padding(.vertical, 18)
         case .unsupported:
-            UnsupportedBlockView(type: block.type, pageURL: pageURL)
+            UnsupportedBlockView(type: block.type, pageURL: context.pageURL)
         }
     }
 
@@ -124,26 +135,61 @@ struct BlockView: View {
     }
 }
 
-/// ToDoの1行。M4では表示だけ（タップで切り替えるのはM5）。
+/// ToDoの1行（仕様4.7）。行全体がタップ対象で、高さは44pt以上。
+/// チェックした項目は薄くして取り消し線。並び順は変えない。
 struct ToDoRow: View {
     let toDo: Block.ToDo
+    var isPending = false
+    var onToggle: (() -> Void)?
 
     var body: some View {
-        HStack(spacing: 14) {
-            Image(systemName: toDo.checked ? "checkmark.square.fill" : "square")
-                .font(.system(size: 22))
-                .foregroundStyle(toDo.checked ? Palette.faint : Palette.sub)
-            Text(RichTextRenderer.attributed(toDo.richText, baseSize: 17))
-                .strikethrough(toDo.checked)
-                .foregroundStyle(toDo.checked ? Palette.faint : Palette.text)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        Button {
+            onToggle?()
+        } label: {
+            HStack(spacing: 14) {
+                Image(systemName: toDo.checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 22))
+                    .foregroundStyle(toDo.checked ? Palette.faint : Palette.sub)
+                Text(RichTextRenderer.attributed(toDo.richText, baseSize: 17))
+                    .strikethrough(toDo.checked)
+                    .foregroundStyle(toDo.checked ? Palette.faint : Palette.text)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if isPending {
+                    Text("送信待ち")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.sub)
+                }
+            }
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
         }
-        .frame(minHeight: 48)
+        .buttonStyle(.plain)
+        .disabled(onToggle == nil)
+        .sensoryFeedback(.selection, trigger: toDo.checked)
         .overlay(alignment: .bottom) {
             Rectangle().fill(Palette.line).frame(height: 1)
         }
-        .accessibilityElement(children: .combine)
         .accessibilityValue(toDo.checked ? "完了" : "未完了")
+        .accessibilityHint(isPending ? "Notionへの送信待ちです" : "")
+    }
+}
+
+/// 本文のToDoの数（子ブロックも数える）。
+enum ToDoProgress {
+    static func count(_ blocks: [StoredBlock]) -> (done: Int, total: Int) {
+        var done = 0
+        var total = 0
+        func walk(_ blocks: [StoredBlock]) {
+            for stored in blocks {
+                if case let .toDo(toDo) = stored.block.content {
+                    total += 1
+                    if toDo.checked { done += 1 }
+                }
+                walk(stored.children)
+            }
+        }
+        walk(blocks)
+        return (done, total)
     }
 }
 

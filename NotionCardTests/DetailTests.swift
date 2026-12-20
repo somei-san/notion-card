@@ -1,3 +1,4 @@
+import NoteStore
 import NotionKit
 import SwiftUI
 import XCTest
@@ -41,6 +42,20 @@ final class DetailTests: XCTestCase {
         XCTAssertNil(RichTextRenderer.textColor(.blueBackground))
         XCTAssertNotNil(RichTextRenderer.backgroundColor(.blueBackground))
         XCTAssertNil(RichTextRenderer.textColor(.default))
+    }
+
+    func testToDoProgressCountsNestedItems() throws {
+        let todo = { (checked: Bool) -> Block in
+            try! Block.decode(json: Data(Samples.toDo(id: UUID().uuidString, text: "x", checked: checked).utf8))
+        }
+        let blocks = [
+            StoredBlock(block: todo(true), children: [StoredBlock(block: todo(false), children: [])]),
+            StoredBlock(block: try block("paragraph", "メモ"), children: []),
+            StoredBlock(block: todo(true), children: []),
+        ]
+        let count = ToDoProgress.count(blocks)
+        XCTAssertEqual(count.done, 2)
+        XCTAssertEqual(count.total, 3)
     }
 
     func testUnsupportedBlockNames() {

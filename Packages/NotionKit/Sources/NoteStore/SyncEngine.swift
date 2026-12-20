@@ -3,6 +3,7 @@ import NotionKit
 
 /// Notionから端末へ同期する（仕様4.8）。
 ///
+/// 0. 送信待ちのチェックを送る
 /// 1. データソースのスキーマを保存（タグの選択肢と色）
 /// 2. ページの一覧を全部取り、`last_edited_time` を保存
 /// 3. 一覧に無いページを端末から消す
@@ -27,6 +28,9 @@ public struct SyncEngine: Sendable {
         dataSourceID: String,
         progress: @escaping @Sendable (SyncStatus) async -> Void = { _ in }
     ) async throws {
+        // 送信待ちのチェックを先に送る（仕様の「同期とオフラインの流れ」）
+        try await PendingSender(client: client, store: store).flush()
+
         let dataSource = try await client.dataSource(id: dataSourceID)
         try await store.saveSnapshot(DataSourceSnapshot(dataSource))
 

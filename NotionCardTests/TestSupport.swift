@@ -59,5 +59,9 @@ enum Samples {
         #"{"object":"block","id":"\#(id)","type":"paragraph","has_children":false,"last_edited_time":"2026-12-18T00:00:00.000Z","in_trash":false,"paragraph":{"rich_text":[\#(richText(text))],"color":"default"}}"#
     }
 
+    static func toDo(id: String, text: String, checked: Bool) -> String {
+        #"{"object":"block","id":"\#(id)","type":"to_do","has_children":false,"last_edited_time":"2026-12-18T00:00:00.000Z","in_trash":false,"to_do":{"rich_text":[\#(richText(text))],"checked":\#(checked),"color":"default"}}"#
+    }
+
     static let me = #"{"object":"user","id":"bot-1","type":"bot","name":"notion-card"}"#
 }

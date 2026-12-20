@@ -40,6 +40,9 @@ final class AppModel {
     /// 同期で使うクライアント。リクエストの間隔を守るため1つを使い回す。
     private let client: NotionClient
     private var syncTask: Task<Void, Never>?
+    private var sendTask: Task<Void, Never>?
+    /// 送信待ちの件数（全文の「送信待ち」の印を読み直すきっかけに使う）。
+    private(set) var pendingRevision = 0
 
     init(
         tokenStore: TokenStore = KeychainTokenStore(),
@@ -106,6 +109,8 @@ final class AppModel {
     /// 接続を解除：トークンと端末の保存データをすべて消す（仕様5.2）。
     func disconnect() async throws {
         cancelSync()
+        sendTask?.cancel()
+        sendTask = nil
         try tokenStore.delete()
         settings = AppSettings()
         try settingsStore.save(settings)
@@ -228,6 +233,7 @@ final class AppModel {
                 await self?.setSyncStatus(status, for: dataSourceID)
             }
             syncErrorMessage = nil
+            pendingRevision += 1
             if dataSourceID == currentDatabase?.dataSourceID { await loadNotes() }
         } catch {
             if !Task.isCancelled && !(error is CancellationError) {
@@ -256,6 +262,59 @@ final class AppModel {
     /// 1ページの本文（端末に保存した分）。オフラインでも読める。
     func blocks(pageID: String) async -> [StoredBlock] {
         (try? await noteStore.blocks(pageID: pageID)) ?? []
+    }
+
+    // MARK: - チェックリスト（仕様4.7）
+
+    /// 全文でToDoをタップしたとき。端末をすぐ変え、裏でNotionへ送る（オフラインなら送信待ちに残る）。
+    func toggleToDo(pageID: String, blockID: String, checked: Bool) async {
+        do {
+            try await noteStore.toggleCheck(pageID: pageID, blockID: blockID, checked: checked)
+        } catch {
+            return
+        }
+        pendingRevision += 1
+        await loadNotes()
+        sendPendingChecks()
+    }
+
+    /// 送信待ちのチェックを裏で送る。送り終えたら一覧と全文を読み直す。
+    func sendPendingChecks() {
+        guard sendTask == nil else { return }
+        let sender = PendingSender(client: client, store: noteStore)
+        sendTask = Task { [weak self] in
+            // 続けてタップしたときにまとめて送れるよう、少しだけ待つ
+            try? await Task.sleep(for: .milliseconds(800))
+            guard let store = self?.noteStore else { return }
+            while !Task.isCancelled {
+                let sent = (try? await sender.flush()) != nil
+                let remaining = (try? await store.pendingChecks().count) ?? 0
+                // 送れなければ（オフラインなど）止める。送っている間にタップされた分があれば続けて送る
+                if !sent || remaining == 0 { break }
+            }
+            guard let self else { return }
+            self.sendTask = nil
+            self.pendingRevision += 1
+            await self.loadNotes()
+            // 送れずに残ったものは、次の同期（開いたとき・つながったとき）で送る
+        }
+    }
+
+    func pendingBlockIDs(pageID: String) async -> Set<String> {
+        (try? await noteStore.pendingBlockIDs(pageID: pageID)) ?? []
+    }
+
+    func notice(pageID: String) async -> String? {
+        try? await noteStore.notice(pageID: pageID)
+    }
+
+    func clearNotice(pageID: String) async {
+        try? await noteStore.clearNotice(pageID: pageID)
+    }
+
+    /// 送信を待つ（テスト用）。
+    func waitForPendingSend() async {
+        await sendTask?.value
     }
 
     /// 一覧にある最新のノート（同期で更新されたら差し替わる）。
