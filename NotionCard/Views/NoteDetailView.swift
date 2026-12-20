@@ -26,6 +26,8 @@ struct NoteDetailView: View {
     @State private var chain = EditChain()
     @State private var resolvedPageID: String?
     @State private var didStartWriting = false
+    /// 打っている途中の `#タグ`（行のID と範囲）
+    @State private var tagQuery: (lineID: String, query: HashtagQuery)?
 
     private static let titleID = "title"
 
@@ -166,7 +168,9 @@ struct NoteDetailView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 0) {
             let tags = tagPropertyID.map { current.tags(propertyID: $0) } ?? []
-            if !tags.isEmpty {
+            if canEdit, tagPropertyID != nil {
+                tagRow(tags)
+            } else if !tags.isEmpty {
                 FlowLayout(spacing: 6) {
                     ForEach(tags, id: \.name) { SmallTagChip(option: $0) }
                 }
@@ -182,7 +186,8 @@ struct NoteDetailView: View {
                         focusedID: $focusedID,
                         cursorRequest: $cursorRequest,
                         toolbar: toolbar,
-                        onReturn: { _ in titleReturn() }
+                        onReturn: { _ in titleReturn() },
+                        tagInput: tagInput(for: Self.titleID)
                     )
                     .accessibilityLabel("タイトル")
                 } else {
@@ -235,7 +240,8 @@ struct NoteDetailView: View {
                         isPending: pendingIDs.contains(line.id),
                         onToggle: { toggle(line.id, !draft.checked) },
                         onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
-                        onBackspaceAtStart: { backspaceAtStart(line.id) }
+                        onBackspaceAtStart: { backspaceAtStart(line.id) },
+                        tagInput: tagInput(for: line.id)
                     )
                     if !line.children.isEmpty {
                         BlockListView(blocks: line.children, context: context, depth: 1)
@@ -315,8 +321,102 @@ struct NoteDetailView: View {
         return KeyboardToolbar(
             current: kind,
             onPick: { changeKind(to: $0) },
-            onDone: { focusedID = nil }
+            onDone: { focusedID = nil },
+            tagSuggestions: tagSuggestions
         )
+    }
+
+    // MARK: - タグ（docs/editing.md 2.3）
+
+    /// このDBのタグの選択肢（Notionの順。ノートにだけあるものは後ろ）。
+    private var tagOptions: [SelectOption] {
+        NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes)
+    }
+
+    private var attachedTagNames: Set<String> {
+        Set((tagPropertyID.map { current.tags(propertyID: $0) } ?? []).map(\.name))
+    }
+
+    private func tagInput(for lineID: String) -> LineTextView.TagInputCallbacks? {
+        guard tagPropertyID != nil else { return nil }
+        return .init(
+            onQuery: { query in
+                if let query {
+                    tagQuery = (lineID, query)
+                } else if tagQuery?.lineID == lineID {
+                    tagQuery = nil
+                }
+            },
+            onCommit: { query in
+                commitTag(TagInput.option(named: query.name, in: tagOptions), lineID: lineID, query: query)
+            }
+        )
+    }
+
+    private var tagSuggestions: KeyboardToolbar.TagSuggestions? {
+        guard let active = tagQuery, active.lineID == focusedID else { return nil }
+        let options = tagOptions
+        return .init(
+            options: TagInput.candidates(options, matching: active.query.name, excluding: attachedTagNames),
+            newName: TagInput.newTagName(active.query, options: options),
+            onPick: { option in commitTag(option, lineID: active.lineID, query: active.query) }
+        )
+    }
+
+    /// 本文から `#タグ` の文字を消して、タグの行にチップを足す。
+    private func commitTag(_ option: SelectOption, lineID: String, query: HashtagQuery) {
+        tagQuery = nil
+        if lineID == Self.titleID {
+            let result = TagInput.removing(query, from: titleDraft)
+            titleChanged(result.text)
+            cursorRequest = .init(id: lineID, offset: result.cursor)
+        } else if let i = index(of: lineID), let text = lines[i].draft?.text {
+            let result = TagInput.removing(query, from: text)
+            textChanged(lineID, result.text)
+            cursorRequest = .init(id: lineID, offset: result.cursor)
+        }
+        setTag(option, on: true)
+    }
+
+    private func setTag(_ option: SelectOption, on: Bool) {
+        guard let propertyID = tagPropertyID else { return }
+        chain.enqueue { [model, pageID = pageID] in
+            await model.setTag(pageID: pageID, propertyID: propertyID, option: option, on: on)
+        }
+    }
+
+    /// タイトルの上のタグの行：チップのタップで外す、＋で候補から付ける。
+    private func tagRow(_ tags: [SelectOption]) -> some View {
+        FlowLayout(spacing: 6) {
+            ForEach(tags, id: \.name) { option in
+                Button { setTag(option, on: false) } label: {
+                    HStack(spacing: 3) {
+                        SmallTagChip(option: option)
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(Palette.faint)
+                    }
+                    .frame(minHeight: 32)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("タグ \(option.name) を外す")
+            }
+            let candidates = TagInput.candidates(tagOptions, matching: "", excluding: attachedTagNames)
+            Menu {
+                ForEach(candidates, id: \.name) { option in
+                    Button("#\(option.name)") { setTag(option, on: true) }
+                }
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Palette.sub)
+                    .frame(width: 32, height: 32)
+                    .background(Palette.banner, in: Circle())
+            }
+            .disabled(candidates.isEmpty)
+            .accessibilityLabel("タグを付ける")
+        }
     }
 
     // MARK: - 書く
@@ -502,6 +602,7 @@ struct EditableLineRow: View {
     var onToggle: () -> Void
     var onReturn: (Int) -> Void
     var onBackspaceAtStart: () -> Void
+    var tagInput: LineTextView.TagInputCallbacks?
 
     var body: some View {
         switch block.kind {
@@ -573,7 +674,8 @@ struct EditableLineRow: View {
             cursorRequest: $cursorRequest,
             toolbar: toolbar,
             onReturn: onReturn,
-            onBackspaceAtStart: onBackspaceAtStart
+            onBackspaceAtStart: onBackspaceAtStart,
+            tagInput: tagInput
         )
     }
 }
