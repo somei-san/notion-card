@@ -1,60 +1,41 @@
+import NoteStore
+import NotionKit
 import SwiftUI
 
-/// S1 カード一覧。M2では枠と同期だけ（カードはM3）。
+/// S1 カード一覧（仕様4.1・4.2）。端末に保存した内容を表示し、同期は裏で行う。
 struct HomeView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.scenePhase) private var scenePhase
+    @State private var network = NetworkMonitor()
     @State private var isShowingSwitcher = false
     @State private var isShowingDatabaseSettings = false
+    @State private var openedNote: NoteSummary?
 
     var body: some View {
         NavigationStack {
             Group {
                 if let database = model.currentDatabase {
-                    ContentUnavailableView {
-                        Label(database.title, systemImage: "square.grid.2x2")
-                    } description: {
-                        Text(tagDescription(database.tagProperty))
-                        Text(storedDescription(database.dataSourceID))
-                    }
+                    content(database)
                 }
             }
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        isShowingSwitcher = true
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(model.currentDatabase?.title ?? "")
-                                .font(.headline)
-                            Image(systemName: "chevron.down")
-                                .font(.caption.bold())
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        isShowingDatabaseSettings = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                    }
-                    .accessibilityLabel("このデータベースの設定")
-                }
-            }
+            .background(Palette.ground)
+            .toolbar { toolbar }
+            .toolbarBackground(Palette.ground, for: .navigationBar)
+            .navigationBarTitleDisplayMode(.inline)
             .navigationDestination(isPresented: $isShowingDatabaseSettings) {
                 if let database = model.currentDatabase {
                     DatabaseSettingsView(dataSourceID: database.dataSourceID)
                 }
             }
+            .navigationDestination(item: $openedNote) { note in
+                NoteDetailView(note: note, tagPropertyID: tagPropertyID)
+            }
             .sheet(isPresented: $isShowingSwitcher) {
                 DatabaseSwitcherSheet()
             }
-            .refreshable {
-                await model.syncNow()
-            }
-            // 開いたとき・DBを切り替えたときに裏で同期（保存済みの内容はそのまま見せる）
+            // 開いたとき・DBを切り替えたとき：保存済みの内容をすぐ出し、裏で同期
             .task(id: model.currentDatabase?.dataSourceID) {
+                await model.loadNotes()
                 if let id = model.currentDatabase?.dataSourceID {
                     await model.refreshSyncStatus(dataSourceID: id)
                 }
@@ -63,20 +44,125 @@ struct HomeView: View {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.startSync() }
             }
+            .onChange(of: network.isOnline) { _, online in
+                if online { model.startSync() }
+            }
         }
     }
 
-    private func storedDescription(_ dataSourceID: String) -> String {
-        let status = model.syncStatuses[dataSourceID] ?? .empty
-        let syncing = model.syncingDataSourceID == dataSourceID ? "（同期中）" : ""
-        return "\(status.storedCount.formatted()) / \(status.totalCount.formatted())件を保存済み\(syncing)"
+    private var tagPropertyID: String? {
+        if case let .property(id, _) = model.currentDatabase?.tagProperty { return id }
+        return nil
     }
 
-    private func tagDescription(_ tagProperty: TagProperty) -> String {
-        switch tagProperty {
-        case let .property(_, name): return "「\(name)」で絞り込みます。カードの一覧はこれから作ります。"
-        case .unused: return "タグで絞り込みません。カードの一覧はこれから作ります。"
-        case .notChosen: return "絞り込みに使う項目を、右上の設定で選んでください。"
+    @ViewBuilder
+    private func content(_ database: RegisteredDatabase) -> some View {
+        let selectedTag = tagPropertyID == nil ? nil : database.selectedTag
+        let shown = NoteListLogic.filter(model.notes, propertyID: tagPropertyID, tag: selectedTag)
+        let columns = NoteListLogic.columns(shown, tagPropertyID: tagPropertyID)
+
+        ScrollView {
+            VStack(spacing: 0) {
+                if !network.isOnline {
+                    OfflineBanner(lastSyncedAt: model.syncStatuses[database.dataSourceID]?.lastSyncedAt)
+                }
+                if tagPropertyID != nil {
+                    TagChipsBar(
+                        options: NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes),
+                        selected: selectedTag
+                    ) { tag in
+                        try? model.setSelectedTag(tag, for: database.dataSourceID)
+                    }
+                    .padding(.bottom, 6)
+                }
+
+                if shown.isEmpty {
+                    emptyState(database, filtered: selectedTag != nil)
+                        .padding(.top, 80)
+                } else {
+                    HStack(alignment: .top, spacing: 10) {
+                        column(columns.left)
+                        column(columns.right)
+                    }
+                    .padding(.horizontal, 14)
+
+                    Text("\(shown.count.formatted())件のノート")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Palette.sub)
+                        .padding(.vertical, 12)
+                }
+            }
+            .padding(.bottom, 24)
+        }
+        .refreshable {
+            await model.syncNow()
+        }
+    }
+
+    private func column(_ notes: [NoteSummary]) -> some View {
+        LazyVStack(spacing: 10) {
+            ForEach(notes) { note in
+                Button {
+                    openedNote = note
+                } label: {
+                    NoteCardView(note: note, tagPropertyID: tagPropertyID)
+                }
+                .buttonStyle(.plain)
+                .contextMenu {
+                    if let url = note.url {
+                        Link(destination: url) {
+                            Label("Notionで開く", systemImage: "arrow.up.right.square")
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder
+    private func emptyState(_ database: RegisteredDatabase, filtered: Bool) -> some View {
+        let isSyncing = model.syncingDataSourceID == database.dataSourceID
+        if filtered {
+            ContentUnavailableView("このタグのノートはありません", systemImage: "number")
+        } else if isSyncing {
+            ContentUnavailableView {
+                Label("取り込み中…", systemImage: "arrow.down.circle")
+            } description: {
+                Text("新しいノートから順に表示されます。")
+            }
+        } else if let message = model.syncErrorMessage {
+            ContentUnavailableView("同期できませんでした", systemImage: "exclamationmark.triangle", description: Text(message))
+        } else {
+            ContentUnavailableView("ノートがありません", systemImage: "square.grid.2x2")
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                isShowingSwitcher = true
+            } label: {
+                HStack(spacing: 4) {
+                    Text(model.currentDatabase?.title ?? "")
+                        .font(.system(size: 22, weight: .bold))
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 14, weight: .bold))
+                }
+                .foregroundStyle(Palette.text)
+            }
+            .accessibilityLabel("データベースを切り替え：\(model.currentDatabase?.title ?? "")")
+        }
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                isShowingDatabaseSettings = true
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .foregroundStyle(Palette.text)
+            }
+            .accessibilityLabel("このデータベースの設定")
         }
     }
 }

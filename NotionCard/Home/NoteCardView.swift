@@ -1,0 +1,146 @@
+import NoteStore
+import NotionKit
+import SwiftUI
+
+/// 一覧の1枚（仕様4.1）。カード自体は色分けしない。
+struct NoteCardView: View {
+    let note: NoteSummary
+    let tagPropertyID: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !note.title.isEmpty {
+                Text(note.title)
+                    .font(.system(size: 15, weight: .bold))
+                    .lineSpacing(2)
+                    .lineLimit(3)
+                    .foregroundStyle(Palette.text)
+                    .padding(.bottom, 6)
+            }
+
+            if note.preview.isEmpty && !note.isBodyStored {
+                Text("保存中…")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.faint)
+            }
+
+            ForEach(Array(note.preview.enumerated()), id: \.offset) { _, line in
+                PreviewLineView(line: line)
+            }
+
+            let tags = tagPropertyID.map { note.tags(propertyID: $0) } ?? []
+            if !tags.isEmpty {
+                FlowLayout(spacing: 4) {
+                    ForEach(tags, id: \.name) { tag in
+                        SmallTagChip(option: tag)
+                    }
+                }
+                .padding(.top, 10)
+            }
+
+            Text(NoteListLogic.dateLabel(note.lastEditedTime))
+                .font(.system(size: 11))
+                .foregroundStyle(Palette.sub)
+                .padding(.top, 6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(EdgeInsets(top: 14, leading: 14, bottom: 12, trailing: 14))
+        .background(Palette.card, in: RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.cardBorder))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+}
+
+/// 本文の冒頭の1行。ToDoはチェックボックスつき（カードの上ではタップしても切り替えない：仕様4.7）。
+private struct PreviewLineView: View {
+    let line: PreviewLine
+
+    var body: some View {
+        switch line {
+        case let .text(text):
+            Text(text.isEmpty ? " " : text)
+                .font(.system(size: 13))
+                .lineSpacing(3)
+                .lineLimit(3)
+                .foregroundStyle(Palette.sub)
+        case let .toDo(text, checked):
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 12))
+                    .foregroundStyle(checked ? Palette.faint : Palette.sub)
+                    .accessibilityLabel(checked ? "完了" : "未完了")
+                Text(text)
+                    .font(.system(size: 13))
+                    .lineSpacing(3)
+                    .lineLimit(3)
+                    .strikethrough(checked)
+                    .foregroundStyle(checked ? Palette.faint : Palette.sub)
+            }
+        }
+    }
+}
+
+/// カードの中の小さなタグ（#料理）。色はNotionの選択肢の色。
+struct SmallTagChip: View {
+    let option: SelectOption
+
+    var body: some View {
+        let colors = TagColors.of(option.color)
+        Text("#\(option.name)")
+            .font(.system(size: 11, weight: .medium))
+            .lineLimit(1)
+            .foregroundStyle(colors.foreground)
+            .padding(.horizontal, 7)
+            .frame(height: 20)
+            .background(colors.background, in: Capsule())
+    }
+}
+
+/// 横に並べて、入りきらなければ折り返す。
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let width = rows.map(\.width).max() ?? 0
+        let height = rows.reduce(0) { $0 + $1.height } + spacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.unspecified)
+                subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width + spacing
+            }
+            y += row.height + spacing
+        }
+    }
+
+    private struct Row {
+        var indices: [Int] = []
+        var width: CGFloat = 0
+        var height: CGFloat = 0
+    }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = [Row()]
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.unspecified)
+            let needed = rows[rows.count - 1].indices.isEmpty ? size.width : rows[rows.count - 1].width + spacing + size.width
+            if needed > width, !rows[rows.count - 1].indices.isEmpty {
+                rows.append(Row())
+            }
+            var row = rows[rows.count - 1]
+            row.width = row.indices.isEmpty ? size.width : row.width + spacing + size.width
+            row.height = max(row.height, size.height)
+            row.indices.append(index)
+            rows[rows.count - 1] = row
+        }
+        return rows.filter { !$0.indices.isEmpty }
+    }
+}

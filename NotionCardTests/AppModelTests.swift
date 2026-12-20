@@ -175,6 +175,20 @@ final class AppModelTests: XCTestCase {
         let notes = try await noteStore.notes(dataSourceID: "ds-1")
         XCTAssertEqual(notes.map(\.title), ["カレー"])
         XCTAssertEqual(notes.first?.preview, [.text("スパイスから")])
+        XCTAssertEqual(model.notes.map(\.title), ["カレー"], "同期が終わったら一覧も読み直す")
+        XCTAssertEqual(model.snapshot?.multiSelectProperties.map(\.name), ["タグ"])
+    }
+
+    func testSelectedTagIsRememberedPerDatabase() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+
+        try model.setSelectedTag("料理", for: "ds-1")
+
+        XCTAssertEqual(model.currentDatabase?.selectedTag, "料理")
+        XCTAssertEqual(settingsStore.settings.databases.first?.selectedTag, "料理", "次に開いたときも同じ状態")
     }
 
     func testUnauthorizedSyncAsksToReconnect() async throws {
