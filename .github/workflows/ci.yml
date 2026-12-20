@@ -48,3 +48,20 @@ jobs:
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
             | tail -n 80
+
+  # mainの必須のチェックはこのジョブだけにする。ジョブを足したら needs にも足す。
+  # always() を外すと、前のジョブが失敗したときにこのジョブが飛ばされ、GitHubが成功として扱うのでマージできてしまう。
+  result:
+    name: CI の結果
+    needs: [notionkit, app]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: すべてのジョブが成功したか確かめる
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = success ] || exit 1
+          done

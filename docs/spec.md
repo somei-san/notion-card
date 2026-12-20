@@ -1,7 +1,7 @@
 # 仕様書
 
 - 状態：ドラフト（実機が一定の品質になるまでは、このドキュメントを正とする）
-- 見た目のモック：https://claude.ai/artifact/T4zC4vHbzW1Cy7cbpTHq5a （自分だけが開ける）
+- 見た目のモック：https://claude.ai/artifact/T4zC4vHbzW1Cy7cbpTHq5a （非公開。リポジトリの所有者だけが開ける）
 - 画面一覧と画面遷移図：[screens.md](screens.md)
 
 仕様を変えるときは、このファイルとモックを同じPRの中で直す（モックはPRの説明にリンクを貼る）。
