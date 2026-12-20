@@ -8,7 +8,7 @@ import UIKit
 /// SwiftUIの TextField では「行の先頭での削除」を受け取れないので、UITextView を包む。
 /// - 改行（Return）は文字に入れず `onReturn` に渡す（次の行を作る）
 /// - 先頭での削除は `onBackspaceAtStart` に渡す（前の行とつなげる・消す）
-/// - キーボードの上に、行の種類を切り替える道具の行を出す
+/// - キーボードの上に細いバー（Aa のメニュー・編集時刻・閉じる）を出す
 struct LineTextView: UIViewRepresentable {
     /// この行のID（フォーカスの受け渡しに使う）
     let id: String
@@ -77,8 +77,8 @@ struct LineTextView: UIViewRepresentable {
         if let toolbar {
             view.toolbarHost.rootView = toolbar
             if view.inputAccessoryView == nil {
-                view.toolbarHost.view.frame = CGRect(x: 0, y: 0, width: 0, height: 48)
-                view.toolbarHost.view.backgroundColor = .secondarySystemBackground
+                view.toolbarHost.view.frame = CGRect(x: 0, y: 0, width: 0, height: 44)
+                view.toolbarHost.view.backgroundColor = UIColor(Palette.page)
                 view.inputAccessoryView = view.toolbarHost.view
                 view.reloadInputViews()
             }
@@ -231,13 +231,16 @@ final class LineUITextView: UITextView {
     }
 }
 
-/// キーボードの上の道具の行：今の行の種類の切り替えと、キーボードを閉じる（docs/editing.md 2.2）。
+/// キーボードの上の細いバー：Aa で行の種類のメニュー、編集時刻、キーボードを閉じる（docs/editing.md 2.2）。
+/// `#` に続けて打っている間は、中身がタグの候補に替わる（2.3）。
 struct KeyboardToolbar: View {
     var current: EditableBlock.Kind?
     var onPick: (EditableBlock.Kind) -> Void
     var onDone: () -> Void
     /// `#タグ` を打っている間は、種類の切り替えの代わりにタグの候補を出す（docs/editing.md 2.3）
     var tagSuggestions: TagSuggestions?
+    /// 真ん中に小さく出す「編集 12/20 23:20」（送信待ちならそれも）
+    var editedLabel: String?
 
     struct TagSuggestions {
         var options: [SelectOption]
@@ -246,15 +249,21 @@ struct KeyboardToolbar: View {
         var onPick: (SelectOption) -> Void
     }
 
-    private static let kinds: [(EditableBlock.Kind, String)] = [
-        (.paragraph, "本文"), (.heading2, "見出し"), (.bulletedListItem, "箇条書き"), (.toDo, "ToDo"),
+    /// Aa のメニューに並べる行の種類と、同じ種類になる行頭の記法（docs/editing.md 2.2）。
+    static let kinds: [(kind: EditableBlock.Kind, label: String, mark: String?)] = [
+        (.paragraph, "本文", nil),
+        (.heading2, "見出し", "## "),
+        (.bulletedListItem, "箇条書き", "- "),
+        (.numberedListItem, "番号付きリスト", "1. "),
+        (.toDo, "ToDo", "[] "),
+        (.quote, "引用", "> "),
     ]
 
     var body: some View {
         if let tagSuggestions {
             suggestionRow(tagSuggestions)
         } else {
-            kindRow
+            slimBar
         }
     }
 
@@ -303,33 +312,58 @@ struct KeyboardToolbar: View {
             .accessibilityLabel("キーボードを閉じる")
             .padding(.trailing, 8)
         }
-        .frame(height: 48)
+        .frame(height: 44)
     }
 
-    private var kindRow: some View {
-        HStack(spacing: 4) {
-            ForEach(Self.kinds, id: \.0) { kind, label in
-                let selected = Self.matches(current, kind)
-                Button(label) { onPick(kind) }
-                    .font(.system(size: 14, weight: .medium))
-                    .padding(.horizontal, 12)
-                    .frame(height: 36)
-                    .foregroundStyle(selected ? Palette.page : Palette.text)
-                    .background(selected ? Palette.text : Color.clear, in: RoundedRectangle(cornerRadius: 10))
-                    .accessibilityAddTraits(selected ? .isSelected : [])
-                    .disabled(current == nil)
+    /// ふだんの細いバー（Google Keep と同じ形）：左に Aa（行の種類のメニュー）、真ん中に編集時刻、右にキーボードを閉じる。
+    /// 種類はふだんは行頭の記法で変えるので、ボタンを並べっぱなしにはしない（issue #24）。
+    private var slimBar: some View {
+        HStack(spacing: 0) {
+            Menu {
+                ForEach(Self.kinds, id: \.kind) { item in
+                    Button {
+                        onPick(item.kind)
+                    } label: {
+                        if Self.matches(current, item.kind) {
+                            Label(item.label, systemImage: "checkmark")
+                        } else {
+                            Text(item.label)
+                        }
+                        if let mark = item.mark {
+                            Text("行頭に「\(mark)」と打っても変わります")
+                        }
+                    }
+                }
+            } label: {
+                Text("Aa")
+                    .font(.system(size: 17, weight: .bold))
+                    .frame(width: 44, height: 40)
+                    .contentShape(Rectangle())
             }
-            Spacer()
+            .foregroundStyle(Palette.text)
+            .disabled(current == nil)
+            .accessibilityLabel("行の種類")
+            Spacer(minLength: 8)
+            if let editedLabel {
+                Text(editedLabel)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.sub)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
             Button(action: onDone) {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 18))
-                    .frame(width: 44, height: 36)
+                    .frame(width: 44, height: 40)
             }
             .foregroundStyle(Palette.text)
             .accessibilityLabel("キーボードを閉じる")
         }
-        .padding(.horizontal, 8)
-        .frame(height: 48)
+        .padding(.horizontal, 4)
+        .frame(height: 44)
+        .overlay(alignment: .top) {
+            Rectangle().fill(Palette.line).frame(height: 0.5)
+        }
     }
 
     /// 見出しは1〜3のどれでも「見出し」を選んでいることにする。

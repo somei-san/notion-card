@@ -58,6 +58,16 @@ final class LineEditingTests: XCTestCase {
         XCTAssertFalse(KeyboardToolbar.matches(nil, .paragraph))
     }
 
+    /// Aa のメニューに添える記法は、実際に行頭で打つとその種類になるものだけ。
+    func testMenuMarksAreRealShortcuts() {
+        for item in KeyboardToolbar.kinds {
+            guard let mark = item.mark else { continue }
+            let typed = LineEditing.applyingShortcut(EditableBlock(kind: .paragraph, text: mark + "文字"))
+            XCTAssertEqual(typed?.kind, item.kind, mark)
+            XCTAssertEqual(typed?.text, "文字", mark)
+        }
+    }
+
     func testNumberingFromKinds() {
         XCTAssertEqual(BlockNumbering.numbers(kinds: [true, true, false, true]), [1, 2, nil, 1])
     }
