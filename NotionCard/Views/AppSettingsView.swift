@@ -58,6 +58,15 @@ struct AppSettingsView: View {
             }
 
             Section {
+                Toggle("チェック済みのToDoを下にまとめる", isOn: Binding(
+                    get: { model.settings.groupCheckedToDos },
+                    set: { try? model.setGroupCheckedToDos($0) }
+                ))
+            } footer: {
+                Text("ToDoだけのページ（買い物リストなど）で、チェックした項目を下にまとめて折りたためるようにします。Notionの並びは変えません。")
+            }
+
+            Section {
                 Button("接続を解除", role: .destructive) {
                     isConfirmingDisconnect = true
                 }

@@ -35,12 +35,14 @@ final class AppSettingsCompatibilityTests: XCTestCase {
         XCTAssertEqual(settings.currentDataSourceID, "ds-1")
         XCTAssertEqual(settings.appearance, .system)
         XCTAssertFalse(settings.lockEnabled)
+        XCTAssertTrue(settings.groupCheckedToDos, "チェック済みをまとめるのは、はじめはオン")
     }
 
     func testAppearanceAndLockRoundTrip() throws {
         var settings = AppSettings()
         settings.appearance = .dark
         settings.lockEnabled = true
+        settings.groupCheckedToDos = false
         let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(decoded, settings)
     }

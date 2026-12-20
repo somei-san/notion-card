@@ -68,6 +68,21 @@ final class LineEditingTests: XCTestCase {
         }
     }
 
+    func testGroupCheckedOnlyOnChecklistPages() {
+        XCTAssertTrue(CheckedGrouping.applies([.toDo(checked: false), .toDo(checked: true), .emptyParagraph]))
+        XCTAssertFalse(CheckedGrouping.applies([.toDo(checked: false), .toDo(checked: false)]), "チェック済みが無ければまとめない")
+        XCTAssertFalse(CheckedGrouping.applies([.other, .toDo(checked: true)]), "ToDo以外の行があればまとめない")
+        XCTAssertFalse(CheckedGrouping.applies([]))
+    }
+
+    func testGroupingItemOfLines() {
+        XCTAssertEqual(EditLine(id: "a", draft: todo("卵", true)).groupingItem, .toDo(checked: true))
+        XCTAssertEqual(EditLine(id: "b", draft: p("")).groupingItem, .emptyParagraph)
+        XCTAssertEqual(EditLine(id: "c", draft: p("メモ")).groupingItem, .other)
+        XCTAssertTrue(EditLine(id: "d", draft: todo("卵", true)).isCheckedToDo)
+        XCTAssertFalse(EditLine(id: "e", draft: todo("卵")).isCheckedToDo)
+    }
+
     func testNumberingFromKinds() {
         XCTAssertEqual(BlockNumbering.numbers(kinds: [true, true, false, true]), [1, 2, nil, 1])
     }

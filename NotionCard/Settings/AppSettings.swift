@@ -77,6 +77,8 @@ struct AppSettings: Codable, Equatable {
     var appearance: Appearance = .system
     /// Face IDロック（仕様5.2）。
     var lockEnabled = false
+    /// ToDoだけのページで、チェック済みを下にまとめる（issue #32）。
+    var groupCheckedToDos = true
 
     init() {}
 
@@ -87,6 +89,7 @@ struct AppSettings: Codable, Equatable {
         currentDataSourceID = try container.decodeIfPresent(String.self, forKey: .currentDataSourceID)
         appearance = try container.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
         lockEnabled = try container.decodeIfPresent(Bool.self, forKey: .lockEnabled) ?? false
+        groupCheckedToDos = try container.decodeIfPresent(Bool.self, forKey: .groupCheckedToDos) ?? true
     }
 }
 
