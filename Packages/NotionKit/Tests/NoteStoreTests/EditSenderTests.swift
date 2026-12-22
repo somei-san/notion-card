@@ -287,18 +287,201 @@ final class EditSenderTests: XCTestCase {
         XCTAssertEqual(created.title, String(repeating: "あ", count: 40), "空でない最初の行を40文字まで")
     }
 
-    func testNewNoteIsHeldUntilScreenCloses() async throws {
-        let pageID = try await store.createNote(
-            dataSourceID: "ds-1", title: "", tagPropertyID: nil, tags: [], holdUntilFinished: true
-        )
-        try await sender.flush()
-        XCTAssertTrue(notion.requests.isEmpty, "書いている間（キーボードを閉じただけ）は作らない")
+    // MARK: - 開いたまま送る
 
-        try await store.insertBlock(pageID: pageID, after: nil, block: todo("キャベツ"))
+    private func newOpenNote() async throws -> String {
+        try await store.createNote(
+            dataSourceID: "ds-1", title: "", tagPropertyID: "tag", tags: [], holdUntilFinished: true
+        )
+    }
+
+    private var created: FakeNotion.Page? { notion.pages.first { $0.id != "p1" } }
+
+    func testNewNoteIsSentWhileOpenOnceSomethingIsWritten() async throws {
+        let pageID = try await newOpenNote()
+        let line = try await store.insertBlock(pageID: pageID, after: nil, block: todo(""))
+        try await sender.flush()
+        XCTAssertTrue(notion.requests.isEmpty, "何も書いていないうちは作らない")
+
+        try await store.updateBlock(pageID: pageID, blockID: line, to: todo("かに"))
+        try await sender.flush()
+        let page = try XCTUnwrap(created, "開いたままでも作る")
+        XCTAssertEqual(notion.body(of: page.id).map(\.text), ["かに"])
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+
+        // 続きを書いて閉じる：同じページに足され、タイトルが入る
+        try await store.insertBlock(pageID: pageID, after: line, block: todo("ごはん"))
         try await store.finishNewNote(pageID: pageID)
         try await sender.flush()
-        let created = try XCTUnwrap(notion.pages.first { $0.id != "p1" })
-        XCTAssertEqual(created.title, "キャベツ")
+        XCTAssertEqual(notion.pages.count, 2, "ページは1つだけ")
+        XCTAssertEqual(created?.title, "かに")
+        XCTAssertEqual(notion.body(of: page.id).map(\.text), ["かに", "ごはん"])
+    }
+
+    func testBlankNewNoteDoesNotBlockOtherPages() async throws {
+        _ = try await newOpenNote()
+        try await store.setTitle(pageID: "p1", title: "新しい題")
+        try await sender.flush()
+        XCTAssertEqual(notion.pages.first { $0.id == "p1" }?.title, "新しい題")
+        XCTAssertNil(created)
+    }
+
+    func testTypingWhileBlockIsBeingAddedIsNotLost() async throws {
+        let line = try await store.insertBlock(pageID: "p1", after: "t2", block: todo("か"))
+        let longer = todo("かに")
+        notion.during["PATCH /v1/blocks/p1/children"] = { [store] in
+            try await store!.updateBlock(pageID: "p1", blockID: line, to: longer)
+        }
+        try await sender.flush()
+
+        XCTAssertEqual(notion.body(of: "p1").filter { $0.text.hasPrefix("か") }.map(\.text), ["かに"])
+        let local = try await store.blocks(pageID: "p1").map(\.block.plainText)
+        XCTAssertTrue(local.contains("かに"))
+        XCTAssertFalse(local.contains("か"))
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertTrue(kept.isEmpty, "自分の書き足しは競合にしない")
+    }
+
+    func testRemovingLineWhileItIsBeingAddedRemovesItInNotion() async throws {
+        let line = try await store.insertBlock(pageID: "p1", after: "t2", block: todo("かに"))
+        notion.during["PATCH /v1/blocks/p1/children"] = { [store] in
+            try await store!.deleteBlock(pageID: "p1", blockID: line)
+        }
+        try await sender.flush()
+        XCTAssertFalse(notion.body(of: "p1").contains { $0.text == "かに" })
+    }
+
+    func testTitleAndTagChangedWhilePageIsBeingCreated() async throws {
+        let pageID = try await newOpenNote()
+        try await store.setTitle(pageID: pageID, title: "八百")
+        notion.during["POST /v1/pages"] = { [store] in
+            try await store!.setTitle(pageID: pageID, title: "八百屋")
+            try await store!.setTag(pageID: pageID, propertyID: "tag",
+                                    option: SelectOption(id: nil, name: "買い物", color: .default), on: true)
+        }
+        try await sender.flush()
+        XCTAssertEqual(created?.title, "八百屋")
+        XCTAssertEqual(created?.tags, ["買い物"])
+        XCTAssertEqual(notion.pages.count, 2)
+    }
+
+    func testSecondSenderDoesNotSendTheSameEditTwice() async throws {
+        let pageID = try await newOpenNote()
+        try await store.setTitle(pageID: pageID, title: "八百屋")
+        notion.during["POST /v1/pages"] = { [sender] in try await sender!.flush() }
+        try await sender.flush()
+        XCTAssertEqual(notion.requests.filter { $0 == "POST /v1/pages" }.count, 1)
+    }
+
+    func testCancellingDoesNotInterruptARequest() async throws {
+        let pageID = try await newOpenNote()
+        try await store.setTitle(pageID: pageID, title: "八百屋")
+        let task = Task { [sender] in try await sender!.flush() }
+        notion.during["POST /v1/pages"] = {
+            task.cancel()
+            try Task.checkCancellation()
+        }
+        _ = try? await task.value
+        try await sender.flush()
+        XCTAssertEqual(notion.requests.filter { $0 == "POST /v1/pages" }.count, 1)
+        XCTAssertEqual(notion.pages.count, 2)
+    }
+
+    func testNoteErasedAfterSendingIsTrashedOnClose() async throws {
+        let pageID = try await newOpenNote()
+        let line = try await store.insertBlock(pageID: pageID, after: nil, block: todo("かに"))
+        try await sender.flush()
+        try await store.updateBlock(pageID: pageID, blockID: line, to: todo(""))
+
+        let discarded = try await store.finishNewNote(pageID: pageID)
+        try await sender.flush()
+
+        XCTAssertTrue(discarded)
+        XCTAssertEqual(created?.inTrash, true)
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testErasedNoteIsKeptWhenNotionHasText() async throws {
+        let pageID = try await newOpenNote()
+        let line = try await store.insertBlock(pageID: pageID, after: nil, block: todo("かに"))
+        try await sender.flush()
+        try await store.updateBlock(pageID: pageID, blockID: line, to: todo(""))
+        let page = try XCTUnwrap(created)
+        notion.setBody(page.id, notion.body(of: page.id) + [.init(id: "extra", type: "paragraph", text: "Notionで書いた")])
+
+        try await store.finishNewNote(pageID: pageID)
+        try await sender.flush()
+        XCTAssertEqual(created?.inTrash, false)
+    }
+
+    func testConflictWaitsUntilKeyboardCloses() async throws {
+        await store.setEditingPage("p1")
+        try await store.updateBlock(pageID: "p1", blockID: "t1", to: todo("自分の文章"))
+        notion.updateBlock("t1") { $0.text = "Notionの文章" }
+
+        try await sender.flush()
+        var texts = try await store.blocks(pageID: "p1").map(\.block.plainText)
+        XCTAssertTrue(texts.contains("自分の文章"), "書いている間は端末の内容を変えない")
+        XCTAssertEqual(notion.findBlock("t1")?.text, "Notionの文章")
+
+        await store.setEditingPage(nil)
+        try await sender.flush()
+        texts = try await store.blocks(pageID: "p1").map(\.block.plainText)
+        XCTAssertTrue(texts.contains("Notionの文章"))
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertEqual(kept.map(\.mine), ["自分の文章"])
+    }
+
+    func testSyncDoesNotReplacePageBeingEdited() async throws {
+        await store.setEditingPage("p1")
+        notion.pages[0].lastEdited = "2026-12-22T10:00:00.000Z"
+        notion.updateBlock("t1") { $0.text = "Notionの文章" }
+        try await engine.sync(dataSourceID: "ds-1")
+        var texts = try await store.blocks(pageID: "p1").map(\.block.plainText)
+        XCTAssertFalse(texts.contains("Notionの文章"))
+
+        await store.setEditingPage(nil)
+        try await engine.sync(dataSourceID: "ds-1")
+        texts = try await store.blocks(pageID: "p1").map(\.block.plainText)
+        XCTAssertTrue(texts.contains("Notionの文章"))
+    }
+
+    func testFailedUpdateStaysQueued() async throws {
+        try await store.updateBlock(pageID: "p1", blockID: "t1", to: todo("書いた"))
+        notion.during["PATCH /v1/blocks/t1"] = { throw URLError(.networkConnectionLost) }
+        _ = try? await sender.flush()
+        let pending = try await store.pendingEdits()
+        XCTAssertEqual(pending.count, 1, "通信に失敗しても、書いたものは送信待ちに残る")
+        try await sender.flush()
+        XCTAssertEqual(notion.findBlock("t1")?.text, "書いた")
+    }
+
+    func testLineKeepsWorkingAfterKindChange() async throws {
+        try await store.updateBlock(pageID: "p1", blockID: "t1", to: EditableBlock(kind: .paragraph, text: "本文に"))
+        try await sender.flush()
+        // 開いたままの画面は、付け替わる前のIDで書き続ける
+        try await store.updateBlock(pageID: "p1", blockID: "t1", to: EditableBlock(kind: .paragraph, text: "本文に変えた"))
+        try await sender.flush()
+        XCTAssertNil(notion.findBlock("t1"))
+        XCTAssertTrue(notion.body(of: "p1").contains { $0.text == "本文に変えた" })
+    }
+
+    func testPageCreatedWhileListingIsNotDeleted() async throws {
+        let pageID = try await newOpenNote()
+        try await store.setTitle(pageID: pageID, title: "八百屋")
+        try await sender.flush()
+        // Notionの一覧にまだ出てこない（作成時刻は 2026-12-01T00:00）
+        let real = try await store.resolvedID(pageID)
+        let createdAt = ISO8601DateFormatter().date(from: "2026-12-01T00:00:30Z")!
+        try await store.deletePages(dataSourceID: "ds-1", keeping: ["p1"], listedAt: createdAt)
+        var ids = try await store.allPageIDs()
+        XCTAssertTrue(ids.contains(real))
+
+        try await store.deletePages(dataSourceID: "ds-1", keeping: ["p1"], listedAt: createdAt.addingTimeInterval(600))
+        ids = try await store.allPageIDs()
+        XCTAssertFalse(ids.contains(real), "あとの一覧にも無ければ消す")
     }
 
     func testNewNoteWithTitleKeepsIt() async throws {

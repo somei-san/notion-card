@@ -10,6 +10,7 @@ public enum PendingEdit: Codable, Equatable, Sendable {
     case deleteBlock(DeleteBlock)
     case setTitle(SetTitle)
     case changeTags(ChangeTags)
+    case trashPage(TrashPage)
 
     public struct CreatePage: Codable, Equatable, Sendable {
         public var pageID: String
@@ -56,6 +57,11 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         public var remove: [String]
     }
 
+    /// 一覧の＋で作ったノートを、送ったあとで全部消して閉じたとき。Notionでも空ならゴミ箱に入れる。
+    public struct TrashPage: Codable, Equatable, Sendable {
+        public var pageID: String
+    }
+
     public var pageID: String {
         switch self {
         case let .createPage(edit): return edit.pageID
@@ -64,6 +70,7 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case let .deleteBlock(edit): return edit.pageID
         case let .setTitle(edit): return edit.pageID
         case let .changeTags(edit): return edit.pageID
+        case let .trashPage(edit): return edit.pageID
         }
     }
 
@@ -73,7 +80,7 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case let .insertBlock(edit): return edit.blockID
         case let .updateBlock(edit): return edit.blockID
         case let .deleteBlock(edit): return edit.blockID
-        case .createPage, .setTitle, .changeTags: return nil
+        case .createPage, .setTitle, .changeTags, .trashPage: return nil
         }
     }
 
@@ -103,6 +110,9 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case var .changeTags(edit):
             edit.pageID = swap(edit.pageID)
             return .changeTags(edit)
+        case var .trashPage(edit):
+            edit.pageID = swap(edit.pageID)
+            return .trashPage(edit)
         }
     }
 
@@ -128,39 +138,57 @@ struct EditQueue: Equatable {
     }
 
     var entries: [Entry]
+    /// いま送っている操作。Notionに届く中身はもう決まっているので、後の操作をまとめずに別の1件として積む
+    /// （まとめると、送り終えたときに一緒に消えてしまう）。
+    var sendingSeq: Int?
 
     private var nextSeq: Int { (entries.map(\.seq).max() ?? 0) + 1 }
 
     mutating func enqueue(_ edit: PendingEdit) {
         switch edit {
-        case .createPage:
+        case .createPage, .insertBlock, .trashPage:
             append(edit)
 
-        case let .insertBlock(insert):
-            append(.insertBlock(insert))
-
         case let .updateBlock(update):
-            // まだ送っていない「足す」なら、足す中身を書き換えるだけ
-            if let index = index(where: { if case let .insertBlock(e) = $0 { return e.blockID == update.blockID }; return false }),
-               case var .insertBlock(insert) = entries[index].edit {
-                insert.block = update.after
-                entries[index].edit = .insertBlock(insert)
+            // 送り直しなどで「足す」と「書き換え」が両方並んでいることがあるので、いちばん後ろのものにまとめる
+            let index = lastIndex {
+                switch $0 {
+                case let .insertBlock(e): return e.blockID == update.blockID
+                case let .updateBlock(e): return e.blockID == update.blockID
+                default: return false
+                }
+            }
+            guard let index else {
+                if update.after != update.before { append(.updateBlock(update)) }
                 return
             }
-            // 同じブロックの書き換えが続いたら1件に（変える前は最初のまま）
-            if let index = index(where: { if case let .updateBlock(e) = $0 { return e.blockID == update.blockID }; return false }),
-               case var .updateBlock(existing) = entries[index].edit {
+            switch entries[index].edit {
+            case var .insertBlock(insert):
+                // まだ送っていない「足す」なら、足す中身を書き換えるだけ
+                insert.block = update.after
+                entries[index].edit = .insertBlock(insert)
+            case var .updateBlock(existing):
+                // 同じブロックの書き換えが続いたら1件に（変える前は最初のまま）
                 existing.after = update.after
                 if existing.after == existing.before {
                     entries.remove(at: index)
                 } else {
                     entries[index].edit = .updateBlock(existing)
                 }
-                return
+            default:
+                break
             }
-            if update.after != update.before { append(.updateBlock(update)) }
 
         case var .deleteBlock(delete):
+            // 書き換えてから消したら、消す前の内容は書き換える前のもの
+            let isUpdate: (PendingEdit) -> Bool = {
+                if case let .updateBlock(e) = $0 { return e.blockID == delete.blockID }
+                return false
+            }
+            if let first = index(where: isUpdate), case let .updateBlock(update) = entries[first].edit {
+                delete.before = update.before
+                entries.removeAll { $0.seq != sendingSeq && isUpdate($0.edit) }
+            }
             // 足してまだ送っていないブロックを消したら、両方捨てる。
             // そのブロックの後ろに足すはずだった操作は、消したブロックの位置（その前）に付け替える。
             if let index = index(where: { if case let .insertBlock(e) = $0 { return e.blockID == delete.blockID }; return false }),
@@ -172,12 +200,6 @@ struct EditQueue: Equatable {
                     return Entry(seq: entry.seq, edit: .insertBlock(other))
                 }
                 return
-            }
-            // 書き換えてから消したら、消す前の内容は書き換える前のもの
-            if let index = index(where: { if case let .updateBlock(e) = $0 { return e.blockID == delete.blockID }; return false }),
-               case let .updateBlock(update) = entries[index].edit {
-                delete.before = update.before
-                entries.remove(at: index)
             }
             append(.deleteBlock(delete))
 
@@ -201,12 +223,6 @@ struct EditQueue: Equatable {
             if title.after != title.before { append(.setTitle(title)) }
 
         case let .changeTags(change):
-            if let index = createIndex(pageID: change.pageID), case var .createPage(create) = entries[index].edit,
-               create.tagPropertyID == change.propertyID {
-                create.tags = Self.merged(create.tags, adding: change.add, removing: change.remove)
-                entries[index].edit = .createPage(create)
-                return
-            }
             if let index = index(where: {
                 if case let .changeTags(e) = $0 { return e.pageID == change.pageID && e.propertyID == change.propertyID }
                 return false
@@ -224,6 +240,12 @@ struct EditQueue: Equatable {
                 } else {
                     entries[index].edit = .changeTags(existing)
                 }
+                return
+            }
+            if let index = createIndex(pageID: change.pageID), case var .createPage(create) = entries[index].edit,
+               create.tagPropertyID == change.propertyID {
+                create.tags = Self.merged(create.tags, adding: change.add, removing: change.remove)
+                entries[index].edit = .createPage(create)
                 return
             }
             if !change.add.isEmpty || !change.remove.isEmpty { append(.changeTags(change)) }
@@ -247,7 +269,11 @@ struct EditQueue: Equatable {
     }
 
     private func index(where predicate: (PendingEdit) -> Bool) -> Int? {
-        entries.firstIndex { predicate($0.edit) }
+        entries.firstIndex { $0.seq != sendingSeq && predicate($0.edit) }
+    }
+
+    private func lastIndex(where predicate: (PendingEdit) -> Bool) -> Int? {
+        entries.lastIndex { $0.seq != sendingSeq && predicate($0.edit) }
     }
 
     private func createIndex(pageID: String) -> Int? {

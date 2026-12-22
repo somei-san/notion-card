@@ -5,7 +5,7 @@ import SwiftUI
 /// S3 全文（仕様4.6）兼 S10 編集（docs/editing.md 2.2）。
 ///
 /// 読む画面と書く画面を分けない（モードレス）。書けるブロックは文字をタップすればそのまま書ける。
-/// 書いた内容はすぐ端末に残し、キーボードを閉じたら裏でNotionへ送る。
+/// 書いた内容はすぐ端末に残し、書くのが3秒止まったら裏でNotionへ送る。
 /// 書けないブロック（装飾つき、画像、表など）は今まで通りの表示のまま。
 struct NoteDetailView: View {
     let note: NoteSummary
@@ -125,11 +125,12 @@ struct NoteDetailView: View {
         }
         .onChange(of: focusedID) { old, new in
             if new != nil, old == nil {
-                model.isEditing = true
-                model.holdPendingEdits()
+                chain.enqueue { [model, pageID = pageID] in await model.beginEditing(pageID: pageID) }
             } else if new == nil, old != nil {
-                model.isEditing = false
-                chain.enqueue { [model] in model.sendPendingEdits(after: .seconds(1)) }
+                chain.enqueue { [model] in
+                    await model.endEditing()
+                    model.sendPendingEdits(after: .seconds(1))
+                }
                 if reloadWhenDone {
                     reloadWhenDone = false
                     Task { await reload() }
@@ -145,8 +146,9 @@ struct NoteDetailView: View {
             )
         }
         .onDisappear {
-            model.isEditing = false
-            if startsWriting {
+            chain.enqueue { [model] in await model.endEditing() }
+            // タグ画面へ移っただけのときは、まだ書いている途中
+            if startsWriting, !isShowingTagPicker {
                 // 何も書いていなければ作らない。タイトルが空なら本文の1行目をタイトルにする
                 chain.enqueue { [model, pageID = pageID] in await model.finishNewNote(pageID: pageID) }
             }
@@ -160,6 +162,9 @@ struct NoteDetailView: View {
     }
 
     private func reload() async {
+        // 書いている間に送られてIDが付け替わっても、「送信待ち」や「Notionで開く」が今のノートを見るように
+        let sent = await model.resolvedID(note.id)
+        if sent != pageID { resolvedPageID = sent }
         guard focusedID == nil else {
             reloadWhenDone = true
             return

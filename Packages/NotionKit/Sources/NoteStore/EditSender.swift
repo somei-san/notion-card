@@ -7,6 +7,9 @@ import NotionKit
 /// 競合はブロック単位で判断し、Notion側が変わっていたらNotionを優先して送らない。
 /// そのとき自分の文章は捨てずに `kept_edits` に残す（3.3）。
 ///
+/// 書いている途中でも送る。送っている間に書いた分は別の1件として列に残り、続けて送る。
+/// 競合したノートをいま書いているときだけ、キーボードを閉じるまで待つ（3.4）。
+///
 /// `last_edited_time` は分単位でしか変わらないので、日時ではなく内容（種類・文字・チェック）で比べる。
 public struct EditSender: Sendable {
     public static let notionWinsNotice = PendingSender.notionWinsNotice
@@ -29,18 +32,38 @@ public struct EditSender: Sendable {
     public func flush() async throws -> Int {
         var resolved = 0
         var alivePages: [String: NotionPage?] = [:]
-        while let entry = try await store.firstPendingEdit() {
+        while true {
             try Task.checkCancellation()
+            guard let entry = try await store.beginSendingNext() else { break }
             do {
-                try await send(entry, alivePages: &alivePages)
+                // 送り始めた1件は、途中でキャンセルされても最後まで待つ
+                // （Notionに届いたのに端末が知らないままだと、次に送ったとき同じものが2つできる）
+                let known = alivePages
+                alivePages = try await Task {
+                    var pages = known
+                    try await send(entry, alivePages: &pages)
+                    return pages
+                }.value
+                await store.endSending()
                 resolved += 1
-            } catch let NotionError.api(status, code, message) where status == 400 || status == 403 {
+            } catch is Deferred {
+                await store.endSending()
+            } catch {
+                await store.endSending()
+                guard case let NotionError.api(status, code, message) = error, status == 400 || status == 403 else { throw error }
                 let reason = status == 403 ? Self.missingInsertPermission : "\(code): \(message)"
                 try await store.failPendingEdit(seq: entry.seq, message: reason)
                 return resolved
             }
         }
         return resolved
+    }
+
+    /// 書いている途中のノートで競合が見つかったので、キーボードを閉じるまで待つ。
+    private struct Deferred: Error {}
+
+    private func deferIfEditing(pageID: String) async throws {
+        if try await store.deferConflict(pageID: pageID) { throw Deferred() }
     }
 
     // MARK: - 1件ずつ
@@ -58,6 +81,7 @@ public struct EditSender: Sendable {
             alivePages[pageID] = try await fetchPage(pageID)
         }
         guard let remotePage = alivePages[pageID] ?? nil else {
+            try await deferIfEditing(pageID: pageID)
             try await dropAll(pageID: pageID)
             return
         }
@@ -77,7 +101,20 @@ public struct EditSender: Sendable {
         case let .changeTags(change):
             let updated = try await changeTags(change, remote: remotePage, seq: entry.seq)
             if let updated { alivePages[pageID] = updated }
+        case let .trashPage(trash):
+            try await trashIfEmpty(trash, remote: remotePage, seq: entry.seq)
         }
+    }
+
+    /// Notionでも空のときだけゴミ箱に入れる。Notionで書き足していたら残す（次の同期で端末に戻る）。
+    private func trashIfEmpty(_ trash: PendingEdit.TrashPage, remote: NotionPage, seq: Int) async throws {
+        let children = try await client.blockChildrenRaw(blockID: trash.pageID, startCursor: nil)
+        let isEmpty = NoteStore.isBlank(remote.title) && !children.hasMore && children.results.allSatisfy { raw in
+            guard let block = EditableBlock(raw.block) else { return false }
+            return NoteStore.isBlank(block.text) && !raw.block.shouldFetchChildren
+        }
+        if isEmpty { try await client.trashPage(id: trash.pageID) }
+        try await store.removePendingEdit(seq: seq)
     }
 
     private func createPage(_ create: PendingEdit.CreatePage, seq: Int) async throws {
@@ -119,6 +156,7 @@ public struct EditSender: Sendable {
     private func updateBlock(_ update: PendingEdit.UpdateBlock, seq: Int) async throws {
         guard let remote = try await fetchBlock(update.blockID) else {
             // ブロックが消えている：送らず、自分の文章を残して全文を取り直す
+            try await deferIfEditing(pageID: update.pageID)
             try await store.removePendingEdit(seq: seq)
             try await store.keep(pageID: update.pageID, label: Self.label(update.after.kind, "書き換えた"),
                                  mine: update.after.text, notion: "（Notionで消されていました）", at: now())
@@ -133,9 +171,10 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
             try await store.replaceLocalBlock(pageID: update.pageID, blockID: update.blockID, json: remote.json)
         } else if remoteState == update.before {
-            try await store.removePendingEdit(seq: seq)
+            // 送れてから列を外す（通信に失敗しても、書いたものが送信待ちに残るように）
             if remote.block.type == update.after.kind.rawValue {
                 let updated = try await client.updateBlockRaw(id: update.blockID, body: update.after.updateBody)
+                try await store.removePendingEdit(seq: seq)
                 try await store.replaceLocalBlock(pageID: update.pageID, blockID: update.blockID, json: updated.json)
             } else {
                 // Notion APIはブロックの種類を変えられないので、新しい種類のブロックを後ろに足して古い方を消す
@@ -143,11 +182,11 @@ public struct EditSender: Sendable {
                     parentID: update.pageID, children: [update.after.newBlockBody], after: update.blockID
                 )
                 guard let block = added.first else { throw NotionError.decoding("足したブロックが返りません") }
-                try await client.deleteBlock(id: update.blockID)
-                try await store.adoptBlock(pageID: update.pageID, localID: update.blockID, json: block.json, newID: block.block.id)
+                try await store.finishKindChange(update, seq: seq, json: block.json, newID: block.block.id)
             }
         } else {
             // Notion側で変わっていた：Notionを優先し、自分の文章は残す
+            try await deferIfEditing(pageID: update.pageID)
             try await store.removePendingEdit(seq: seq)
             try await store.replaceLocalBlock(pageID: update.pageID, blockID: update.blockID, json: remote.json)
             try await store.keep(pageID: update.pageID, label: Self.label(update.after.kind, "書き換えた"),
@@ -167,6 +206,7 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
         } else {
             // Notionで書き足したものを消さないため、消さない。端末には全文を取り直して戻す
+            try await deferIfEditing(pageID: delete.pageID)
             try await store.removePendingEdit(seq: seq)
             try await store.keep(pageID: delete.pageID, label: Self.label(delete.before.kind, "消した"),
                                  mine: "（この行を消す）", notion: remote.block.plainText, at: now())
@@ -186,6 +226,7 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
             return updated
         }
+        try await deferIfEditing(pageID: title.pageID)
         try await store.removePendingEdit(seq: seq)
         try await store.setLocalTitle(pageID: title.pageID, title: remote.title)
         try await store.keep(pageID: title.pageID, label: "タイトルを書き換えた", mine: title.after, notion: remote.title, at: now())

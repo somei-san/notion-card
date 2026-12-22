@@ -33,6 +33,9 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
     /// 次のリクエストにこの状態コードで答える（権限エラーなどを試すため）。
     var failNext: (status: Int, code: String)?
 
+    /// リクエストに答える直前に1回だけ呼ぶ（送っている途中の書き込みを試すため）。"POST /v1/pages" などをキーに。
+    var during: [String: () async throws -> Void] = [:]
+
     /// 最後に受けたリクエストの本文（"PATCH /v1/blocks/b1" をキーに）。
     func lastBody(_ key: String) -> [String: Any]? {
         lock.withLock { _lastBodies[key] }.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
@@ -125,6 +128,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             let error: [String: Any] = ["object": "error", "status": fail.status, "code": fail.code, "message": "fake"]
             return (try JSONSerialization.data(withJSONObject: error), response(url, fail.status))
         }
+        if let action = during.removeValue(forKey: "\(method) \(path)") { try await action() }
         let json = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
 
         let body: Any
@@ -149,6 +153,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             if method == "PATCH" {
                 let properties = json?["properties"] as? [String: Any] ?? [:]
                 var page = pages[index]
+                if let inTrash = json?["in_trash"] as? Bool { page.inTrash = inTrash }
                 if let title = (properties["title"] as? [String: Any])?["title"] as? [[String: Any]] {
                     page.title = title.compactMap { ($0["text"] as? [String: Any])?["content"] as? String }.joined()
                 }

@@ -256,12 +256,32 @@ final class AppModelTests: XCTestCase {
         await model.syncNow(dataSourceID: "ds-1")
 
         await model.appendToBody(pageID: "p1", text: "牛乳\n\n豆腐")
-        model.holdPendingEdits()
 
         let blocks = await model.blocks(pageID: "p1")
         XCTAssertEqual(blocks.map(\.block.plainText), ["卵", "牛乳", "豆腐"], "Notionの内容はそのまま、末尾に足す")
         XCTAssertEqual(blocks.last?.block.type, "paragraph")
         XCTAssertTrue(model.pendingEditPageIDs.contains("p1"))
+    }
+
+    func testEditIsSentWithoutLeavingTheNote() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        transport.stub("GET", "/v1/pages/p1", json: Samples.page(id: "p1", title: "カレー"))
+        transport.stub("GET", "/v1/blocks/b1", json: Samples.paragraph(id: "b1", text: "スパイスから"))
+        transport.stub("PATCH", "/v1/blocks/b1", json: Samples.paragraph(id: "b1", text: "スパイスから作る"))
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        await model.beginEditing(pageID: "p1")
+        for text in ["スパイスから作", "スパイスから作る"] {
+            await model.editBlock(pageID: "p1", blockID: "b1", to: EditableBlock(kind: .paragraph, text: text))
+        }
+        XCTAssertTrue(model.pendingEditPageIDs.contains("p1"))
+        await model.waitForPendingSend()
+
+        XCTAssertFalse(model.pendingEditPageIDs.contains("p1"), "キーボードを出したままでも送る")
+        XCTAssertEqual(transport.requests.filter { $0.httpMethod == "PATCH" }.count, 1, "続けて書いた分は1回にまとめる")
     }
 
     // MARK: - 検索・バックグラウンド更新
