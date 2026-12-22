@@ -367,13 +367,33 @@ final class AppModel {
         do {
             try await noteStore.toggleCheck(pageID: pageID, blockID: blockID, checked: checked)
         } catch {
+            // 書き込めなければ、画面を端末の内容に戻す
+            pendingRevision += 1
             return
         }
+        await editsChanged()
         pendingRevision += 1
-        await loadNotes()
+        reloadNotesSoon()
         sendPendingChecks()
         // 書き換えが送信待ちの行のチェックは、編集の方にまとまっている
         if pendingEditPageIDs.contains(await resolvedID(pageID)) { sendPendingEdits() }
+    }
+
+    @ObservationIgnored private var notesReloadTask: Task<Void, Never>?
+
+    /// 一覧を少し後に読み直す。全件を読むので、チェックのたびに待つと続けて押したときに引っかかる。
+    private func reloadNotesSoon() {
+        notesReloadTask?.cancel()
+        notesReloadTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled else { return }
+            await self?.loadNotes()
+        }
+    }
+
+    /// 一覧の読み直しを待つ（テスト用）。
+    func waitForNotesReload() async {
+        await notesReloadTask?.value
     }
 
     /// 送信待ちのチェックを裏で送る。送り終えたら一覧と全文を読み直す。

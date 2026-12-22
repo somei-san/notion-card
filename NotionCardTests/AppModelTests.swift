@@ -236,7 +236,8 @@ final class AppModelTests: XCTestCase {
         await model.toggleToDo(pageID: "p1", blockID: "t1", checked: true)
         let pendingBefore = await model.pendingBlockIDs(pageID: "p1")
         XCTAssertEqual(pendingBefore, ["t1"], "送るまでは送信待ち")
-        XCTAssertEqual(model.notes.first?.preview.first, .toDo("卵", checked: true), "カードにもすぐ出る")
+        await model.waitForNotesReload()
+        XCTAssertEqual(model.notes.first?.preview.first, .toDo("卵", checked: true), "送り終わる前にカードにも出る")
 
         await model.waitForPendingSend()
 

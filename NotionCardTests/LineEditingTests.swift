@@ -75,6 +75,26 @@ final class LineEditingTests: XCTestCase {
         XCTAssertFalse(CheckedGrouping.applies([]))
     }
 
+    /// まとめると、まだの行 → 件数 → チェック済みの順。行のIDは変わらない（入力欄を作り直さないため）。
+    func testGroupedRows() {
+        let ids = ["かに", "ごはん", "なな"]
+        let checked = [true, false, true]
+        XCTAssertEqual(CheckedGrouping.rows(ids: ids, checked: checked, grouped: true, expanded: true), [
+            .line(index: 1, id: "ごはん"), .checkedHeader(count: 2),
+            .line(index: 0, id: "かに"), .line(index: 2, id: "なな"),
+        ])
+        XCTAssertEqual(CheckedGrouping.rows(ids: ids, checked: checked, grouped: true, expanded: false),
+                       [.line(index: 1, id: "ごはん"), .checkedHeader(count: 2)])
+        XCTAssertEqual(CheckedGrouping.rows(ids: ids, checked: checked, grouped: false, expanded: true).map(\.id), ids)
+        XCTAssertEqual(CheckedGrouping.rows(ids: ids, checked: [false, false, false], grouped: true, expanded: true).map(\.id),
+                       ids, "チェック済みが無くなったら件数の行も出さない")
+    }
+
+    func testToDoKeepsTapWidth() {
+        XCTAssertEqual(ToDoLayout.tapWidth, 56)
+        XCTAssertEqual(ToDoLayout.textOffset, 36)
+    }
+
     func testGroupingItemOfLines() {
         XCTAssertEqual(EditLine(id: "a", draft: todo("卵", true)).groupingItem, .toDo(checked: true))
         XCTAssertEqual(EditLine(id: "b", draft: p("")).groupingItem, .emptyParagraph)
