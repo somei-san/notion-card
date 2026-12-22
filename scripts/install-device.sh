@@ -126,10 +126,11 @@ if $renew && [ -f "$app/embedded.mobileprovision" ]; then
 fi
 
 log "$(git log -1 --format='%h %s') をビルドする"
-# Xcode から入れるときと同じ Debug でビルドする。iPhone が unavailable でもビルドできるよう、実行先は iOS 全般にする
+# Xcode から入れるときと同じ Debug でビルドする。ただし最適化は付ける(付けないと、チェックや文字入力の反応が遅い)。iPhone が unavailable でもビルドできるよう、実行先は iOS 全般にする
 xcodebuild build \
   -project NotionCard.xcodeproj -scheme NotionCard -configuration Debug \
   -destination generic/platform=iOS -derivedDataPath build \
+  SWIFT_OPTIMIZATION_LEVEL=-O \
   -allowProvisioningUpdates -quiet || {
   log "ビルドに失敗した"
   notify "ビルドに失敗しました。~/Library/Logs/notion-card-install.log を見てください"

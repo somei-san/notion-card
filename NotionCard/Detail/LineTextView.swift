@@ -54,6 +54,9 @@ struct LineTextView: UIViewRepresentable {
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.defaultHigh, for: .vertical)
         view.adjustsFontForContentSizeCategory = true
+        view.onWillFocus = { [weak view] in
+            if let view { context.coordinator.attachToolbar(to: view) }
+        }
         view.onBackspaceAtStart = { context.coordinator.parent.onBackspaceAtStart?() }
         return view
     }
@@ -74,15 +77,8 @@ struct LineTextView: UIViewRepresentable {
         view.placeholderLabel.font = attributes[.font] as? UIFont
         view.placeholderLabel.isHidden = placeholder == nil || !text.isEmpty
 
-        if let toolbar {
-            view.toolbarHost.rootView = toolbar
-            if view.inputAccessoryView == nil {
-                view.toolbarHost.view.frame = CGRect(x: 0, y: 0, width: 0, height: 44)
-                view.toolbarHost.view.backgroundColor = UIColor(Palette.page)
-                view.inputAccessoryView = view.toolbarHost.view
-                view.reloadInputViews()
-            }
-        }
+        // キーボードの上のバーは、書いている行にだけ用意する（全部の行で作ると、チェック1回ごとに行の数だけ作り直して重い）
+        if view.isFirstResponder { context.coordinator.attachToolbar(to: view) }
 
         if let request = cursorRequest, request.id == id {
             DispatchQueue.main.async {
@@ -141,6 +137,17 @@ struct LineTextView: UIViewRepresentable {
 
         init(_ parent: LineTextView) {
             self.parent = parent
+        }
+
+        /// キーボードの上のバーを付ける。付いていれば中身だけ新しくする。
+        func attachToolbar(to view: LineUITextView) {
+            guard let toolbar = parent.toolbar else { return }
+            view.toolbarHost.rootView = toolbar
+            guard view.inputAccessoryView == nil else { return }
+            view.toolbarHost.view.frame = CGRect(x: 0, y: 0, width: 0, height: 44)
+            view.toolbarHost.view.backgroundColor = UIColor(Palette.page)
+            view.inputAccessoryView = view.toolbarHost.view
+            if view.isFirstResponder { view.reloadInputViews() }
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -203,6 +210,8 @@ struct LineTextView: UIViewRepresentable {
 /// 先頭での削除を受け取れる UITextView。
 final class LineUITextView: UITextView {
     var onBackspaceAtStart: (() -> Void)?
+    /// キーボードが出る直前
+    var onWillFocus: (() -> Void)?
     let placeholderLabel = UILabel()
     lazy var toolbarHost = UIHostingController(rootView: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}))
 
@@ -220,6 +229,12 @@ final class LineUITextView: UITextView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    @discardableResult
+    override func becomeFirstResponder() -> Bool {
+        if !isFirstResponder { onWillFocus?() }
+        return super.becomeFirstResponder()
     }
 
     override func deleteBackward() {

@@ -8,6 +8,8 @@ struct BlockContext {
     var pageURL: URL?
     /// 送信待ちのToDo
     var pendingIDs: Set<String> = []
+    /// 押したばかりのToDoの値（端末から読み直すまでの間だけ）
+    var justToggled: [String: Bool] = [:]
     /// ToDoをタップしたとき（ブロックID、新しい値）
     var onToggle: ((String, Bool) -> Void)?
     /// 画像のファイルを取る（保存済みなら端末から）。無ければ画像は出さず枠だけにする。
@@ -142,8 +144,9 @@ struct BlockView: View {
             }
             .padding(.bottom, 4)
         case let .toDo(toDo):
-            ToDoRow(toDo: toDo, isPending: context.pendingIDs.contains(block.id)) {
-                context.onToggle?(block.id, !toDo.checked)
+            let checked = context.justToggled[block.id] ?? toDo.checked
+            ToDoRow(toDo: toDo, checked: checked, isPending: context.pendingIDs.contains(block.id)) {
+                context.onToggle?(block.id, !checked)
             }
         case let .quote(text):
             HStack(spacing: 12) {
@@ -198,6 +201,7 @@ struct BlockView: View {
 /// チェックした項目は薄くして取り消し線。並び順は変えない。
 struct ToDoRow: View {
     let toDo: Block.ToDo
+    let checked: Bool
     var isPending = false
     var onToggle: (() -> Void)?
 
@@ -205,13 +209,14 @@ struct ToDoRow: View {
         Button {
             onToggle?()
         } label: {
-            HStack(spacing: 14) {
-                Image(systemName: toDo.checked ? "checkmark.square.fill" : "square")
+            HStack(spacing: 0) {
+                Image(systemName: checked ? "checkmark.square.fill" : "square")
                     .font(.system(size: 22))
-                    .foregroundStyle(toDo.checked ? Palette.faint : Palette.sub)
+                    .foregroundStyle(checked ? Palette.faint : Palette.sub)
+                    .frame(width: ToDoLayout.textOffset, alignment: .leading)
                 Text(RichTextRenderer.attributed(toDo.richText, baseSize: 17))
-                    .strikethrough(toDo.checked)
-                    .foregroundStyle(toDo.checked ? Palette.faint : Palette.text)
+                    .strikethrough(checked)
+                    .foregroundStyle(checked ? Palette.faint : Palette.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if isPending {
                     Text("送信待ち")
@@ -224,11 +229,8 @@ struct ToDoRow: View {
         }
         .buttonStyle(.plain)
         .disabled(onToggle == nil)
-        .sensoryFeedback(.selection, trigger: toDo.checked)
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Palette.line).frame(height: 1)
-        }
-        .accessibilityValue(toDo.checked ? "完了" : "未完了")
+        .sensoryFeedback(.selection, trigger: checked)
+        .accessibilityValue(checked ? "完了" : "未完了")
         .accessibilityHint(isPending ? "Notionへの送信待ちです" : "")
     }
 }
