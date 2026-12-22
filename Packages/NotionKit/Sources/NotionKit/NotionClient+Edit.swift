@@ -28,6 +28,11 @@ extension NotionClient {
         try await send(Endpoint(method: "PATCH", path: "pages/\(id)", body: try jsonBody(["properties": properties])))
     }
 
+    /// ページをゴミ箱に入れる（Notionから戻せる）。`PATCH /v1/pages/{id}`
+    public func trashPage(id: String) async throws {
+        _ = try await sendData(Endpoint(method: "PATCH", path: "pages/\(id)", body: try jsonBody(["in_trash": true])))
+    }
+
     /// ブロックの中身を書き換える。`PATCH /v1/blocks/{id}`
     /// - Parameter body: `["paragraph": ["rich_text": [...]]]` のような、種類名をキーにした中身。
     public func updateBlockRaw(id: String, body: [String: Any]) async throws -> RawBlock {

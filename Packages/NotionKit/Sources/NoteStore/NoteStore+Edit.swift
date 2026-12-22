@@ -47,6 +47,19 @@ extension NoteStore {
         return ids
     }
 
+    /// 同期で端末の内容を置き換えないページ：送れていない編集があるページと、いま書いているページ。
+    func pageIDsKeepingLocalContent() throws -> Set<String> {
+        var ids = try pageIDsWithPendingEdits()
+        if let editingPageID { ids.insert(try resolvedID(editingPageID)) }
+        return ids
+    }
+
+    /// キーボードを出して書いているノートを知らせる（閉じたら nil）。
+    public func setEditingPage(_ pageID: String?) {
+        editingPageID = pageID
+        deferredPages = []
+    }
+
     func hasPendingEdit(blockID: String) throws -> Bool {
         let statement = try db.prepare("SELECT 1 FROM pending_edits WHERE block_id = ? LIMIT 1")
         try statement.bind(.text(blockID))
@@ -71,6 +84,7 @@ extension NoteStore {
     /// - Parameters:
     ///   - tagPropertyID: タグ項目（マルチセレクト）のID。タグで絞り込まないDBなら nil。
     ///   - tags: 最初から付けておくタグ（絞り込み中のタグ）。
+    ///   - holdUntilFinished: 画面を閉じる（`finishNewNote`）まで、空のうちは作成を送らない。
     public func createNote(
         dataSourceID: String,
         title: String,
@@ -232,13 +246,50 @@ extension NoteStore {
 
     // MARK: - 送る側（EditSender）から使う
 
-    func firstPendingEdit() throws -> EditQueue.Entry? {
-        let statement = try db.prepare("SELECT seq, payload FROM pending_edits WHERE last_error IS NULL ORDER BY seq LIMIT 1")
-        guard try statement.step() else { return nil }
-        let entry = EditQueue.Entry(seq: statement.int(0), edit: try decoder.decode(PendingEdit.self, from: statement.blob(1)))
-        // 書きかけの新しいノートは、画面を閉じるまで送らない（後ろの編集も順番を守って待つ）
-        if case let .createPage(create) = entry.edit, heldNewPages.contains(create.pageID) { return nil }
-        return entry
+    /// 次に送る操作を取り、送っている間の印をつける。送り終えたら（失敗しても）`endSending` を呼ぶ。
+    /// ほかで送っている途中なら nil。
+    func beginSendingNext() throws -> EditQueue.Entry? {
+        guard sendingSeq == nil else { return nil }
+        let statement = try db.prepare("SELECT seq, page_id, payload, last_error FROM pending_edits ORDER BY seq")
+        // 同じノートの中では順番を守る。止まっているノートがあっても、ほかのノートの分は送る
+        var waiting = deferredPages
+        while try statement.step() {
+            let pageID = statement.text(1)
+            if waiting.contains(pageID) { continue }
+            // 権限が無いなどで止まっているノートと、まだ何も書いていない新しいノートは送らない
+            if try !statement.isNull(3) || (heldNewPages.contains(pageID) && isBlank(pageID: pageID)) {
+                waiting.insert(pageID)
+                continue
+            }
+            let entry = EditQueue.Entry(seq: statement.int(0), edit: try decoder.decode(PendingEdit.self, from: statement.blob(2)))
+            sendingSeq = entry.seq
+            return entry
+        }
+        return nil
+    }
+
+    func endSending() {
+        sendingSeq = nil
+    }
+
+    /// 競合したノートをいま書いているなら、キーボードを閉じるまで待つことにして true（画面の文字と端末の内容がずれないように）。
+    func deferConflict(pageID: String) throws -> Bool {
+        guard let editingPageID, try resolvedID(editingPageID) == pageID else { return false }
+        deferredPages.insert(pageID)
+        return true
+    }
+
+    /// タイトルも本文も空か（空白だけも空とみなす）。
+    private func isBlank(pageID: String) throws -> Bool {
+        let statement = try db.prepare("SELECT title FROM pages WHERE id = ?")
+        try statement.bind(.text(pageID))
+        guard try statement.step() else { return true }
+        guard Self.isBlank(statement.text(0)) else { return false }
+        return try blocks(pageID: pageID).allSatisfy { Self.isBlank($0.block.plainText) }
+    }
+
+    static func isBlank(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func removePendingEdit(seq: Int) throws {
@@ -264,14 +315,21 @@ extension NoteStore {
     }
 
     /// 端末のブロックをNotionの内容に入れ替える。
+    /// 送っている間に書き足していたら（続きが送信待ちにある）、端末の内容を残す。
     func replaceLocalBlock(pageID: String, blockID: String, json: Data) throws {
+        guard try !hasPendingEdit(blockID: blockID) else { return }
         try db.prepare("UPDATE blocks SET json = ? WHERE page_id = ? AND id = ?")
             .run(.blob(json), .text(pageID), .text(blockID))
         try recomputeSummary(pageID: pageID)
     }
 
     /// 端末のブロックのIDを付け替え、中身をNotionが返したものにする。
+    /// 送っている間に書き足していたら（続きが送信待ちにある）、文字は端末の方を残す。
     func adoptBlock(pageID: String, localID: String, json: Data, newID: String) throws {
+        var json = json
+        if try hasPendingEdit(blockID: localID), let newer = try editableBlock(pageID: pageID, blockID: localID) {
+            json = try newer.applied(to: json, editedAt: Date())
+        }
         try db.transaction {
             try db.prepare("UPDATE blocks SET id = ?, json = ? WHERE page_id = ? AND id = ?")
                 .run(.text(newID), .blob(json), .text(pageID), .text(localID))
@@ -282,6 +340,14 @@ extension NoteStore {
             try addAlias(localID, newID)
         }
         try recomputeSummary(pageID: pageID)
+    }
+
+    /// 種類を変えたとき：新しい種類のブロックを足せたら、IDを付け替え、古い方を消す操作を積む。
+    /// 消すのに失敗しても、足すところからやり直して同じ行が2つできないように分けておく。
+    func finishKindChange(_ update: PendingEdit.UpdateBlock, seq: Int, json: Data, newID: String) throws {
+        try removePendingEdit(seq: seq)
+        try adoptBlock(pageID: update.pageID, localID: update.blockID, json: json, newID: newID)
+        try enqueue(.deleteBlock(.init(blockID: update.blockID, pageID: update.pageID, before: update.before)))
     }
 
     /// 端末で作ったページをNotionで作れたとき。IDとURLを付け替える。
@@ -326,7 +392,13 @@ extension NoteStore {
         try reindex(pageID: pageID)
     }
 
+    /// 送っている間にタグを変えていたら（続きが送信待ちにある）、端末のタグを残す。
     func setLocalMultiSelects(pageID: String, page: NotionPage) throws {
+        let hasNewer = try pendingEdits().contains {
+            if case let .changeTags(change) = $0 { return change.pageID == pageID }
+            return false
+        }
+        guard !hasNewer else { return }
         try db.prepare("UPDATE pages SET multi_selects = ? WHERE id = ?")
             .run(.blob(try encoder.encode(page.multiSelectsByPropertyID)), .text(pageID))
     }
@@ -342,14 +414,20 @@ extension NoteStore {
 
     /// 仮のIDが付け替わっていれば、今のID。付け替わっていなければそのまま。
     public func resolvedID(_ id: String) throws -> String {
-        guard PendingEdit.isLocalID(id) else { return id }
         let statement = try db.prepare("SELECT new_id FROM id_aliases WHERE old_id = ?")
         var current = id
         // 種類を変えると、付け替えたIDがさらに付け替わることがある
         for _ in 0..<8 {
             try statement.bind(.text(current))
             guard try statement.step() else { break }
-            current = statement.text(0)
+            let next = statement.text(0)
+            // 種類を変えて付け替えた元のブロックが、Notionで戻されて端末にもあるなら、そのブロックのこと
+            if !PendingEdit.isLocalID(current) {
+                let existing = try db.prepare("SELECT 1 FROM blocks WHERE id = ? LIMIT 1")
+                try existing.bind(.text(current))
+                if try existing.step() { break }
+            }
+            current = next
         }
         return current
     }
@@ -362,33 +440,44 @@ extension NoteStore {
 
     /// 一覧の＋から作ったノートを閉じたとき。
     /// - 何も書いていなければ、ノートを作らない（端末から消し、Notionにも送らない）
+    /// - 書いた分を送ったあとで全部消していたら、端末から消し、Notionでも空ならゴミ箱に入れる
     /// - タイトルが空なら、本文の1行目（最大40文字）をタイトルにする
     /// - Returns: ノートを作らなかったら true
     @discardableResult
     public func finishNewNote(pageID rawPageID: String, at now: Date = Date()) throws -> Bool {
         let pageID = try resolvedID(rawPageID)
-        heldNewPages.remove(rawPageID)
+        let isNew = heldNewPages.remove(rawPageID) != nil
         let titleStatement = try db.prepare("SELECT title FROM pages WHERE id = ?")
         try titleStatement.bind(.text(pageID))
         guard try titleStatement.step() else { return false }
         let title = titleStatement.text(0)
-        let texts = try blocks(pageID: pageID).map { $0.block.plainText }
 
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           texts.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
-            // まだNotionに送っていなければ消す。送ったあと（書いてから全部消したなど）はそのまま残す
-            guard PendingEdit.isLocalID(pageID) else { return false }
+        if try isBlank(pageID: pageID) {
+            // いま送っている途中のページは、もうNotionにできているかもしれない
+            let isSending = try editQueue().entries.contains { entry in
+                guard entry.seq == sendingSeq, case let .createPage(create) = entry.edit else { return false }
+                return create.pageID == pageID
+            }
+            let isUnsent = PendingEdit.isLocalID(pageID) && !isSending
+            // 前からあるページは空でも残す
+            guard isUnsent || isNew else { return false }
             try db.transaction {
                 try db.prepare("DELETE FROM notes_fts WHERE rowid = (SELECT rowid FROM pages WHERE id = ?)").run(.text(pageID))
-                for table in ["blocks", "pending_checks", "notices", "pending_edits", "kept_edits"] {
+                for table in ["blocks", "pending_checks", "notices", "kept_edits"] {
                     try db.prepare("DELETE FROM \(table) WHERE page_id = ?").run(.text(pageID))
                 }
                 try db.prepare("DELETE FROM pages WHERE id = ?").run(.text(pageID))
+                if isUnsent {
+                    try removePendingEdits(pageID: pageID)
+                } else {
+                    // 書いた分を送ったあとで全部消した：残りの操作を送ってから、Notionでも空ならゴミ箱に入れる
+                    try enqueue(.trashPage(.init(pageID: pageID)))
+                }
             }
             return true
         }
-        if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            let fallback = Self.fallbackTitle(from: texts)
+        if Self.isBlank(title) {
+            let fallback = Self.fallbackTitle(from: try blocks(pageID: pageID).map { $0.block.plainText })
             if !fallback.isEmpty { try setTitle(pageID: pageID, title: fallback, at: now) }
         }
         return false
@@ -413,7 +502,7 @@ extension NoteStore {
         while try statement.step() {
             entries.append(.init(seq: statement.int(0), edit: try decoder.decode(PendingEdit.self, from: statement.blob(1))))
         }
-        return EditQueue(entries: entries)
+        return EditQueue(entries: entries, sendingSeq: sendingSeq)
     }
 
     private func writeQueue(_ queue: EditQueue) throws {

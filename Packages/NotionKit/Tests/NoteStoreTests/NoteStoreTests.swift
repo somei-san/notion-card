@@ -18,7 +18,7 @@ final class NoteStoreTests: XCTestCase {
             rateLimiter: RateLimiter(minimumInterval: .zero),
             sleep: { _ in }
         )
-        engine = SyncEngine(client: client, store: store, now: { Date(timeIntervalSince1970: 1_000) })
+        engine = SyncEngine(client: client, store: store, now: { Date(timeIntervalSince1970: 1_797_724_800) })
     }
 
     override func tearDown() async throws {
@@ -68,7 +68,7 @@ final class NoteStoreTests: XCTestCase {
         XCTAssertFalse(notion.requests.contains("GET /v1/blocks/b6/children"))
 
         let status = try await store.status(dataSourceID: "ds-1")
-        XCTAssertEqual(status, SyncStatus(totalCount: 2, storedCount: 2, lastSyncedAt: Date(timeIntervalSince1970: 1_000)))
+        XCTAssertEqual(status, SyncStatus(totalCount: 2, storedCount: 2, lastSyncedAt: Date(timeIntervalSince1970: 1_797_724_800)))
         XCTAssertTrue(status.isComplete)
         XCTAssertEqual(progress.values.map(\.storedCount), [0, 1, 2], "一覧のあと、1ページごとに進む")
 

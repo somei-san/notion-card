@@ -64,9 +64,12 @@ struct LineTextView: UIViewRepresentable {
     func updateUIView(_ view: LineUITextView, context: Context) {
         context.coordinator.parent = self
         let attributes = textAttributes
-        view.typingAttributes = attributes
+        if view.markedTextRange == nil { view.typingAttributes = attributes }
         let current = view.attributedText ?? NSAttributedString()
-        if current.string != text || context.coordinator.lastAttributes != AttributesKey(self) {
+        // 変換中に入れ直すと、変換中の文字が消える（書いている間も送信が終わるたびに画面が更新される）
+        if view.markedTextRange != nil {
+            // 確定したら textViewDidChange で書き込まれる
+        } else if current.string != text || context.coordinator.lastAttributes != AttributesKey(self) {
             let selection = view.selectedRange
             view.attributedText = NSAttributedString(string: text, attributes: attributes)
             let length = (text as NSString).length

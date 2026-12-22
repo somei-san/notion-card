@@ -24,23 +24,20 @@ public struct SyncEngine: Sendable {
 
     /// 1つのDBを同期する。キャンセルされたら、保存し終えたところまでで止まる。
     /// - Parameters:
-    ///   - sendEdits: 送信待ちの編集も送るか。書いている途中は送らない（IDが付け替わるため）。
     ///   - progress: ページの一覧を取り終えたときと、本文を1ページ保存するたびに呼ぶ。
     public func sync(
         dataSourceID: String,
-        sendEdits: Bool = true,
         progress: @escaping @Sendable (SyncStatus) async -> Void = { _ in }
     ) async throws {
         // 送信待ちのチェックを先に送る（仕様の「同期とオフラインの流れ」）
         try await PendingSender(client: client, store: store).flush()
         // 送信待ちの編集も送る（docs/editing.md 3.2）。送れなかったページは本文を取り直さない
-        if sendEdits {
-            try await EditSender(client: client, store: store, now: now).flush()
-        }
+        try await EditSender(client: client, store: store, now: now).flush()
 
         let dataSource = try await client.dataSource(id: dataSourceID)
         try await store.saveSnapshot(DataSourceSnapshot(dataSource))
 
+        let listedAt = now()
         var ids = Set<String>()
         var cursor: String?
         repeat {
@@ -52,7 +49,7 @@ public struct SyncEngine: Sendable {
             cursor = page.hasMore ? page.nextCursor : nil
         } while cursor != nil
 
-        try await store.deletePages(dataSourceID: dataSourceID, keeping: ids)
+        try await store.deletePages(dataSourceID: dataSourceID, keeping: ids, listedAt: listedAt)
         try await store.markListed(dataSourceID: dataSourceID, totalCount: ids.count, at: now())
         await progress(try await store.status(dataSourceID: dataSourceID))
 

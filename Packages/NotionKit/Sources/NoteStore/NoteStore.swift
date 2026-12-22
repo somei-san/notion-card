@@ -12,9 +12,15 @@ public actor NoteStore {
     let db: SQLiteConnection
     let encoder = JSONEncoder()
     let decoder = JSONDecoder()
-    /// 一覧の＋で作り、まだ画面を閉じていないノート。閉じるまで作成を送らない（空なら作らないため）。
-    /// アプリを終了したら忘れる（書きかけでも送る）。
+    /// 一覧の＋で作り、まだ画面を閉じていないノート（仮のID）。何か書くまでは作成を送らない（空なら作らないため）。
+    /// アプリを終了したら忘れる。
     var heldNewPages: Set<String> = []
+    /// いま送っている操作。同時に2か所から送らない（同じページやブロックが2つできないように）。
+    var sendingSeq: Int?
+    /// 全文画面でキーボードを出して書いているノート。
+    var editingPageID: String?
+    /// 書いている間に競合が見つかったノート。キーボードを閉じるまで送るのを待つ（docs/editing.md 3.4）。
+    var deferredPages: Set<String> = []
 
     /// - Parameter url: SQLiteのファイル。親フォルダーは作る。
     public init(url: URL) throws {
@@ -218,7 +224,7 @@ public actor NoteStore {
         """)
         let currentTitle = try db.prepare("SELECT title FROM pages WHERE id = ?")
         // 送れていない編集があるページは、端末の内容を残す（送り終えたら次の同期で取り直す）
-        let editing = try pageIDsWithPendingEdits()
+        let editing = try pageIDsKeepingLocalContent()
         try db.transaction {
             for page in pages where !page.inTrash && !editing.contains(page.id) {
                 try currentTitle.bind(.text(page.id))
@@ -246,15 +252,21 @@ public actor NoteStore {
     }
 
     /// 一覧に無かったページ（Notionで消された・ゴミ箱に入れられた）を端末から消す。消した数を返す。
+    /// - Parameter listedAt: 一覧を取り始めた時刻。その直前からあとに作ったページは、一覧に間に合っていないだけなので消さない。
     @discardableResult
-    public func deletePages(dataSourceID: String, keeping ids: Set<String>) throws -> Int {
-        let existing = try db.prepare("SELECT id FROM pages WHERE data_source_id = ?")
+    public func deletePages(dataSourceID: String, keeping ids: Set<String>, listedAt: Date? = nil) throws -> Int {
+        // Notionの日時は分単位なので、余裕を見る
+        let newest = listedAt?.addingTimeInterval(-120)
+        let editing = try editingPageID.map(resolvedID)
+        let existing = try db.prepare("SELECT id, created_time FROM pages WHERE data_source_id = ?")
         try existing.bind(.text(dataSourceID))
         var removed: [String] = []
         while try existing.step() {
             let id = existing.text(0)
             // 端末で作ってまだNotionに送っていないページは残す
-            if !ids.contains(id) && !PendingEdit.isLocalID(id) { removed.append(id) }
+            if ids.contains(id) || PendingEdit.isLocalID(id) || id == editing { continue }
+            if let newest, Date(timeIntervalSince1970: existing.double(1)) >= newest { continue }
+            removed.append(id)
         }
         guard !removed.isEmpty else { return 0 }
         let deletePage = try db.prepare("DELETE FROM pages WHERE id = ?")
@@ -277,7 +289,7 @@ public actor NoteStore {
         ORDER BY last_edited_time DESC
         """)
         try statement.bind(.text(dataSourceID))
-        let editing = try pageIDsWithPendingEdits()
+        let editing = try pageIDsKeepingLocalContent()
         var result: [(id: String, lastEditedTime: Date)] = []
         while try statement.step() {
             // 送れていない編集があるページは、取り直すと書いたものが消えるので後回し
@@ -289,7 +301,13 @@ public actor NoteStore {
 
     /// 1ページ分の本文を入れ替える。
     /// - Parameter editedTime: 一覧を取ったときの、このページの `last_edited_time`。
+    ///   取っている間に端末で書き換えていたら、書いたものが消えないよう保存しない（次の同期で取り直す）。
     public func saveBody(pageID: String, editedTime: Date, blocks: [BlockRow]) throws {
+        guard try !pageIDsKeepingLocalContent().contains(pageID) else { return }
+        let current = try db.prepare("SELECT last_edited_time FROM pages WHERE id = ?")
+        try current.bind(.text(pageID))
+        if try current.step(), abs(current.double(0) - editedTime.timeIntervalSince1970) > 0.001 { return }
+
         let topLevel = blocks
             .filter { $0.parentID == pageID }
             .sorted { $0.position < $1.position }

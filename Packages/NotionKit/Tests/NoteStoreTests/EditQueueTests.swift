@@ -86,6 +86,18 @@ final class EditQueueTests: XCTestCase {
         ])
     }
 
+    func testEditsDuringSendingAreQueuedSeparately() {
+        var queue = EditQueue(entries: [])
+        let page = PendingEdit.CreatePage(pageID: "local-p", dataSourceID: "ds", title: "か", tagPropertyID: nil, tags: [])
+        queue.enqueue(.createPage(page))
+        queue.sendingSeq = 1
+        queue.enqueue(.setTitle(.init(pageID: "local-p", before: "か", after: "かに")))
+        queue.enqueue(.setTitle(.init(pageID: "local-p", before: "かに", after: "かにかま")))
+        XCTAssertEqual(queue.entries.map(\.edit), [
+            .createPage(page), .setTitle(.init(pageID: "local-p", before: "か", after: "かにかま")),
+        ])
+    }
+
     func testReplaceIDRewritesAllReferences() {
         var queue = EditQueue(entries: [])
         queue.enqueue(insert("local-1", after: nil, a))
