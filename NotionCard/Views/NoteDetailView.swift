@@ -32,8 +32,10 @@ struct NoteDetailView: View {
     /// 打っている途中の `#タグ`（行のID と範囲）
     @State private var tagQuery: (lineID: String, query: HashtagQuery)?
     @State private var isShowingTagPicker = false
-    /// チェック済みを下にまとめるか。キーボードを閉じている時だけ決め直す（書いている間に行が飛ばないように）
+    /// チェック済みを下にまとめるか。本文を読み直したときと、チェックを押したときに決め直す（文字を打っている間に行が飛ばないように）
     @State private var groupsChecked = false
+    /// 押したばかりのチェック（書けない行のToDo用）。端末から読み直すまで、押した後の値を見せる
+    @State private var justToggled: [String: Bool] = [:]
     @State private var isCheckedExpanded = true
 
     private static let titleID = "title"
@@ -164,16 +166,23 @@ struct NoteDetailView: View {
             reloadWhenDone = true
             return
         }
-        // 書いた内容が端末に書き込み終わってから読む
-        await chain.drain()
-        let resolved = await model.resolvedID(note.id)
-        if resolved != resolvedPageID { resolvedPageID = resolved }
-        let loaded = await model.blocks(pageID: pageID)
+        var loaded: [StoredBlock] = []
+        var readRevision: Int
+        repeat {
+            // 書いた内容が端末に書き込み終わってから読む。
+            // 読んでいる間に次のチェックを押していたら読み直す（古い内容で上書きすると、押したチェックが一瞬戻る）
+            readRevision = chain.revision
+            await chain.drain()
+            let resolved = await model.resolvedID(note.id)
+            if resolved != resolvedPageID { resolvedPageID = resolved }
+            loaded = await model.blocks(pageID: pageID)
+        } while chain.revision != readRevision
         guard focusedID == nil else {
             reloadWhenDone = true
             return
         }
         blocks = loaded
+        justToggled = [:]
         lines = loaded.map { EditLine(stored: $0, editable: canEdit) }
         groupsChecked = model.settings.groupCheckedToDos && CheckedGrouping.applies(lines.map(\.groupingItem))
         titleDraft = current.title
@@ -278,24 +287,25 @@ struct NoteDetailView: View {
             pageID: pageID,
             pageURL: current.url,
             pendingIDs: pendingIDs,
+            justToggled: justToggled,
             onToggle: { blockID, checked in toggle(blockID, checked) },
             loadImage: { [model, pageID = pageID] block in
                 try await model.imageFile(pageID: pageID, block: block)
             }
         )
-        let indexed = Array(lines.enumerated())
-        let open = groupsChecked ? indexed.filter { !$0.element.isCheckedToDo } : indexed
-        let done = groupsChecked ? indexed.filter { $0.element.isCheckedToDo } : []
+        let rows = CheckedGrouping.rows(
+            ids: lines.map(\.id), checked: lines.map(\.isCheckedToDo),
+            grouped: groupsChecked, expanded: isCheckedExpanded
+        )
+        // 1つの ForEach に並べる。上下のまとまりを別の ForEach に分けると、チェックで移るたびに
+        // 入力欄が作り直されて、反応が遅れ、キーボードも閉じる
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(open, id: \.element.id) { index, line in
-                lineRow(line, number: numbers[index], context: context)
-            }
-            if !done.isEmpty {
-                checkedHeader(count: done.count)
-                if isCheckedExpanded {
-                    ForEach(done, id: \.element.id) { index, line in
-                        lineRow(line, number: numbers[index], context: context)
-                    }
+            ForEach(rows) { row in
+                switch row {
+                case let .line(index, _):
+                    lineRow(lines[index], number: numbers[index], context: context)
+                case let .checkedHeader(count):
+                    checkedHeader(count: count)
                 }
             }
         }
@@ -332,6 +342,10 @@ struct NoteDetailView: View {
     private func checkedHeader(count: Int) -> some View {
         Button {
             isCheckedExpanded.toggle()
+            // 書いている行が畳まれて見えなくなるなら、キーボードも閉じる
+            if !isCheckedExpanded, let id = focusedID, let i = index(of: id), lines[i].isCheckedToDo {
+                focusedID = nil
+            }
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: "chevron.down")
@@ -638,12 +652,17 @@ struct NoteDetailView: View {
         if let i = index(of: blockID), var draft = lines[i].draft {
             draft.checked = checked
             lines[i].draft = draft
+            // 新しいノートはキーボードが出たまま使うので、ここでも決め直す
+            if model.settings.groupCheckedToDos, CheckedGrouping.applies(lines.map(\.groupingItem)) {
+                groupsChecked = true
+            }
+            if groupsChecked, checked, !isCheckedExpanded, focusedID == blockID { focusedID = nil }
+        } else {
+            justToggled[blockID] = checked
         }
+        // 端末に書き込み終わると pendingRevision が変わり、.task で本文を読み直す
         chain.enqueue { [model, pageID = pageID] in
             await model.toggleToDo(pageID: pageID, blockID: blockID, checked: checked)
-        }
-        if focusedID == nil {
-            Task { await reload() }
         }
     }
 }
@@ -691,8 +710,11 @@ struct EditLine: Identifiable, Equatable {
 @MainActor
 final class EditChain {
     private var last: Task<Void, Never>?
+    /// 積んだ回数。読んでいる間に次の書き込みが積まれたかを見るのに使う。
+    private(set) var revision = 0
 
     func enqueue(_ operation: @escaping @MainActor () async -> Void) {
+        revision += 1
         let previous = last
         last = Task { @MainActor in
             await previous?.value
@@ -750,10 +772,12 @@ struct EditableLineRow: View {
                     Image(systemName: block.checked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 22))
                         .foregroundStyle(block.checked ? Palette.faint : Palette.sub)
-                        .frame(width: 56, height: 48, alignment: .leading)
+                        .padding(.leading, ToDoLayout.tapOutset)
+                        .frame(width: ToDoLayout.tapWidth, height: 48, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .padding(.leading, -ToDoLayout.tapOutset)
                 .sensoryFeedback(.selection, trigger: block.checked)
                 .accessibilityLabel(block.text)
                 .accessibilityValue(block.checked ? "完了" : "未完了")
@@ -766,9 +790,6 @@ struct EditableLineRow: View {
                 }
             }
             .frame(minHeight: 48)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(Palette.line).frame(height: 1)
-            }
         case .quote:
             HStack(spacing: 12) {
                 Rectangle().fill(Palette.sub).frame(width: 3)
@@ -797,6 +818,15 @@ struct EditableLineRow: View {
     }
 }
 
+/// ToDoの行の寸法。文字はチェックボックスのすぐ右に置き、押せる幅は左の余白へ広げて56ptを保つ。
+enum ToDoLayout {
+    static let tapWidth: CGFloat = 56
+    /// 押せる範囲を、行の左端より外（画面の余白）へ広げる幅
+    static let tapOutset: CGFloat = 20
+    /// 行の左端から文字までの幅
+    static let textOffset = tapWidth - tapOutset
+}
+
 /// チェック済みのToDoを下にまとめるか（issue #32）。画面から切り離してテストできるようにしている。
 enum CheckedGrouping {
     enum Item: Equatable {
@@ -809,5 +839,30 @@ enum CheckedGrouping {
     static func applies(_ items: [Item]) -> Bool {
         guard !items.contains(.other) else { return false }
         return items.contains(.toDo(checked: true))
+    }
+
+    /// 画面に並べるもの。
+    enum Row: Identifiable, Equatable {
+        /// 本文の行（元の並びでの位置とID）
+        case line(index: Int, id: String)
+        /// 「チェック済み n件」
+        case checkedHeader(count: Int)
+
+        var id: String {
+            switch self {
+            case let .line(_, id): return id
+            case .checkedHeader: return "checked-header"
+            }
+        }
+    }
+
+    /// まとめるときは、まだの行、「チェック済み n件」、チェック済みの行の順（折りたたんでいれば件数まで）。
+    static func rows(ids: [String], checked: [Bool], grouped: Bool, expanded: Bool) -> [Row] {
+        let all = ids.indices.map { Row.line(index: $0, id: ids[$0]) }
+        let doneCount = checked.filter { $0 }.count
+        guard grouped, doneCount > 0 else { return all }
+        let open = all.indices.filter { !checked[$0] }.map { all[$0] }
+        let done = all.indices.filter { checked[$0] }.map { all[$0] }
+        return open + [.checkedHeader(count: doneCount)] + (expanded ? done : [])
     }
 }

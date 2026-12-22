@@ -10,9 +10,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Macの実行機は Intel 版(macos-15-intel)を使う。macos-15(arm64)は混んでいて、
+  # 20分ほど待ったあと始まらないまま打ち切られることが続いた(12/22)。OSとXcodeの版は同じ。
   notionkit:
     name: NotionKit（swift test）
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: Swiftのバージョン
@@ -22,7 +24,7 @@ jobs:
 
   app:
     name: アプリ（ビルドとテスト）
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - name: XcodeGen を入れる
