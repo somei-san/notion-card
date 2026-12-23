@@ -34,6 +34,8 @@ struct NoteDetailView: View {
     @State private var isShowingTagPicker = false
     /// チェック済みを下にまとめるか。本文を読み直したときと、チェックを押したときに決め直す（文字を打っている間に行が飛ばないように）
     @State private var groupsChecked = false
+    /// 未チェックが無いときに出す空の項目のID。文字を書いたら、そのまま本文の行のIDになる
+    @State private var blankID = NoteStore.newLocalID()
     /// 押したばかりのチェック（書けない行のToDo用）。端末から読み直すまで、押した後の値を見せる
     @State private var justToggled: [String: Bool] = [:]
     @State private var isCheckedExpanded = true
@@ -291,8 +293,25 @@ struct NoteDetailView: View {
 
     // MARK: - 本文
 
+    /// 未チェックが無いときに空の項目を出す位置。画面に出すだけで、文字を書くまで本文には入れない（件数にも数えない）。
+    private var blankPosition: Int? {
+        guard canEdit else { return nil }
+        return CheckedGrouping.blankPosition(
+            lines.map(\.groupingItem), grouped: groupsChecked, isWriting: focusedID == blankID
+        )
+    }
+
+    /// 画面に並べる行。本文の行に、空の項目を足したもの。
+    private var shownLines: [EditLine] {
+        guard let position = blankPosition else { return lines }
+        var shown = lines
+        shown.insert(EditLine(id: blankID, draft: EditableBlock(kind: .toDo, text: "")), at: position)
+        return shown
+    }
+
     private var lineList: some View {
-        let numbers = BlockNumbering.numbers(kinds: lines.map(\.numberingKind))
+        let shown = shownLines
+        let numbers = BlockNumbering.numbers(kinds: shown.map(\.numberingKind))
         let context = BlockContext(
             pageID: pageID,
             pageURL: current.url,
@@ -304,7 +323,7 @@ struct NoteDetailView: View {
             }
         )
         let rows = CheckedGrouping.rows(
-            ids: lines.map(\.id), checked: lines.map(\.isCheckedToDo),
+            ids: shown.map(\.id), checked: shown.map(\.isCheckedToDo),
             grouped: groupsChecked, expanded: isCheckedExpanded
         )
         // 1つの ForEach に並べる。上下のまとまりを別の ForEach に分けると、チェックで移るたびに
@@ -313,7 +332,7 @@ struct NoteDetailView: View {
             ForEach(rows) { row in
                 switch row {
                 case let .line(index, _):
-                    lineRow(lines[index], number: numbers[index], context: context)
+                    lineRow(shown[index], number: numbers[index], context: context)
                 case let .checkedHeader(count):
                     checkedHeader(count: count)
                 }
@@ -555,6 +574,10 @@ struct NoteDetailView: View {
     }
 
     private func textChanged(_ id: String, _ text: String) {
+        if id == blankID {
+            writeBlank(text)
+            return
+        }
         guard let i = index(of: id), var draft = lines[i].draft, draft.text != text else { return }
         draft.text = text
         if let converted = LineEditing.applyingShortcut(draft) {
@@ -562,6 +585,22 @@ struct NoteDetailView: View {
             cursorRequest = .init(id: id, offset: 0)
         }
         save(draft, at: i)
+    }
+
+    /// 空の項目に文字を書いたら、本文の行にする。IDはそのまま使う（入力欄が作り直されず、続けて打てる）。
+    private func writeBlank(_ text: String) {
+        // キーボードを閉じるときに確定した文字も残すよう、カーソルがある間の位置で入れる
+        guard !text.isEmpty,
+              let position = CheckedGrouping.blankPosition(lines.map(\.groupingItem), grouped: true, isWriting: true)
+        else { return }
+        let id = blankID
+        let afterID = position > 0 ? lines[position - 1].id : nil
+        let block = EditableBlock(kind: .toDo, text: text)
+        lines.insert(EditLine(id: id, draft: block), at: position)
+        blankID = NoteStore.newLocalID()
+        chain.enqueue { [model, pageID = pageID] in
+            await model.insertBlock(pageID: pageID, after: afterID, block: block, id: id)
+        }
     }
 
     private func save(_ draft: EditableBlock, at i: Int) {
@@ -633,6 +672,10 @@ struct NoteDetailView: View {
 
     /// いちばん下に行を足す。最後の行が空の段落なら、足さずにそこへ移る。
     private func appendLine() {
+        if blankPosition != nil {
+            focusedID = blankID
+            return
+        }
         if groupsChecked {
             // ToDoだけのページ：まだのToDoの最後に、ToDoを足す
             let lastOpen = lines.lastIndex { !$0.isCheckedToDo }
@@ -659,6 +702,11 @@ struct NoteDetailView: View {
     }
 
     private func toggle(_ blockID: String, _ checked: Bool) {
+        // 空の項目の四角を押したら、チェックせずに書き始める
+        if blockID == blankID {
+            focusedID = blankID
+            return
+        }
         if let i = index(of: blockID), var draft = lines[i].draft {
             draft.checked = checked
             lines[i].draft = draft
@@ -789,7 +837,7 @@ struct EditableLineRow: View {
                 .buttonStyle(.plain)
                 .padding(.leading, -ToDoLayout.tapOutset)
                 .sensoryFeedback(.selection, trigger: block.checked)
-                .accessibilityLabel(block.text)
+                .accessibilityLabel(block.text.isEmpty ? "空の項目" : block.text)
                 .accessibilityValue(block.checked ? "完了" : "未完了")
                 field(size: 17, struck: block.checked, dimmed: block.checked)
                     .padding(.vertical, 12)
@@ -849,6 +897,13 @@ enum CheckedGrouping {
     static func applies(_ items: [Item]) -> Bool {
         guard !items.contains(.other) else { return false }
         return items.contains(.toDo(checked: true))
+    }
+
+    /// 未チェックが無いとき、すぐ書き足せるように出す空の項目の位置（まだの行の最後）。出さないなら nil。
+    /// - Parameter isWriting: 空の項目にカーソルがある。書いている途中で消さないよう、未チェックが増えても出しておく
+    static func blankPosition(_ items: [Item], grouped: Bool, isWriting: Bool) -> Int? {
+        guard grouped, isWriting || !items.contains(.toDo(checked: false)) else { return nil }
+        return items.lastIndex { $0 != .toDo(checked: true) }.map { $0 + 1 } ?? 0
     }
 
     /// 画面に並べるもの。
