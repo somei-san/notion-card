@@ -78,7 +78,7 @@ struct LineTextView: UIViewRepresentable {
         }
         view.placeholderLabel.text = placeholder
         view.placeholderLabel.font = attributes[.font] as? UIFont
-        view.placeholderLabel.isHidden = placeholder == nil || !text.isEmpty
+        view.updatePlaceholder()
 
         // キーボードの上のバーは、書いている行にだけ用意する（全部の行で作ると、チェック1回ごとに行の数だけ作り直して重い）
         if view.isFirstResponder { context.coordinator.attachToolbar(to: view) }
@@ -137,6 +137,8 @@ struct LineTextView: UIViewRepresentable {
         var parent: LineTextView
         var lastAttributes: AttributesKey?
         var lastQuery: HashtagQuery?
+        /// 変換中の文字があって、まだ `text` に書き込んでいない
+        private var hasUnwrittenText = false
 
         init(_ parent: LineTextView) {
             self.parent = parent
@@ -158,6 +160,8 @@ struct LineTextView: UIViewRepresentable {
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            // 変換中のままキーボードを閉じた・ほかの行へ移ったときも、見えている文字を残す
+            if hasUnwrittenText { writeText(textView) }
             // ほかの行へ移ったときは、そちらが focusedID を書き換える
             DispatchQueue.main.async { [parent] in
                 if parent.focusedID == parent.id, !textView.isFirstResponder { parent.focusedID = nil }
@@ -181,16 +185,34 @@ struct LineTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            // 変換中の文字は `text` に入らないので、薄い見本の文字は見えている文字で出し分ける
+            (textView as? LineUITextView)?.updatePlaceholder()
             // 変換中の文字は確定してから書き込む
-            guard textView.markedTextRange == nil else { return }
+            guard textView.markedTextRange == nil else {
+                hasUnwrittenText = true
+                return
+            }
+            writeText(textView)
+            updateQuery(textView)
+        }
+
+        private func writeText(_ textView: UITextView) {
+            hasUnwrittenText = false
             let newText = textView.text.replacingOccurrences(of: "\n", with: " ")
             if parent.text != newText { parent.text = newText }
-            updateQuery(textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
             updateQuery(textView)
+            // 文字が変わらない確定では textViewDidChange が来ないことがあるので、ここでも書き込む。
+            // 確定の途中にも呼ばれるので、入力が済む次の回まで待つ
+            guard hasUnwrittenText else { return }
+            DispatchQueue.main.async { [weak self, weak textView] in
+                guard let self, let textView, hasUnwrittenText, textView.markedTextRange == nil else { return }
+                writeText(textView)
+                updateQuery(textView)
+            }
         }
 
         /// カーソルの前の `#タグ` を調べて、変わっていれば知らせる。
@@ -232,6 +254,11 @@ final class LineUITextView: UITextView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// 薄い見本の文字は、変換中の文字も含めて何も見えていないときだけ出す。
+    func updatePlaceholder() {
+        placeholderLabel.isHidden = placeholderLabel.text == nil || !text.isEmpty
     }
 
     @discardableResult

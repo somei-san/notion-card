@@ -167,11 +167,14 @@ struct NoteDetailView: View {
         // 書いている間に送られてIDが付け替わっても、「送信待ち」や「Notionで開く」が今のノートを見るように
         let sent = await model.resolvedID(note.id)
         if sent != pageID { resolvedPageID = sent }
+        // 書いている間も「送信待ち」の印だけは新しくする（送り終えたのに残って見えないように）
+        pendingIDs = await model.pendingBlockIDs(pageID: pageID)
         guard focusedID == nil else {
             reloadWhenDone = true
             return
         }
         var loaded: [StoredBlock] = []
+        var loadedTitle: String?
         var readRevision: Int
         repeat {
             // 書いた内容が端末に書き込み終わってから読む。
@@ -181,6 +184,7 @@ struct NoteDetailView: View {
             let resolved = await model.resolvedID(note.id)
             if resolved != resolvedPageID { resolvedPageID = resolved }
             loaded = await model.blocks(pageID: pageID)
+            loadedTitle = await model.title(pageID: pageID)
         } while chain.revision != readRevision
         guard focusedID == nil else {
             reloadWhenDone = true
@@ -190,7 +194,8 @@ struct NoteDetailView: View {
         justToggled = [:]
         lines = loaded.map { EditLine(stored: $0, editable: canEdit) }
         groupsChecked = model.settings.groupCheckedToDos && CheckedGrouping.applies(lines.map(\.groupingItem))
-        titleDraft = current.title
+        // 一覧（current）は送信のあとに読み直すので、書いたばかりのタイトルは端末の保存データから読む
+        titleDraft = loadedTitle ?? current.title
         pendingIDs = await model.pendingBlockIDs(pageID: pageID)
         if startsWriting, !didStartWriting {
             didStartWriting = true

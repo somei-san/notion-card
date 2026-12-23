@@ -191,6 +191,13 @@ extension NoteStore {
         }
     }
 
+    /// 端末に保存した今のタイトル。ノートが無ければ nil。
+    public func title(pageID rawPageID: String) throws -> String? {
+        let statement = try db.prepare("SELECT title FROM pages WHERE id = ?")
+        try statement.bind(.text(try resolvedID(rawPageID)))
+        return try statement.step() ? statement.text(0) : nil
+    }
+
     /// タグを付ける／外す。
     public func setTag(pageID rawPageID: String, propertyID: String, option: SelectOption, on: Bool, at now: Date = Date()) throws {
         let pageID = try resolvedID(rawPageID)

@@ -347,6 +347,11 @@ final class AppModel {
         (try? await noteStore.blocks(pageID: pageID)) ?? []
     }
 
+    /// 端末に保存した今のタイトル。書いた直後でも新しい（`notes` は送信のあとなどに読み直す）。
+    func title(pageID: String) async -> String? {
+        try? await noteStore.title(pageID: pageID)
+    }
+
     // MARK: - 画像（M8）
 
     /// 画像のファイル。保存済みなら通信しない。無ければ取ってきて保存する。
