@@ -47,6 +47,14 @@ final class EditSenderTests: XCTestCase {
 
     // MARK: - 端末に積む
 
+    func testTitleIsReadableRightAfterWriting() async throws {
+        try await store.setTitle(pageID: "p1", title: "週末の買い物")
+        let title = try await store.title(pageID: "p1")
+        XCTAssertEqual(title, "週末の買い物")
+        let missing = try await store.title(pageID: "none")
+        XCTAssertNil(missing)
+    }
+
     func testEditsApplyLocallyAndQueue() async throws {
         try await store.updateBlock(pageID: "p1", blockID: "t1", to: todo("卵 2パック"))
         let added = try await store.insertBlock(pageID: "p1", after: "t2", block: todo("豆腐"))
