@@ -90,6 +90,18 @@ final class LineEditingTests: XCTestCase {
                        ids, "チェック済みが無くなったら件数の行も出さない")
     }
 
+    /// 未チェックが無いときだけ、まだの行の最後に空の項目を出す。
+    func testBlankItemWhenEverythingIsChecked() {
+        let done = CheckedGrouping.Item.toDo(checked: true)
+        let open = CheckedGrouping.Item.toDo(checked: false)
+        XCTAssertEqual(CheckedGrouping.blankPosition([done, done, done], grouped: true, isWriting: false), 0)
+        XCTAssertEqual(CheckedGrouping.blankPosition([done, .emptyParagraph, done], grouped: true, isWriting: false), 2)
+        XCTAssertNil(CheckedGrouping.blankPosition([done, open], grouped: true, isWriting: false), "未チェックがあれば出さない")
+        XCTAssertNil(CheckedGrouping.blankPosition([done, done], grouped: false, isWriting: false), "まとめていないページには出さない")
+        XCTAssertEqual(CheckedGrouping.blankPosition([done, open, done], grouped: true, isWriting: true), 2,
+                       "書いている途中なら、ほかのチェックを外しても消さない")
+    }
+
     func testToDoKeepsTapWidth() {
         XCTAssertEqual(ToDoLayout.tapWidth, 56)
         XCTAssertEqual(ToDoLayout.textOffset, 36)
