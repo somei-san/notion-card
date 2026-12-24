@@ -492,7 +492,8 @@ struct LineTextView: UIViewRepresentable {
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
-            if !hasUnwrittenText { updateTypingAttributes(textView) }
+            // 変換を始める・確定する途中にも、変換中の印が無いまま呼ばれる。そこで見た目を触ると、打った文字が消えることがある
+            if !hasUnwrittenText, (textView as? LineUITextView)?.textWithDates == parent.text { updateTypingAttributes(textView) }
             updateQuery(textView)
             updateDateQuery(textView)
             // カレンダーを開いたまま、同じ行のほかの文字を押した
