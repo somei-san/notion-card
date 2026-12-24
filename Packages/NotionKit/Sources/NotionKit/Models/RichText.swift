@@ -29,14 +29,26 @@ public struct RichText: Decodable, Equatable, Sendable {
         public let color: NotionColor
     }
 
+    public struct Mention: Decodable, Equatable, Sendable {
+        public let type: String
+        public let date: DateMention?
+    }
+
     public let type: String
+    /// `@` で入れる部品（日付、人、ページなど）
+    public let mention: Mention?
     public let plainText: String
     public let href: String?
     public let annotations: Annotations
 
     enum CodingKeys: String, CodingKey {
-        case type, href, annotations
+        case type, mention, href, annotations
         case plainText = "plain_text"
+    }
+
+    /// `@` で入れた日付なら、その値。
+    public var date: DateMention? {
+        type == "mention" ? mention?.date : nil
     }
 }
 
@@ -44,5 +56,9 @@ extension Array where Element == RichText {
     /// 装飾を落とした文字列。カードの冒頭や検索に使う。
     public var plainText: String {
         map(\.plainText).joined()
+    }
+    /// 日付だけ1文字の印（`DateMention.token`）にした文字列。書く画面とカードの冒頭に使う。
+    public var textWithDates: String {
+        map { $0.date?.token ?? $0.plainText }.joined()
     }
 }

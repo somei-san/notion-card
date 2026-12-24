@@ -204,23 +204,28 @@ public struct Block: Decodable, Equatable, Sendable {
     static let typesWithoutOwnChildren: Set<String> = ["child_page", "child_database", "synced_block", "link_to_page"]
 
     /// 装飾を落とした文字列。カードの冒頭や検索に使う。文字のないブロックは空。
-    public var plainText: String {
+    public var plainText: String { text(\.plainText) }
+
+    /// `plainText` と同じで、日付だけ1文字の印（`DateMention.token`）にしたもの。
+    public var textWithDates: String { text(\.textWithDates) }
+
+    private func text(_ render: ([RichText]) -> String) -> String {
         switch content {
         case let .paragraph(text), let .heading1(text), let .heading2(text), let .heading3(text),
              let .bulletedListItem(text), let .numberedListItem(text), let .quote(text):
-            return text.richText.plainText
+            return render(text.richText)
         case let .toDo(toDo):
-            return toDo.richText.plainText
+            return render(toDo.richText)
         case let .code(code):
-            return code.richText.plainText
+            return render(code.richText)
         case let .toggle(text):
-            return text.richText.plainText
+            return render(text.richText)
         case let .callout(callout):
-            return callout.richText.plainText
+            return render(callout.richText)
         case let .tableRow(row):
-            return row.cells.map(\.plainText).joined(separator: " ")
+            return row.cells.map(render).joined(separator: " ")
         case let .image(image):
-            return image.caption.plainText
+            return render(image.caption)
         case .divider, .table, .columnList, .column, .unsupported:
             return ""
         }

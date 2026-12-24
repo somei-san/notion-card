@@ -36,6 +36,17 @@ final class DetailTests: XCTestCase {
         XCTAssertEqual(link, URL(string: "https://example.com"))
     }
 
+    func testDateMentionIsShownAsDate() throws {
+        let json = #"""
+        [{"type":"mention","mention":{"type":"date","date":{"start":"2001-06-21","end":null,"time_zone":null}},"plain_text":"2001-06-21","href":null,"annotations":{"bold":false,"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}}]
+        """#
+        let texts = try JSONDecoder().decode([RichText].self, from: Data(json.utf8))
+
+        XCTAssertEqual(String(RichTextRenderer.attributed(texts).characters), "@2001年6月21日")
+        let card = RichTextRenderer.attributed(texts.textWithDates + "まで", font: .body)
+        XCTAssertEqual(String(card.characters), "@2001年6月21日まで")
+    }
+
     func testNotionColorsMapToTextOrBackground() {
         XCTAssertNotNil(RichTextRenderer.textColor(.blue))
         XCTAssertNil(RichTextRenderer.backgroundColor(.blue))

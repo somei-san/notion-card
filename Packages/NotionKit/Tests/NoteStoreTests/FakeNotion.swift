@@ -51,7 +51,12 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
 
     private static func text(of content: Any?) -> String {
         guard let content = content as? [String: Any], let richText = content["rich_text"] as? [[String: Any]] else { return "" }
-        return richText.compactMap { ($0["text"] as? [String: Any])?["content"] as? String }.joined()
+        return richText.compactMap { item in
+            if let date = (item["mention"] as? [String: Any])?["date"] as? [String: Any], let start = date["start"] as? String {
+                return DateMention(start: start, end: date["end"] as? String).token
+            }
+            return (item["text"] as? [String: Any])?["content"] as? String
+        }.joined()
     }
 
     var pages: [Page] {
@@ -221,13 +226,25 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
 
     // MARK: - JSON
 
+    /// 文字列の中の日付の印（`DateMention.token`）は、日付のメンションにして返す。
     static func richText(_ text: String) -> [[String: Any]] {
-        [[
-            "type": "text",
-            "plain_text": text,
-            "href": NSNull(),
-            "annotations": ["bold": false, "italic": false, "strikethrough": false, "underline": false, "code": false, "color": "default"] as [String: Any],
-        ]]
+        let annotations: [String: Any] = [
+            "bold": false, "italic": false, "strikethrough": false,
+            "underline": false, "code": false, "color": "default",
+        ]
+        return DateMention.segments(of: text).map { segment in
+            var item: [String: Any]
+            switch segment {
+            case let .text(text):
+                item = ["type": "text", "text": ["content": text], "plain_text": text]
+            case let .date(date):
+                item = date.requestRichText
+                item["plain_text"] = date.notionPlainText
+            }
+            item["href"] = NSNull()
+            item["annotations"] = annotations
+            return item
+        }
     }
 
     private func dataSourceJSON() -> [String: Any] {

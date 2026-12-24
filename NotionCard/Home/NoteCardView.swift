@@ -79,7 +79,7 @@ private struct PreviewLineView: View {
     var body: some View {
         switch line {
         case let .text(text):
-            Text(text.isEmpty ? " " : text)
+            Text(text.isEmpty ? " " : RichTextRenderer.attributed(text, font: .system(size: 13)))
                 .font(.system(size: 13))
                 .lineSpacing(3)
                 .lineLimit(3)
@@ -90,7 +90,7 @@ private struct PreviewLineView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(checked ? Palette.faint : Palette.sub)
                     .accessibilityLabel(checked ? "完了" : "未完了")
-                Text(text)
+                Text(RichTextRenderer.attributed(text, font: .system(size: 13)))
                     .font(.system(size: 13))
                     .lineSpacing(3)
                     .lineLimit(3)

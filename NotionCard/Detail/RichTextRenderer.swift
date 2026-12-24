@@ -6,6 +6,10 @@ enum RichTextRenderer {
     static func attributed(_ texts: [RichText], baseSize: CGFloat = 16, bold: Bool = false) -> AttributedString {
         var result = AttributedString()
         for text in texts {
+            if let date = text.date {
+                result += dateText(date, font: .system(size: baseSize, weight: bold || text.annotations.bold ? .bold : .regular))
+                continue
+            }
             var piece = AttributedString(text.plainText)
             let a = text.annotations
             var font = Font.system(size: baseSize)
@@ -25,6 +29,29 @@ enum RichTextRenderer {
                 piece.underlineStyle = .single
             }
             result += piece
+        }
+        return result
+    }
+
+    /// `@` で入れた日付：灰色の「@6月21日」（issue #51）。
+    static func dateText(_ date: DateMention, font: Font) -> AttributedString {
+        var at = AttributedString("@")
+        at.foregroundColor = Palette.dateMark
+        var label = AttributedString(DateLabel.text(date))
+        label.foregroundColor = Palette.faint
+        var result = at + label
+        result.font = font
+        return result
+    }
+
+    /// 日付の印（`DateMention.token`）が入った文字列。カードの冒頭に使う。
+    static func attributed(_ text: String, font: Font) -> AttributedString {
+        var result = AttributedString()
+        for segment in DateMention.segments(of: text) {
+            switch segment {
+            case let .text(text): result += AttributedString(text)
+            case let .date(date): result += dateText(date, font: font)
+            }
         }
         return result
     }
