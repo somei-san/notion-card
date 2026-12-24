@@ -92,6 +92,83 @@ final class NoteStoreTests: XCTestCase {
         XCTAssertEqual(notes.first?.preview, [.text("ルウで作る")])
     }
 
+    /// Notionの `last_edited_time` は分単位なので、同じ1分の中の後の編集では変わらない（issue #56）。
+    func testLaterEditInSameMinuteArrives() async throws {
+        let clock = TestClock("2026-12-18T10:05:20Z")
+        let engine = makeEngine(clock)
+        notion.pages = [.init(id: "p1", title: "買い物", lastEdited: "2026-12-18T10:05:00.000Z")]
+        notion.setBody("p1", [
+            .init(id: "b1", type: "paragraph", text: "牛乳"),
+            .init(id: "b2", type: "paragraph", text: "足した行"),
+        ])
+        try await engine.sync(dataSourceID: "ds-1")
+
+        // 10:05:40 にNotionで消す。日時は 10:05 のまま
+        notion.removeBlock("b2")
+        clock.set("2026-12-18T10:06:30Z")
+        try await engine.sync(dataSourceID: "ds-1")
+
+        let blocks = try await store.blocks(pageID: "p1")
+        XCTAssertEqual(blocks.map(\.id), ["b1"], "消した行が残らない")
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes[0].preview, [.text("牛乳")], "カードの冒頭にも残らない")
+    }
+
+    /// 取り直しは、日時がもう変わりうる時間を過ぎてから取った1回で終わる。
+    func testRecentPageIsRefetchedOnlyUntilItsMinuteHasPassed() async throws {
+        let clock = TestClock("2026-12-18T10:05:20Z")
+        let engine = makeEngine(clock)
+        notion.pages = [
+            .init(id: "p1", title: "さっき編集", lastEdited: "2026-12-18T10:05:00.000Z"),
+            .init(id: "p2", title: "前に編集", lastEdited: "2026-12-17T10:00:00.000Z"),
+        ]
+        func bodyRequests(at time: String) async throws -> [String] {
+            clock.set(time)
+            notion.resetRequests()
+            try await engine.sync(dataSourceID: "ds-1")
+            return notion.requests.filter { $0.hasPrefix("GET /v1/blocks/") }
+        }
+
+        let first = try await bodyRequests(at: "2026-12-18T10:05:20Z")
+        XCTAssertEqual(first, ["GET /v1/blocks/p1/children", "GET /v1/blocks/p2/children"])
+        let status = try await store.status(dataSourceID: "ds-1")
+        XCTAssertTrue(status.isComplete, "取り直す予定があっても、保存済みとして数える")
+        let second = try await bodyRequests(at: "2026-12-18T10:06:10Z")
+        XCTAssertEqual(second, ["GET /v1/blocks/p1/children"], "まだ変わりうるので、もう一度取る")
+        let third = try await bodyRequests(at: "2026-12-18T10:30:00Z")
+        XCTAssertEqual(third, ["GET /v1/blocks/p1/children"])
+        let fourth = try await bodyRequests(at: "2026-12-18T10:31:00Z")
+        XCTAssertEqual(fourth, [], "変わっていなければ、もう取らない")
+    }
+
+    /// 直す前の版の保存データも消さずに使い、届いていない編集がありうるページだけ取り直す。
+    func testOldStoreRefetchesPagesEditedSinceFirstRelease() async throws {
+        seed()
+        notion.pages[1].lastEdited = "2026-12-19T09:00:00.000Z"
+        try await engine.sync(dataSourceID: "ds-1")
+        let url = directory.appendingPathComponent("notes.sqlite")
+        do {
+            let db = try SQLiteConnection(path: url.path)
+            try db.execute("ALTER TABLE pages DROP COLUMN body_unsettled")
+        }
+
+        let reopened = try NoteStore(url: url)
+        let needing = try await reopened.pagesNeedingBody(dataSourceID: "ds-1")
+        XCTAssertEqual(needing.map(\.id), ["p2"], "アプリができる前に編集したページは取り直さない")
+        let blocks = try await reopened.blocks(pageID: "p1")
+        XCTAssertFalse(blocks.isEmpty)
+    }
+
+    private func makeEngine(_ clock: TestClock) -> SyncEngine {
+        let client = NotionClient(
+            tokenProvider: StaticTokenProvider("ntn_test"),
+            transport: notion,
+            rateLimiter: RateLimiter(minimumInterval: .zero),
+            sleep: { _ in }
+        )
+        return SyncEngine(client: client, store: store, now: { clock.now })
+    }
+
     func testPagesRemovedInNotionAreDeleted() async throws {
         seed()
         try await engine.sync(dataSourceID: "ds-1")
@@ -238,6 +315,20 @@ final class BodySummaryTests: XCTestCase {
         let blocks = try [block("paragraph", "1行目\n2行目"), block("divider"), block("bookmark"), block("quote", "引用")]
         XCTAssertEqual(BodySummary.preview(of: blocks), [.text("1行目"), .text("2行目"), .text("引用")])
     }
+}
+
+/// テストで進められる時計。
+final class TestClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var _now: Date
+
+    init(_ time: String) { _now = Self.date(time) }
+
+    var now: Date { lock.withLock { _now } }
+
+    func set(_ time: String) { lock.withLock { _now = Self.date(time) } }
+
+    private static func date(_ time: String) -> Date { ISO8601DateFormatter().date(from: time)! }
 }
 
 /// progress の値を記録する。

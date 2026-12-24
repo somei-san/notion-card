@@ -7,7 +7,7 @@ import NotionKit
 /// 1. データソースのスキーマを保存（タグの選択肢と色）
 /// 2. ページの一覧を全部取り、`last_edited_time` を保存
 /// 3. 一覧に無いページを端末から消す
-/// 4. `last_edited_time` が変わったページだけ、新しい順に本文を取り直す
+/// 4. `last_edited_time` が変わったページと、前回取ったのが編集の直後だったページだけ、新しい順に本文を取り直す
 ///
 /// 本文は1ページずつ保存するので、途中で止まっても（アプリが閉じられても）次の同期で続きから進む。
 /// リクエストの間隔は `NotionClient` が空ける。
@@ -55,8 +55,9 @@ public struct SyncEngine: Sendable {
 
         for page in try await store.pagesNeedingBody(dataSourceID: dataSourceID) {
             try Task.checkCancellation()
+            let fetchedAt = now()
             let rows = try await fetchBlocks(under: page.id, pageID: page.id)
-            try await store.saveBody(pageID: page.id, editedTime: page.lastEditedTime, blocks: rows)
+            try await store.saveBody(pageID: page.id, editedTime: page.lastEditedTime, fetchedAt: fetchedAt, blocks: rows)
             await progress(try await store.status(dataSourceID: dataSourceID))
         }
     }
