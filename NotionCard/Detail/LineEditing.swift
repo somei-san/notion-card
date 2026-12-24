@@ -16,7 +16,7 @@ enum LineEditing {
     static func applyingShortcut(_ block: EditableBlock) -> EditableBlock? {
         guard block.kind == .paragraph else { return nil }
         for (prefix, kind) in shortcuts where block.text.hasPrefix(prefix) {
-            return EditableBlock(kind: kind, text: String(block.text.dropFirst(prefix.count)))
+            return block.slice(prefix.count ..< block.text.count).converted(to: kind)
         }
         return nil
     }
@@ -37,12 +37,12 @@ enum LineEditing {
         if listLike.contains(block.kind) && block.text.isEmpty {
             return .convert(EditableBlock(kind: .paragraph, text: ""))
         }
-        let index = block.text.index(block.text.startIndex, offsetBy: min(max(cursor, 0), block.text.count))
-        var current = block
-        current.text = String(block.text[..<index])
+        let cursor = min(max(cursor, 0), block.text.count)
+        let current = block.slice(0 ..< cursor)
         // 次の行：ToDoならToDo、箇条書きなら箇条書き。見出しや引用の次は普通の段落
         let nextKind: EditableBlock.Kind = listLike.contains(block.kind) ? block.kind : .paragraph
-        let next = EditableBlock(kind: nextKind, text: String(block.text[index...]))
+        var next = block.slice(cursor ..< block.text.count).converted(to: nextKind)
+        next.checked = false
         return .split(current: current, next: next)
     }
 
@@ -62,12 +62,10 @@ enum LineEditing {
     /// - Parameter hasPrevious: 前に何かブロックがあるか
     static func onBackspaceAtStart(_ block: EditableBlock, previous: EditableBlock?, hasPrevious: Bool) -> BackspaceResult {
         if block.kind != .paragraph {
-            return .convert(EditableBlock(kind: .paragraph, text: block.text))
+            return .convert(block.converted(to: .paragraph))
         }
-        if var previous {
-            let cursor = previous.text.count
-            previous.text += block.text
-            return .merge(previous: previous, cursor: cursor)
+        if let previous {
+            return .merge(previous: previous.appending(block), cursor: previous.text.count)
         }
         if block.text.isEmpty && hasPrevious {
             return .delete

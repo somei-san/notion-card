@@ -82,16 +82,72 @@ final class EditSenderTests: XCTestCase {
         XCTAssertEqual(pending, [.updateBlock(.init(blockID: "t1", pageID: "p1", before: todo("卵"), after: todo("卵 2パック", true)))])
     }
 
-    func testDecoratedBlockIsNotEditable() async throws {
-        let decorated = try Block.decode(json: JSONSerialization.data(withJSONObject: [
-            "object": "block", "id": "d1", "type": "paragraph", "has_children": false,
+    /// 装飾のある行（issue #18）。`setUp` の最後の行を差し替えて、書ける形で返す。
+    private func decorate(_ pieces: [(text: String, bold: Bool, link: String?)]) async throws -> EditableBlock {
+        let richText = pieces.map { piece -> [String: Any] in
+            [
+                "type": "text", "plain_text": piece.text, "href": piece.link as Any? ?? NSNull(),
+                "text": ["content": piece.text, "link": piece.link.map { ["url": $0] as Any } ?? NSNull()] as [String: Any],
+                "annotations": ["bold": piece.bold, "italic": false, "strikethrough": false,
+                                "underline": false, "code": false, "color": "default"] as [String: Any],
+            ]
+        }
+        let data = try JSONSerialization.data(withJSONObject: richText)
+        notion.updateBlock("x1") { $0.text = pieces.map(\.text).joined(); $0.decorated = data }
+        let raw = try JSONSerialization.data(withJSONObject: [
+            "object": "block", "id": "x1", "type": "paragraph", "has_children": false,
             "last_edited_time": "2026-12-01T00:00:00.000Z",
-            "paragraph": ["rich_text": [[
-                "type": "text", "plain_text": "太字", "href": NSNull(),
-                "annotations": ["bold": true, "italic": false, "strikethrough": false, "underline": false, "code": false, "color": "default"],
-            ]]],
-        ] as [String: Any]))
-        XCTAssertNil(EditableBlock(decorated), "装飾のある行は今は読むだけ（issue #18）")
+            "paragraph": ["rich_text": richText, "color": "default"] as [String: Any],
+        ] as [String: Any])
+        try await store.replaceLocalBlock(pageID: "p1", blockID: "x1", json: raw)
+        return try XCTUnwrap(EditableBlock(Block.decode(json: raw)))
+    }
+
+    private func remoteX1() throws -> [(text: String, bold: Bool, link: String?)] {
+        try XCTUnwrap(notion.body(of: "p1").last).richText.map { item in
+            (item["plain_text"] as? String ?? "", (item["annotations"] as? [String: Any])?["bold"] as? Bool ?? false, item["href"] as? String)
+        }
+    }
+
+    func testDecorationSurvivesEditingAndSending() async throws {
+        let before = try await decorate([("卵は", false, nil), ("2個", true, nil), ("買う。", false, nil), ("お店", false, "https://example.com/shop")])
+        try await store.updateBlock(pageID: "p1", blockID: "x1", to: before.replacingText(with: "卵は12個買う。お店"))
+        let stored = try await store.blocks(pageID: "p1").last
+        XCTAssertEqual(try EditableBlock(XCTUnwrap(stored).block)?.runs, before.replacingText(with: "卵は12個買う。お店").runs, "端末にも装飾が残る")
+        try await sender.flush()
+
+        let remote = try remoteX1()
+        XCTAssertEqual(remote.map(\.text), ["卵は1", "2個", "買う。", "お店"])
+        XCTAssertEqual(remote.map(\.bold), [false, true, false, false])
+        XCTAssertEqual(remote.map(\.link), [nil, nil, nil, "https://example.com/shop"])
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertTrue(kept.isEmpty)
+    }
+
+    /// 送ったURLの書き方をNotionがそろえて返しても、次の書き換えが競合にならない。
+    func testLinkNormalizedByNotionIsNotConflict() async throws {
+        let before = try await decorate([("https://example.co", false, "https://example.co")])
+        let first = before.replacingText(with: "https://example.com")
+        try await store.updateBlock(pageID: "p1", blockID: "x1", to: first)
+        try await sender.flush()
+        XCTAssertEqual(try remoteX1().map(\.link), ["https://example.com/"])
+
+        try await store.updateBlock(pageID: "p1", blockID: "x1", to: first.replacingText(with: "https://example.com を見る"))
+        try await sender.flush()
+        XCTAssertEqual(try remoteX1().map(\.text), ["https://example.com", " を見る"])
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertTrue(kept.isEmpty)
+    }
+
+    /// 文字が同じでも、Notionで装飾が変わっていたら、Notionを優先する。
+    func testDecorationChangedInNotionIsConflict() async throws {
+        let before = try await decorate([("卵", true, nil)])
+        try await store.updateBlock(pageID: "p1", blockID: "x1", to: before.replacingText(with: "卵 2個"))
+        notion.updateBlock("x1") { $0.decorated = nil }
+        try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").last?.text, "卵")
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertEqual(kept.count, 1)
     }
 
     func testLineWithDateIsEditableAndKeepsDateWhenSent() async throws {
