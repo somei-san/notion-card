@@ -1,0 +1,266 @@
+@testable import NotionKit
+import XCTest
+@testable import NoteStore
+
+/// 並び替え（docs/editing.md 2.6、issue #58）。
+final class MoveBlockTests: XCTestCase {
+    private var directory: URL!
+    private var notion: FakeNotion!
+    private var store: NoteStore!
+    private var sender: EditSender!
+    private var engine: SyncEngine!
+    private var checks: PendingSender!
+
+    override func setUp() async throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        store = try NoteStore(url: directory.appendingPathComponent("notes.sqlite"))
+        notion = FakeNotion()
+        let client = NotionClient(
+            tokenProvider: StaticTokenProvider("ntn_test"),
+            transport: notion,
+            rateLimiter: RateLimiter(minimumInterval: .zero),
+            sleep: { _ in }
+        )
+        engine = SyncEngine(client: client, store: store)
+        sender = EditSender(client: client, store: store)
+        checks = PendingSender(client: client, store: store)
+        notion.pages = [.init(id: "p1", title: "買い物", lastEdited: "2026-12-18T10:00:00.000Z")]
+        notion.setBody("p1", ["卵", "牛乳", "パン", "トマト"].enumerated().map {
+            .init(id: "t\($0.offset + 1)", type: "to_do", text: $0.element)
+        })
+        try await engine.sync(dataSourceID: "ds-1")
+        notion.resetRequests()
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private var remote: [String] { notion.body(of: "p1").map(\.text) }
+
+    private func local() async throws -> [String] {
+        try await store.blocks(pageID: "p1").map(\.block.plainText)
+    }
+
+    private func pendingCount() async throws -> Int { try await store.pendingEdits().count }
+
+    func testMovesLocallyThenInNotion() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: "t1")
+        var texts = try await local()
+        XCTAssertEqual(texts, ["卵", "トマト", "牛乳", "パン"])
+        XCTAssertTrue(notion.requests.isEmpty)
+
+        try await sender.flush()
+
+        XCTAssertEqual(remote, ["卵", "トマト", "牛乳", "パン"])
+        texts = try await local()
+        XCTAssertEqual(texts, remote)
+        XCTAssertEqual(notion.body(of: "p1").map(\.id).filter { $0.hasPrefix("t") }, ["t1", "t2", "t3"], "動かした行だけ作り直す")
+        let count = try await pendingCount()
+        XCTAssertEqual(count, 0)
+        let resolved = try await store.resolvedID("t4")
+        let ids = try await store.blocks(pageID: "p1").map(\.id)
+        XCTAssertEqual(resolved, ids[1], "開いている画面は元のIDのまま使える")
+        // 足してから消す（途中で止まっても行が無くならない）
+        let writes = notion.requests.filter { !$0.hasPrefix("GET") }
+        XCTAssertEqual(writes, ["PATCH /v1/blocks/p1/children", "DELETE /v1/blocks/t4"])
+    }
+
+    func testMovesToTopAndDown() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t3", after: nil)
+        try await store.moveBlock(pageID: "p1", blockID: "t1", after: "t4")
+        try await sender.flush()
+        XCTAssertEqual(remote, ["パン", "牛乳", "トマト", "卵"])
+        let texts = try await local()
+        XCTAssertEqual(texts, remote)
+    }
+
+    func testMovingBackSendsNothing() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: "t1")
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: "t2")
+        var count = try await pendingCount()
+        XCTAssertEqual(count, 1, "続けて動かした分は1回にまとめる")
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: "t3")
+        count = try await pendingCount()
+        XCTAssertEqual(count, 0, "元の場所に戻したら作り直さない")
+    }
+
+    func testLinesPlacedAfterMovedLineKeepTheirPlace() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)
+        try await store.insertBlock(pageID: "p1", after: "t4", block: EditableBlock(kind: .toDo, text: "豆腐"))
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: "t2")
+        try await store.moveBlock(pageID: "p1", blockID: "t1", after: "t4")
+        let texts = try await local()
+        XCTAssertEqual(texts, ["豆腐", "牛乳", "トマト", "卵", "パン"])
+        try await sender.flush()
+        XCTAssertEqual(remote, texts)
+    }
+
+    /// 足す・消す・動かす・書き換えるを混ぜても、送ったあとのNotionが端末と同じになる。
+    func testRandomOperationsMatchNotion() async throws {
+        var seed: UInt64 = 7
+        func random(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        for round in 0..<60 {
+            for step in 0..<(1 + random(7)) {
+                let ids = try await store.blocks(pageID: "p1").map(\.id)
+                let anchor = random(ids.count + 1)
+                let after = anchor == 0 ? nil : ids[anchor - 1]
+                switch random(6) {
+                case 0:
+                    try await store.insertBlock(pageID: "p1", after: after, block: EditableBlock(kind: .toDo, text: "新\(round)-\(step)"))
+                case 1 where ids.count > 2:
+                    try await store.deleteBlock(pageID: "p1", blockID: ids[random(ids.count)])
+                case 2 where !ids.isEmpty:
+                    try await store.updateBlock(pageID: "p1", blockID: ids[random(ids.count)],
+                                                to: EditableBlock(kind: .toDo, text: "変\(round)-\(step)"))
+                default:
+                    guard !ids.isEmpty else { continue }
+                    try await store.moveBlock(pageID: "p1", blockID: ids[random(ids.count)], after: after)
+                }
+            }
+            let expected = try await local()
+            try await sender.flush()
+            XCTAssertEqual(remote, expected, "round \(round)")
+            let after = try await local()
+            XCTAssertEqual(after, expected, "round \(round)")
+        }
+    }
+
+    func testTextAndCheckWrittenAroundMoveAreKept() async throws {
+        try await store.updateBlock(pageID: "p1", blockID: "t4", to: EditableBlock(kind: .toDo, text: "ミニトマト"))
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)
+        notion.during["PATCH /v1/blocks/p1/children"] = { [store] in
+            try await store!.updateBlock(pageID: "p1", blockID: "t4", to: EditableBlock(kind: .toDo, text: "ミニトマト 2袋", checked: true))
+        }
+        try await sender.flush()
+        XCTAssertEqual(remote, ["ミニトマト 2袋", "卵", "牛乳", "パン"])
+        XCTAssertEqual(notion.body(of: "p1").first?.checked, true)
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertTrue(kept.isEmpty)
+    }
+
+    func testCopiesWhatNotionHasNow() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)
+        notion.updateBlock("t4") { $0.text = "トマト（赤い）" }
+        try await sender.flush()
+        XCTAssertEqual(remote, ["トマト（赤い）", "卵", "牛乳", "パン"], "Notionで書き換えた文字も一緒に動く")
+    }
+
+    func testCheckArrivingBetweenCopyAndDeleteIsCarriedOver() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)
+        notion.during["DELETE /v1/blocks/t4"] = nil
+        notion.during["PATCH /v1/blocks/p1/children"] = { [notion] in
+            // 写す中身を読んだあとで、元の行がチェックされた
+            notion!.updateBlock("t4") { $0.checked = true }
+        }
+        try await sender.flush()
+        XCTAssertEqual(remote, ["トマト", "卵", "牛乳", "パン"])
+        XCTAssertEqual(notion.body(of: "p1").first?.checked, true)
+    }
+
+    func testTextChangedBetweenCopyAndDeleteKeepsBoth() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)
+        notion.during["PATCH /v1/blocks/p1/children"] = { [notion] in notion!.updateBlock("t4") { $0.text = "トマト缶" } }
+        try await sender.flush()
+        XCTAssertEqual(remote, ["トマト", "卵", "牛乳", "パン", "トマト缶"], "Notionで書いたものは消さない")
+        let notice = try await store.notice(pageID: "p1")
+        XCTAssertEqual(notice, EditSender.movedTwiceNotice)
+        let count = try await pendingCount()
+        XCTAssertEqual(count, 0)
+    }
+
+    func testFailedDeleteIsRetriedWithoutCopyingAgain() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)
+        notion.during["DELETE /v1/blocks/t4"] = { throw URLError(.networkConnectionLost) }
+        do {
+            try await sender.flush()
+            XCTFail("通信の失敗は投げる")
+        } catch {}
+        XCTAssertEqual(remote.count, 5, "足せたが、まだ消せていない")
+        try await sender.flush()
+        XCTAssertEqual(remote, ["トマト", "卵", "牛乳", "パン"])
+    }
+
+    func testNestedLinesMoveTogether() async throws {
+        notion.updateBlock("t1") {
+            $0.children = [.init(id: "c1", type: "to_do", text: "6個", children: [.init(id: "g1", type: "paragraph", text: "赤い卵")])]
+        }
+        notion.pages[0].lastEdited = "2026-12-19T10:00:00.000Z"
+        try await engine.sync(dataSourceID: "ds-1")
+        try await store.moveBlock(pageID: "p1", blockID: "t1", after: "t4")
+        try await store.updateBlock(pageID: "p1", blockID: "c1", to: EditableBlock(kind: .toDo, text: "10個"))
+
+        try await sender.flush()
+
+        let moved = try XCTUnwrap(notion.body(of: "p1").last)
+        XCTAssertEqual(moved.text, "卵")
+        XCTAssertEqual(moved.children.map(\.text), ["10個"], "動かしたあとの子の書き換えも届く")
+        XCTAssertEqual(moved.children.first?.children.map(\.text), ["赤い卵"])
+        XCTAssertNil(notion.findBlock("t1"))
+    }
+
+    func testBlockThatCannotBeCopiedStaysInNotion() async throws {
+        notion.updateBlock("t1") { $0.children = [.init(id: "c1", type: "child_page", text: "別のページ")] }
+        try await store.moveBlock(pageID: "p1", blockID: "t1", after: "t4")
+        try await sender.flush()
+        XCTAssertEqual(remote, ["卵", "牛乳", "パン", "トマト"], "中身が落ちるなら動かさない")
+        let notice = try await store.notice(pageID: "p1")
+        XCTAssertEqual(notice, EditSender.cannotMoveNotice)
+        let needing = try await store.pagesNeedingBody(dataSourceID: "ds-1")
+        XCTAssertEqual(needing.map(\.id), ["p1"])
+    }
+
+    func testMovedLineDeletedInNotion() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)
+        notion.removeBlock("t4")
+        try await sender.flush()
+        XCTAssertEqual(remote, ["卵", "牛乳", "パン"])
+    }
+
+    func testPendingCheckOfReadOnlyLineFollowsMove() async throws {
+        try await store.toggleCheck(pageID: "p1", blockID: "t4", checked: true)
+        try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)
+        try await sender.flush()
+        let isChecked = try await store.blocks(pageID: "p1").first?.block.content
+        guard case let .toDo(toDo) = isChecked else { return XCTFail("ToDoのまま") }
+        XCTAssertTrue(toDo.checked, "押したチェックが一瞬戻らない")
+        try await checks.flush()
+        XCTAssertEqual(notion.body(of: "p1").first?.checked, true)
+    }
+
+    func testCopyKeepsDecorationsAndMentions() throws {
+        let annotations: [String: Any] = [
+            "bold": true, "italic": false, "strikethrough": false, "underline": false, "code": false, "color": "red",
+        ]
+        func tree(_ richText: [[String: Any]]) throws -> BlockCopy.Tree {
+            let json = try JSONSerialization.data(withJSONObject: [
+                "object": "block", "id": "d1", "type": "to_do", "has_children": false,
+                "last_edited_time": "2026-12-01T00:00:00.000Z",
+                "to_do": ["rich_text": richText, "checked": true, "color": "blue_background"] as [String: Any],
+            ] as [String: Any])
+            return .init(raw: RawBlock(block: try Block.decode(json: json), json: json))
+        }
+        let copy = try XCTUnwrap(BlockCopy(tree([
+            ["type": "text", "text": ["content": "牛乳", "link": ["url": "https://example.com"]], "plain_text": "牛乳",
+             "href": "https://example.com", "annotations": annotations],
+            ["type": "mention", "plain_text": "2026-12-24", "href": NSNull(), "annotations": annotations,
+             "mention": ["type": "date", "date": ["start": "2026-12-24", "end": NSNull(), "time_zone": NSNull()]]],
+            ["type": "mention", "plain_text": "@A", "href": NSNull(), "annotations": annotations,
+             "mention": ["type": "user", "user": ["object": "user", "id": "u1", "name": "A"]]],
+        ])))
+        let toDo = try XCTUnwrap(copy.requestBody["to_do"] as? [String: Any])
+        XCTAssertEqual(toDo["color"] as? String, "blue_background")
+        XCTAssertEqual(toDo["checked"] as? Bool, true)
+        XCTAssertEqual(toDo["rich_text"] as? NSArray, [
+            ["type": "text", "text": ["content": "牛乳", "link": ["url": "https://example.com"]], "annotations": annotations],
+            ["type": "mention", "mention": ["type": "date", "date": ["start": "2026-12-24"]], "annotations": annotations],
+            ["type": "mention", "mention": ["type": "user", "user": ["id": "u1"]], "annotations": annotations],
+        ] as NSArray)
+        XCTAssertNil(BlockCopy(try tree([
+            ["type": "mention", "plain_text": "x", "annotations": annotations, "mention": ["type": "link_preview", "link_preview": ["url": "https://example.com"]]],
+        ])), "APIで書けないものがあれば写さない")
+    }
+}

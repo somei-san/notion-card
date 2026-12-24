@@ -2,7 +2,7 @@ import NoteStore
 import NotionKit
 import SwiftUI
 
-/// アプリで書けない所を押したときの案内（docs/editing.md 2.7）。
+/// アプリで書けない所を押したときの案内（docs/editing.md 2.8）。
 struct EditGuide: Equatable {
     let message: String
     /// 同じ案内を続けて出したときも、消えるまでの時間を数え直す
