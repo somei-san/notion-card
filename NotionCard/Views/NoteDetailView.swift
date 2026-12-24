@@ -15,6 +15,7 @@ struct NoteDetailView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(NetworkMonitor.self) private var network
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blocks: [StoredBlock]?
     @State private var lines: [EditLine] = []
     @State private var pendingIDs: Set<String> = []
@@ -35,6 +36,10 @@ struct NoteDetailView: View {
     @State private var isShowingTagPicker = false
     /// チェック済みを下にまとめるか。本文を読み直したときと、チェックを押したときに決め直す（文字を打っている間に行が飛ばないように）
     @State private var groupsChecked = false
+    /// チェックリスト専用の表示にするか（issue #55）。書いている間は決め直さない
+    @State private var isChecklist = false
+    /// 専用の表示で見せない空の行。書いている間に空になった行は入れない（書いている行が消えないように）
+    @State private var hiddenIDs: Set<String> = []
     /// 「＋」で出した、まだ何も書いていない項目を見せているか。キーボードを閉じたら消す
     @State private var isAddingItem = false
     /// その項目のID。文字を書いたら、そのまま本文の行のIDになる
@@ -141,6 +146,8 @@ struct NoteDetailView: View {
                 if reloadWhenDone {
                     reloadWhenDone = false
                     Task { await reload() }
+                } else {
+                    updateLines(lines)
                 }
             }
         }
@@ -195,16 +202,32 @@ struct NoteDetailView: View {
             reloadWhenDone = true
             return
         }
+        // 開いている間に専用の表示へ切り替わるときは、行が移るのが分かるように動かす
+        let isOpen = blocks != nil
         blocks = loaded
         justToggled = [:]
-        lines = loaded.map { EditLine(stored: $0, editable: canEdit) }
-        groupsChecked = model.settings.groupCheckedToDos && CheckedGrouping.applies(lines.map(\.groupingItem))
+        updateLines(loaded.map { EditLine(stored: $0, editable: canEdit) }, animated: isOpen)
         // 一覧（current）は送信のあとに読み直すので、書いたばかりのタイトルは端末の保存データから読む
         titleDraft = loadedTitle ?? current.title
         pendingIDs = await model.pendingBlockIDs(pageID: pageID)
         if startsWriting, !didStartWriting {
             didStartWriting = true
             if lines.isEmpty, canEdit { appendLine() }
+        }
+    }
+
+    /// 本文の行を入れ替え、専用の表示にするかを決め直す。書いている間は呼ばない（行が飛ばないように）。
+    private func updateLines(_ newLines: [EditLine], animated: Bool = true) {
+        let items = newLines.map(\.groupingItem)
+        let checklist = CheckedGrouping.isChecklist(items)
+        let groups = model.settings.groupCheckedToDos && CheckedGrouping.applies(items)
+        let hidden = checklist ? Set(newLines.filter { $0.groupingItem == .blank }.map(\.id)) : []
+        let changes = checklist != isChecklist || groups != groupsChecked
+        withAnimation(animated && changes && !reduceMotion ? .easeInOut(duration: 0.25) : nil) {
+            lines = newLines
+            isChecklist = checklist
+            groupsChecked = groups
+            hiddenIDs = hidden
         }
     }
 
@@ -309,9 +332,10 @@ struct NoteDetailView: View {
 
     // MARK: - 本文
 
-    /// 「＋」の行を出すか：ToDoだけのノート（まとめている間は、書いている途中の行があっても出しておく）。
+    /// 「＋」の行を出すか：チェックリスト専用の表示のとき。書いている間は出したり消したりしない。
+    /// 新しいノートだけは、書きながらチェックリストになった時点で出す。
     private var showsAddItem: Bool {
-        canEdit && (groupsChecked || CheckedGrouping.isChecklist(lines.map(\.groupingItem)))
+        canEdit && (isChecklist || (startsWriting && CheckedGrouping.isChecklist(lines.map(\.groupingItem))))
     }
 
     /// 足した項目が入る位置（本文の行の並びで）。
@@ -344,7 +368,8 @@ struct NoteDetailView: View {
         let rows = CheckedGrouping.rows(
             ids: shown.map(\.id), checked: shown.map(\.isCheckedToDo),
             grouped: groupsChecked, expanded: isCheckedExpanded,
-            addAt: showsAddItem ? addPosition + (isAddingItem ? 1 : 0) : nil
+            addAt: showsAddItem ? addPosition + (isAddingItem ? 1 : 0) : nil,
+            hidden: hiddenIDs
         )
         // 1つの ForEach に並べる。上下のまとまりを別の ForEach に分けると、チェックで移るたびに
         // 入力欄が作り直されて、反応が遅れ、キーボードも閉じる
@@ -601,7 +626,7 @@ struct NoteDetailView: View {
 
     /// タイトルで改行したら、本文の最初の行へ（無ければ作る）。
     private func titleReturn() {
-        if let first = lines.first, first.draft != nil {
+        if let first = lines.first(where: { !hiddenIDs.contains($0.id) }), first.draft != nil {
             cursorRequest = .init(id: first.id, offset: 0)
             focusedID = first.id
         } else {
@@ -678,9 +703,9 @@ struct NoteDetailView: View {
             previousEditable = place.index == 0 || previous?.children.isEmpty == true ? previous?.draft : nil
         } else {
             // チェック済みを下にまとめているときは、見えている並び（同じまとまり）の1つ前
-            let previousIndex = groupsChecked
-                ? lines[..<place.index].lastIndex { $0.isCheckedToDo == line.isCheckedToDo }
-                : (place.index > 0 ? place.index - 1 : nil)
+            let previousIndex = lines[..<place.index].lastIndex {
+                !hiddenIDs.contains($0.id) && (!groupsChecked || $0.isCheckedToDo == line.isCheckedToDo)
+            }
             previous = previousIndex.map { lines[$0] }
             previousEditable = previous?.children.isEmpty == true ? previous?.draft : nil
         }
@@ -767,15 +792,17 @@ struct NoteDetailView: View {
         }
         if lines.line(blockID)?.draft != nil {
             lines.updateLine(blockID) { $0.draft?.checked = checked }
-            // 新しいノートはキーボードが出たまま使うので、ここでも決め直す
-            if model.settings.groupCheckedToDos, CheckedGrouping.applies(lines.map(\.groupingItem)) {
-                groupsChecked = true
-            }
-            if groupsChecked, checked, !isCheckedExpanded, let focusedID,
-               lines.outermost(containing: focusedID)?.id == blockID { self.focusedID = nil }
         } else {
             justToggled[blockID] = checked
+            lines.updateLine(blockID) { $0.storedChecked = checked }
         }
+        // 新しいノートはキーボードが出たまま使うので、ここでも決め直す
+        if model.settings.groupCheckedToDos, CheckedGrouping.applies(lines.map(\.groupingItem)) {
+            groupsChecked = true
+            isChecklist = true
+        }
+        if groupsChecked, checked, !isCheckedExpanded, let focusedID,
+           lines.outermost(containing: focusedID)?.id == blockID { self.focusedID = nil }
         // 端末に書き込み終わると pendingRevision が変わり、.task で本文を読み直す
         chain.enqueue { [model, pageID = pageID] in
             await model.toggleToDo(pageID: pageID, blockID: blockID, checked: checked)
@@ -795,16 +822,25 @@ struct EditLine: Identifiable, Equatable {
     /// 字下げした行も一緒に消えるので、字下げした行を持つ行は変えない。
     var canChangeKind: Bool { children.isEmpty }
 
-    /// チェック済みのToDo（書ける行だけ）
+    /// 書けないToDo（日付・太字・リンクなどを含む）のチェック。ToDoでなければ nil
+    var storedChecked: Bool?
+
+    /// チェック済みのToDo（書けない行も含む）
     var isCheckedToDo: Bool {
-        draft?.kind == .toDo && draft?.checked == true
+        groupingItem == .toDo(checked: true)
     }
 
     var groupingItem: CheckedGrouping.Item {
-        guard let draft else { return .other }
-        if draft.kind == .toDo { return .toDo(checked: draft.checked) }
-        if draft.kind == .paragraph, draft.text.isEmpty, children.isEmpty { return .emptyParagraph }
+        if let draft {
+            if draft.kind == .toDo { return .toDo(checked: draft.checked) }
+            return Self.isBlank(draft.text) && children.isEmpty ? .blank : .other
+        }
+        if let storedChecked { return .toDo(checked: storedChecked) }
         return .other
+    }
+
+    private static func isBlank(_ text: String) -> Bool {
+        text.allSatisfy(\.isWhitespace)
     }
 
     init(id: String, draft: EditableBlock) {
@@ -819,6 +855,7 @@ struct EditLine: Identifiable, Equatable {
         if BlockView.showsChildrenBelow(stored.block) {
             children = stored.children.map { EditLine(stored: $0, editable: editable) }
         }
+        if draft == nil, case let .toDo(toDo) = stored.block.content { storedChecked = toDo.checked }
     }
 
     /// 番号付きリストの番号を数えるための種類。
@@ -957,24 +994,25 @@ enum ToDoLayout {
 enum CheckedGrouping {
     enum Item: Equatable {
         case toDo(checked: Bool)
-        case emptyParagraph
+        /// 文字も子ブロックも無い行（段落・見出し・箇条書き・引用など）
+        case blank
         case other
     }
 
-    /// ToDoだけのページ（空の段落は数えない）で、チェック済みが1つ以上あるとき。
+    /// ToDoだけのページ（空の行は数えない）で、チェック済みが1つ以上あるとき。
     static func applies(_ items: [Item]) -> Bool {
         guard !items.contains(.other) else { return false }
         return items.contains(.toDo(checked: true))
     }
 
-    /// ToDoだけのノートか（空の段落は数えない）。
+    /// ToDoだけのノートか（空の行は数えない）。
     static func isChecklist(_ items: [Item]) -> Bool {
-        !items.contains(.other) && items.contains { $0 != .emptyParagraph }
+        !items.contains(.other) && items.contains { $0 != .blank }
     }
 
     /// 「＋」で足した項目が入る位置：未チェックの最後の項目の次（無ければ先頭）。まとめていないときは最後のToDoの次。
     static func addPosition(_ items: [Item], grouped: Bool) -> Int {
-        let last = items.lastIndex { grouped ? $0 == .toDo(checked: false) : $0 != .emptyParagraph && $0 != .other }
+        let last = items.lastIndex { grouped ? $0 == .toDo(checked: false) : $0 != .blank && $0 != .other }
         return last.map { $0 + 1 } ?? 0
     }
 
@@ -997,12 +1035,17 @@ enum CheckedGrouping {
     }
 
     /// まとめるときは、まだの行、「チェック済み n件」、チェック済みの行の順（折りたたんでいれば件数まで）。
-    /// - Parameter addAt: 「＋」を出す位置（`ids` の並びで、この位置より前のまだの行のすぐ下）。出さないなら nil
-    static func rows(ids: [String], checked: [Bool], grouped: Bool, expanded: Bool, addAt: Int? = nil) -> [Row] {
+    /// - Parameters:
+    ///   - addAt: 「＋」を出す位置（`ids` の並びで、この位置より前のまだの行のすぐ下）。出さないなら nil
+    ///   - hidden: 見せない行（専用の表示での空の行）
+    static func rows(
+        ids: [String], checked: [Bool], grouped: Bool, expanded: Bool,
+        addAt: Int? = nil, hidden: Set<String> = []
+    ) -> [Row] {
         let doneCount = checked.filter { $0 }.count
         let splits = grouped && doneCount > 0
         let line = { (index: Int) in Row.line(index: index, id: ids[index]) }
-        let open = ids.indices.filter { !splits || !checked[$0] }
+        let open = ids.indices.filter { !hidden.contains(ids[$0]) && (!splits || !checked[$0]) }
         var rows = open.map(line)
         if let addAt { rows.insert(.addItem, at: open.filter { $0 < addAt }.count) }
         guard splits else { return rows }

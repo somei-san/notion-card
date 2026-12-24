@@ -70,7 +70,7 @@ final class LineEditingTests: XCTestCase {
     }
 
     func testGroupCheckedOnlyOnChecklistPages() {
-        XCTAssertTrue(CheckedGrouping.applies([.toDo(checked: false), .toDo(checked: true), .emptyParagraph]))
+        XCTAssertTrue(CheckedGrouping.applies([.toDo(checked: false), .toDo(checked: true), .blank]))
         XCTAssertFalse(CheckedGrouping.applies([.toDo(checked: false), .toDo(checked: false)]), "チェック済みが無ければまとめない")
         XCTAssertFalse(CheckedGrouping.applies([.other, .toDo(checked: true)]), "ToDo以外の行があればまとめない")
         XCTAssertFalse(CheckedGrouping.applies([]))
@@ -109,14 +109,14 @@ final class LineEditingTests: XCTestCase {
         let open = CheckedGrouping.Item.toDo(checked: false)
         XCTAssertEqual(CheckedGrouping.addPosition([done, open, done], grouped: true), 2)
         XCTAssertEqual(CheckedGrouping.addPosition([done, done], grouped: true), 0, "未チェックが無ければ先頭")
-        XCTAssertEqual(CheckedGrouping.addPosition([open, open, .emptyParagraph], grouped: false), 2, "末尾の空の段落より前")
+        XCTAssertEqual(CheckedGrouping.addPosition([open, open, .blank], grouped: false), 2, "末尾の空の段落より前")
         XCTAssertEqual(CheckedGrouping.addPosition([open, done], grouped: false), 2, "まとめていないときは最後")
     }
 
     func testAddItemOnlyOnChecklists() {
-        XCTAssertTrue(CheckedGrouping.isChecklist([.toDo(checked: false), .emptyParagraph]))
+        XCTAssertTrue(CheckedGrouping.isChecklist([.toDo(checked: false), .blank]))
         XCTAssertFalse(CheckedGrouping.isChecklist([.toDo(checked: false), .other]))
-        XCTAssertFalse(CheckedGrouping.isChecklist([.emptyParagraph]))
+        XCTAssertFalse(CheckedGrouping.isChecklist([.blank]))
         XCTAssertFalse(CheckedGrouping.isChecklist([]))
     }
 
@@ -127,10 +127,42 @@ final class LineEditingTests: XCTestCase {
 
     func testGroupingItemOfLines() {
         XCTAssertEqual(EditLine(id: "a", draft: todo("卵", true)).groupingItem, .toDo(checked: true))
-        XCTAssertEqual(EditLine(id: "b", draft: p("")).groupingItem, .emptyParagraph)
+        XCTAssertEqual(EditLine(id: "b", draft: p("")).groupingItem, .blank)
         XCTAssertEqual(EditLine(id: "c", draft: p("メモ")).groupingItem, .other)
         XCTAssertTrue(EditLine(id: "d", draft: todo("卵", true)).isCheckedToDo)
         XCTAssertFalse(EditLine(id: "e", draft: todo("卵")).isCheckedToDo)
+    }
+
+    /// 空の行は種類によらず数えない。日付や太字の入ったToDoは、アプリで書けなくてもToDoと数える（issue #55）。
+    func testGroupingItemOfBlankAndDecoratedLines() throws {
+        XCTAssertEqual(EditLine(id: "a", draft: EditableBlock(kind: .bulletedListItem, text: "")).groupingItem, .blank)
+        XCTAssertEqual(EditLine(id: "b", draft: EditableBlock(kind: .heading2, text: " ")).groupingItem, .blank)
+        XCTAssertEqual(EditLine(id: "c", draft: todo("")).groupingItem, .toDo(checked: false))
+
+        var bold = EditLine(stored: try storedToDo(bold: true, checked: true), editable: true)
+        XCTAssertNil(bold.draft, "太字のToDoはアプリでは書けない")
+        XCTAssertEqual(bold.groupingItem, .toDo(checked: true))
+        XCTAssertTrue(bold.isCheckedToDo)
+        bold.storedChecked = false
+        XCTAssertFalse(bold.isCheckedToDo, "チェックを押したら、読み直す前から反映する")
+    }
+
+    private func storedToDo(bold: Bool, checked: Bool) throws -> StoredBlock {
+        let json = """
+        {"object":"block","id":"x","type":"to_do","has_children":false,"in_trash":false,
+         "created_time":"2026-12-24T11:00:00.000Z","last_edited_time":"2026-12-24T11:00:00.000Z",
+         "to_do":{"checked":\(checked),"color":"default","rich_text":[{"type":"text","plain_text":"卵","href":null,
+          "text":{"content":"卵","link":null},
+          "annotations":{"bold":\(bold),"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}}]}}
+        """
+        return StoredBlock(block: try Block.decode(json: Data(json.utf8)), children: [])
+    }
+
+    /// 専用の表示では、空の行を見せない。
+    func testHiddenRows() {
+        XCTAssertEqual(CheckedGrouping.rows(ids: ["空1", "a", "b", "空2"], checked: [false, false, true, false],
+                                            grouped: true, expanded: true, addAt: 2, hidden: ["空1", "空2"]),
+                       [.line(index: 1, id: "a"), .addItem, .checkedHeader(count: 1), .line(index: 2, id: "b")])
     }
 
     // MARK: - 字下げした行（issue #44）
