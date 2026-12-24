@@ -1,4 +1,5 @@
 import NoteStore
+import NotionKit
 import XCTest
 @testable import NotionCard
 
@@ -69,7 +70,7 @@ final class LineEditingTests: XCTestCase {
     }
 
     func testGroupCheckedOnlyOnChecklistPages() {
-        XCTAssertTrue(CheckedGrouping.applies([.toDo(checked: false), .toDo(checked: true), .emptyParagraph]))
+        XCTAssertTrue(CheckedGrouping.applies([.toDo(checked: false), .toDo(checked: true), .blank]))
         XCTAssertFalse(CheckedGrouping.applies([.toDo(checked: false), .toDo(checked: false)]), "チェック済みが無ければまとめない")
         XCTAssertFalse(CheckedGrouping.applies([.other, .toDo(checked: true)]), "ToDo以外の行があればまとめない")
         XCTAssertFalse(CheckedGrouping.applies([]))
@@ -108,14 +109,14 @@ final class LineEditingTests: XCTestCase {
         let open = CheckedGrouping.Item.toDo(checked: false)
         XCTAssertEqual(CheckedGrouping.addPosition([done, open, done], grouped: true), 2)
         XCTAssertEqual(CheckedGrouping.addPosition([done, done], grouped: true), 0, "未チェックが無ければ先頭")
-        XCTAssertEqual(CheckedGrouping.addPosition([open, open, .emptyParagraph], grouped: false), 2, "末尾の空の段落より前")
+        XCTAssertEqual(CheckedGrouping.addPosition([open, open, .blank], grouped: false), 2, "末尾の空の段落より前")
         XCTAssertEqual(CheckedGrouping.addPosition([open, done], grouped: false), 2, "まとめていないときは最後")
     }
 
     func testAddItemOnlyOnChecklists() {
-        XCTAssertTrue(CheckedGrouping.isChecklist([.toDo(checked: false), .emptyParagraph]))
+        XCTAssertTrue(CheckedGrouping.isChecklist([.toDo(checked: false), .blank]))
         XCTAssertFalse(CheckedGrouping.isChecklist([.toDo(checked: false), .other]))
-        XCTAssertFalse(CheckedGrouping.isChecklist([.emptyParagraph]))
+        XCTAssertFalse(CheckedGrouping.isChecklist([.blank]))
         XCTAssertFalse(CheckedGrouping.isChecklist([]))
     }
 
@@ -126,10 +127,95 @@ final class LineEditingTests: XCTestCase {
 
     func testGroupingItemOfLines() {
         XCTAssertEqual(EditLine(id: "a", draft: todo("卵", true)).groupingItem, .toDo(checked: true))
-        XCTAssertEqual(EditLine(id: "b", draft: p("")).groupingItem, .emptyParagraph)
+        XCTAssertEqual(EditLine(id: "b", draft: p("")).groupingItem, .blank)
         XCTAssertEqual(EditLine(id: "c", draft: p("メモ")).groupingItem, .other)
         XCTAssertTrue(EditLine(id: "d", draft: todo("卵", true)).isCheckedToDo)
         XCTAssertFalse(EditLine(id: "e", draft: todo("卵")).isCheckedToDo)
+    }
+
+    /// 空の行は種類によらず数えない。日付や太字の入ったToDoは、アプリで書けなくてもToDoと数える（issue #55）。
+    func testGroupingItemOfBlankAndDecoratedLines() throws {
+        XCTAssertEqual(EditLine(id: "a", draft: EditableBlock(kind: .bulletedListItem, text: "")).groupingItem, .blank)
+        XCTAssertEqual(EditLine(id: "b", draft: EditableBlock(kind: .heading2, text: " ")).groupingItem, .blank)
+        XCTAssertEqual(EditLine(id: "c", draft: todo("")).groupingItem, .toDo(checked: false))
+
+        var bold = EditLine(stored: try storedToDo(bold: true, checked: true), editable: true)
+        XCTAssertNil(bold.draft, "太字のToDoはアプリでは書けない")
+        XCTAssertEqual(bold.groupingItem, .toDo(checked: true))
+        XCTAssertTrue(bold.isCheckedToDo)
+        bold.storedChecked = false
+        XCTAssertFalse(bold.isCheckedToDo, "チェックを押したら、読み直す前から反映する")
+    }
+
+    private func storedToDo(bold: Bool, checked: Bool) throws -> StoredBlock {
+        let json = """
+        {"object":"block","id":"x","type":"to_do","has_children":false,"in_trash":false,
+         "created_time":"2026-12-24T11:00:00.000Z","last_edited_time":"2026-12-24T11:00:00.000Z",
+         "to_do":{"checked":\(checked),"color":"default","rich_text":[{"type":"text","plain_text":"卵","href":null,
+          "text":{"content":"卵","link":null},
+          "annotations":{"bold":\(bold),"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}}]}}
+        """
+        return StoredBlock(block: try Block.decode(json: Data(json.utf8)), children: [])
+    }
+
+    /// 専用の表示では、空の行を見せない。
+    func testHiddenRows() {
+        XCTAssertEqual(CheckedGrouping.rows(ids: ["空1", "a", "b", "空2"], checked: [false, false, true, false],
+                                            grouped: true, expanded: true, addAt: 2, hidden: ["空1", "空2"]),
+                       [.line(index: 1, id: "a"), .addItem, .checkedHeader(count: 1), .line(index: 2, id: "b")])
+    }
+
+    // MARK: - 字下げした行（issue #44）
+
+    private func stored(_ id: String, _ type: String, _ children: [StoredBlock] = []) throws -> StoredBlock {
+        let checked = type == "to_do" ? #""checked":true,"# : ""
+        let json = #"{"id":"\#(id)","type":"\#(type)","has_children":\#(!children.isEmpty),"last_edited_time":"2026-12-01T00:00:00.000Z","\#(type)":{\#(checked)"rich_text":[],"color":"default"}}"#
+        return StoredBlock(block: try Block.decode(json: Data(json.utf8)), children: children)
+    }
+
+    /// a（b（c）、d）、e の並び。
+    private func nestedLines() throws -> [EditLine] {
+        [
+            EditLine(stored: try stored("a", "bulleted_list_item", [
+                stored("b", "paragraph", [stored("c", "to_do")]), stored("d", "to_do"),
+            ]), editable: true),
+            EditLine(stored: try stored("e", "to_do"), editable: true),
+        ]
+    }
+
+    func testNestedLinesAreEditable() throws {
+        let lines = try nestedLines()
+        XCTAssertEqual(lines.line("c")?.draft?.kind, .toDo)
+        XCTAssertEqual(lines.place(of: "d"), .init(parentID: "a", index: 1))
+        XCTAssertEqual(lines.place(of: "e"), .init(parentID: nil, index: 1))
+        XCTAssertNil(lines.place(of: "x"))
+        XCTAssertEqual(lines.outermost(containing: "c")?.id, "a")
+        XCTAssertEqual(lines.toDoCount.total, 3)
+        XCTAssertEqual(lines.toDoCount.done, 3)
+        XCTAssertEqual(lines.line("a")?.canChangeKind, false, "字下げした行ごと消えるので、親の種類は変えない")
+        XCTAssertEqual(lines.line("c")?.canChangeKind, true)
+    }
+
+    func testNestedLinesKeepIndentWhenAddedAndRemoved() throws {
+        var lines = try nestedLines()
+        lines.insertLine(EditLine(id: "new", draft: p("追加")), after: "b")
+        XCTAssertEqual(lines.line("a")?.children.map(\.id), ["b", "new", "d"], "同じ字下げで足す")
+        lines.updateLine("c") { $0.draft?.text = "書いた" }
+        XCTAssertEqual(lines.line("c")?.draft?.text, "書いた")
+        lines.removeLine("new")
+        lines.removeLine("c")
+        XCTAssertEqual(lines.line("a")?.children.map(\.id), ["b", "d"])
+        XCTAssertEqual(lines.line("b")?.children, [])
+        lines.insertLine(EditLine(id: "top", draft: p("")), after: "a")
+        lines.insertLine(EditLine(id: "first", draft: p("")), after: nil)
+        XCTAssertEqual(lines.map(\.id), ["first", "a", "top", "e"])
+    }
+
+    /// トグルの中身は、トグルを開いたときに今までどおり出す（読むだけ）。
+    func testToggleContentsStayInsideToggle() throws {
+        let line = EditLine(stored: try stored("t", "toggle", [stored("i", "to_do")]), editable: true)
+        XCTAssertTrue(line.children.isEmpty)
+        XCTAssertEqual([line].toDoCount.total, 1)
     }
 
     func testNumberingFromKinds() {

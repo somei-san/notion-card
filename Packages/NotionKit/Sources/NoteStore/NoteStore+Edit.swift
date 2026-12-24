@@ -119,7 +119,7 @@ extension NoteStore {
     }
 
     /// ブロックを足す。仮のIDを返す。
-    /// - Parameter afterBlockID: このブロックの後ろに足す。nil ならページの先頭。
+    /// - Parameter afterBlockID: このブロックの後ろに、同じ字下げで足す。nil ならページの先頭。
     /// - Parameter id: 画面で先に振った仮のID（`NoteStore.newLocalID()`）。nil ならここで振る。
     @discardableResult
     public func insertBlock(
@@ -132,10 +132,12 @@ extension NoteStore {
         let blockID = id ?? PendingEdit.newLocalID()
         let pageID = try resolvedID(rawPageID)
         let afterBlockID = try rawAfterBlockID.map(resolvedID)
+        let parentID = try afterBlockID.flatMap { try self.parentID(pageID: pageID, of: $0) } ?? pageID
         try db.transaction {
-            try insertLocalBlock(pageID: pageID, parentID: pageID, after: afterBlockID, id: blockID,
+            try insertLocalBlock(pageID: pageID, parentID: parentID, after: afterBlockID, id: blockID,
                                  json: try block.storedJSON(id: blockID, editedAt: now))
-            try enqueue(.insertBlock(.init(blockID: blockID, pageID: pageID, afterBlockID: afterBlockID, block: block)))
+            try enqueue(.insertBlock(.init(blockID: blockID, pageID: pageID, afterBlockID: afterBlockID, block: block,
+                                        parentID: parentID == pageID ? nil : parentID)))
             try touch(pageID: pageID, at: now)
         }
         try recomputeSummary(pageID: pageID)
@@ -143,6 +145,7 @@ extension NoteStore {
     }
 
     /// ブロックの文字・種類・チェックを書き換える。書けないブロックなら何もしない。
+    /// 子ブロックのあるブロックの種類は変えない（Notionでは古いブロックを消すことになり、子ごと消えるため）。
     public func updateBlock(pageID rawPageID: String, blockID rawBlockID: String, to block: EditableBlock, at now: Date = Date()) throws {
         let pageID = try resolvedID(rawPageID)
         let blockID = try resolvedID(rawBlockID)
@@ -150,6 +153,7 @@ extension NoteStore {
               let current = (try? Block.decode(json: json)).flatMap(EditableBlock.init)
         else { return }
         guard current != block else { return }
+        if current.kind != block.kind, try hasChildren(pageID: pageID, blockID: blockID) { return }
         // チェックだけが送信待ちなら、その「変える前」を引き継いで1件にまとめる
         let before = try pendingCheckBefore(blockID: blockID) ?? current
         try db.transaction {
@@ -371,6 +375,19 @@ extension NoteStore {
             try replaceQueuedID(localID, with: page.id)
             try addAlias(localID, page.id)
         }
+    }
+
+    /// 端末の本文での親（ページのすぐ下ならページのID）。ブロックが無ければ nil。
+    func parentID(pageID: String, of blockID: String) throws -> String? {
+        let statement = try db.prepare("SELECT parent_id FROM blocks WHERE page_id = ? AND id = ?")
+        try statement.bind(.text(pageID), .text(blockID))
+        return try statement.step() ? statement.text(0) : nil
+    }
+
+    private func hasChildren(pageID: String, blockID: String) throws -> Bool {
+        let statement = try db.prepare("SELECT 1 FROM blocks WHERE page_id = ? AND parent_id = ? LIMIT 1")
+        try statement.bind(.text(pageID), .text(blockID))
+        return try statement.step()
     }
 
     /// 端末の本文で、あるブロックより前にある兄弟ブロック（近い順）。足す位置の代わりを探すのに使う。

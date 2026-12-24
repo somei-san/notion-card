@@ -177,13 +177,16 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             }
             let position = json?["position"] as? [String: Any]
             let afterID = (position?["after_block"] as? [String: Any])?["id"] as? String
-            lock.withLock {
-                var blocks = _bodies[parentID] ?? []
+            func insert(into blocks: inout [FakeBlock]) {
                 var index = 0
                 if position?["type"] as? String == "end" || position == nil { index = blocks.count }
                 if let afterID, let found = blocks.firstIndex(where: { $0.id == afterID }) { index = found + 1 }
                 blocks.insert(contentsOf: children, at: index)
-                _bodies[parentID] = blocks
+            }
+            if findBlock(parentID) != nil {
+                updateBlock(parentID) { insert(into: &$0.children) }
+            } else {
+                lock.withLock { insert(into: &_bodies[parentID, default: []]) }
             }
             body = ["object": "list", "results": children.map(blockJSON), "next_cursor": NSNull(), "has_more": false]
         } else if method == "DELETE", path.hasPrefix("/v1/blocks/") {

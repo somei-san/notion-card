@@ -132,9 +132,21 @@ public struct EditSender: Sendable {
     }
 
     private func insertBlock(_ insert: PendingEdit.InsertBlock, seq: Int) async throws {
+        if let parentID = insert.parentID, try await !isAlive(blockID: parentID) {
+            // 字下げの親が消えている：足す場所が無いので送らず、自分の文章を残して全文を取り直す
+            try await deferIfEditing(pageID: insert.pageID)
+            try await store.removePendingEdit(seq: seq)
+            if !NoteStore.isBlank(insert.block.text) {
+                try await store.keep(pageID: insert.pageID, label: Self.label(insert.block.kind, "足した"),
+                                     mine: insert.block.text, notion: "（Notionで消されていました）", at: now())
+                try await store.setNotice(pageID: insert.pageID, message: Self.notionWinsNotice)
+            }
+            try await store.markNeedsRefetch(pageID: insert.pageID)
+            return
+        }
         let anchor = try await anchorForInsert(insert)
         let added = try await client.appendBlocksRaw(
-            parentID: insert.pageID, children: [insert.block.newBlockBody], after: anchor
+            parentID: insert.parentID ?? insert.pageID, children: [insert.block.newBlockBody], after: anchor
         )
         guard let block = added.first else { throw NotionError.decoding("足したブロックが返りません") }
         try await store.removePendingEdit(seq: seq)
@@ -142,7 +154,7 @@ public struct EditSender: Sendable {
     }
 
     /// 足す位置。「この後ろ」のブロックがNotionで消えていたら、端末で1つ前にあり、Notionにも残っているブロックの後ろ。
-    /// 無ければページの先頭（nil）。
+    /// 無ければページ（字下げした行なら親）の先頭（nil）。
     private func anchorForInsert(_ insert: PendingEdit.InsertBlock) async throws -> String? {
         guard let after = insert.afterBlockID else { return nil }
         if try await isAlive(blockID: after) { return after }
@@ -170,7 +182,9 @@ public struct EditSender: Sendable {
             // Notionでも同じ内容にしていた
             try await store.removePendingEdit(seq: seq)
             try await store.replaceLocalBlock(pageID: update.pageID, blockID: update.blockID, json: remote.json)
-        } else if remoteState == update.before {
+        } else if remoteState == update.before,
+                  // 種類を変えると古いブロックを消すことになる。Notionで子ブロックが足されていたら、変えずにNotionを優先する
+                  remote.block.type == update.after.kind.rawValue || !remote.block.hasChildren {
             // 送れてから列を外す（通信に失敗しても、書いたものが送信待ちに残るように）
             if remote.block.type == update.after.kind.rawValue {
                 let updated = try await client.updateBlockRaw(id: update.blockID, body: update.after.updateBody)
@@ -178,8 +192,9 @@ public struct EditSender: Sendable {
                 try await store.replaceLocalBlock(pageID: update.pageID, blockID: update.blockID, json: updated.json)
             } else {
                 // Notion APIはブロックの種類を変えられないので、新しい種類のブロックを後ろに足して古い方を消す
+                let parentID = try await store.parentID(pageID: update.pageID, of: update.blockID) ?? update.pageID
                 let added = try await client.appendBlocksRaw(
-                    parentID: update.pageID, children: [update.after.newBlockBody], after: update.blockID
+                    parentID: parentID, children: [update.after.newBlockBody], after: update.blockID
                 )
                 guard let block = added.first else { throw NotionError.decoding("足したブロックが返りません") }
                 try await store.finishKindChange(update, seq: seq, json: block.json, newID: block.block.id)
@@ -201,11 +216,11 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
             return
         }
-        if EditableBlock(remote.block) == delete.before {
+        if EditableBlock(remote.block) == delete.before, !remote.block.hasChildren {
             try await client.deleteBlock(id: delete.blockID)
             try await store.removePendingEdit(seq: seq)
         } else {
-            // Notionで書き足したものを消さないため、消さない。端末には全文を取り直して戻す
+            // Notionで書き足したもの（子ブロックも）を消さないため、消さない。端末には全文を取り直して戻す
             try await deferIfEditing(pageID: delete.pageID)
             try await store.removePendingEdit(seq: seq)
             try await store.keep(pageID: delete.pageID, label: Self.label(delete.before.kind, "消した"),
