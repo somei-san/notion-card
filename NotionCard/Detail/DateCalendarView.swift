@@ -149,8 +149,10 @@ struct DateCalendarView: View {
             Button("クリア", role: .destructive, action: onClear)
                 .font(.system(size: 15))
                 .foregroundStyle(.red)
+                .fixedSize()
                 .padding(.horizontal, 8)
                 .frame(height: 44)
+                .contentShape(Rectangle())
                 .accessibilityHint("この日付を文章から消します")
             Spacer()
             if let hour = moment?.hour, let minute = moment?.minute {
@@ -165,6 +167,8 @@ struct DateCalendarView: View {
             .font(.system(size: 15))
             .fixedSize()
         }
+        // iOS 26 が足す丸い下地で幅が足りなくなり、「クリア」がつぶれるのを防ぐ
+        .buttonStyle(.plain)
         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     }
 
