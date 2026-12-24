@@ -94,6 +94,29 @@ final class EditSenderTests: XCTestCase {
         XCTAssertNil(EditableBlock(decorated), "装飾のある行は今は読むだけ（issue #18）")
     }
 
+    func testLineWithDateIsEditableAndKeepsDateWhenSent() async throws {
+        let date = DateMention(start: "2026-12-25", end: "2026-12-26")
+        notion.updateBlock("x1") { $0.text = date.token + " まで" }
+        let raw = try JSONSerialization.data(withJSONObject: [
+            "object": "block", "id": "x1", "type": "paragraph", "has_children": false,
+            "last_edited_time": "2026-12-01T00:00:00.000Z",
+            "paragraph": ["rich_text": FakeNotion.richText(date.token + " まで")],
+        ] as [String: Any])
+        let before = try XCTUnwrap(EditableBlock(Block.decode(json: raw)))
+        XCTAssertEqual(before.text, date.token + " まで")
+        XCTAssertEqual(before.plainText, "2026-12-25 → 2026-12-26 まで")
+        try await store.replaceLocalBlock(pageID: "p1", blockID: "x1", json: raw)
+
+        try await store.updateBlock(pageID: "p1", blockID: "x1", to: EditableBlock(kind: .paragraph, text: date.token + " までに返す"))
+        let local = try await localTexts()
+        XCTAssertEqual(local.last, "2026-12-25 → 2026-12-26 までに返す")
+        try await sender.flush()
+
+        XCTAssertEqual(notion.body(of: "p1").last?.text, date.token + " までに返す", "終わりの日も残る")
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
     // MARK: - 送る
 
     func testSendsEditsInOrder() async throws {
