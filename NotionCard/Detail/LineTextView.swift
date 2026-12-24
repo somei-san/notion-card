@@ -77,6 +77,7 @@ struct LineTextView: UIViewRepresentable {
 
     func updateUIView(_ view: LineUITextView, context: Context) {
         context.coordinator.parent = self
+        view.lineID = id
         context.coordinator.isDark = context.environment.colorScheme == .dark
         context.coordinator.openURL = context.environment.openURL
         let attributes = textAttributes
@@ -448,6 +449,8 @@ struct LineTextView: UIViewRepresentable {
             // ほかの行へ移ったときは、そちらが focusedID を書き換える
             DispatchQueue.main.async { [parent] in
                 guard !textView.isFirstResponder else { return }
+                // 行の種類が変わると、同じ行の入力欄が作り直される。新しい欄で書き続けているなら、キーボードを閉じない
+                if LineUITextView.focused?.lineID == parent.id { return }
                 if parent.focusedID == parent.id { parent.focusedID = nil }
                 parent.onEndEditing?()
             }
@@ -559,6 +562,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     private lazy var linkPress = UILongPressGestureRecognizer(target: self, action: #selector(linkPressed))
     private var calendarHost: UIHostingController<AnyView>?
     var onBackspaceAtStart: (() -> Void)?
+    /// どの行の入力欄か
+    var lineID: String?
+    /// いま書いている入力欄
+    static var focused: LineUITextView? { lastFocused.flatMap { $0.isFirstResponder ? $0 : nil } }
+    private static weak var lastFocused: LineUITextView?
     /// キーボードが出る直前
     var onWillFocus: (() -> Void)?
     let placeholderLabel = UILabel()
@@ -770,7 +778,9 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     @discardableResult
     override func becomeFirstResponder() -> Bool {
         if !isFirstResponder { onWillFocus?() }
-        return super.becomeFirstResponder()
+        let isFocused = super.becomeFirstResponder()
+        if isFocused { Self.lastFocused = self }
+        return isFocused
     }
 
     override func deleteBackward() {
