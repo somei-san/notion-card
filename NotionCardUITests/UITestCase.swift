@@ -11,14 +11,25 @@ class UITestCase: XCTestCase {
     private let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("ui-\(UUID().uuidString)", isDirectory: true)
 
-    override func setUp() async throws {
+    // async にすると、落ちて途中でやめるときにテストのプロセスごと止まり、やり直しも効かなくなる
+    override func setUpWithError() throws {
         continueAfterFailure = false
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    override func tearDown() async throws {
-        app.terminate()
+    override func tearDown() {
+        if let run = testRun, run.failureCount > 0 { Self.saveFailedScreen(name) }
         try? FileManager.default.removeItem(at: directory)
+    }
+
+    /// 落ちたときの画面を、CIの成果物に残す。
+    private nonisolated static func saveFailedScreen(_ testName: String) {
+        guard let output = ProcessInfo.processInfo.environment["SNAPSHOT_OUTPUT"] else { return }
+        let folder = URL(fileURLWithPath: output, isDirectory: true)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let test = testName.filter { $0.isLetter || $0.isNumber }
+        let image = MainActor.assumeIsolated { SnapshotImage(XCUIScreen.main.screenshot().image)?.pngData() }
+        try? image?.write(to: folder.appendingPathComponent("failed-\(test).png"))
     }
 
     enum Start {
@@ -134,6 +145,14 @@ class UITestCase: XCTestCase {
         XCTAssertTrue(!element.exists || element.waitForNonExistence(timeout: timeout), "消えない：\(element)", file: file, line: line)
     }
 
+    /// 中身がこうなるまで待つ。画面が開いた直後は、まだ空のことがある。
+    func waitForValue(_ element: XCUIElement, _ value: String, file: StaticString = #filePath, line: UInt = #line) {
+        wait(element, file: file, line: line)
+        let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
+        let result = XCTWaiter.wait(for: [matches], timeout: 15)
+        XCTAssertEqual(result, .completed, "「\(value)」にならない：\(element.value ?? "")", file: file, line: line)
+    }
+
     func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         wait(element, file: file, line: line)
         element.tap()
@@ -157,8 +176,7 @@ class UITestCase: XCTestCase {
 
     func openNote(_ title: String) {
         tap(card(title))
-        wait(titleField)
-        XCTAssertEqual(titleField.value as? String, title)
+        waitForValue(titleField, title)
     }
 
     func goBack() {

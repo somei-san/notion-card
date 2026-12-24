@@ -144,18 +144,28 @@ jobs:
             [ -f "$LOG" ] || continue
             echo "== $name"
             grep -E "^[^ ]+: error:|^error:|' (passed|failed) \([0-9]{2,}|' failed|Test Suite '.*\.xctest' (passed|failed)|Executed [0-9]+ tests|\*\* (TEST|BUILD)" "$LOG" || true
-            echo "::group::$name のログの最後の150行"
-            tail -n 150 "$LOG"
+            echo "::group::$name のログの最後"
+            tail -n $([ "$name" = ui ] && echo 4000 || echo 150) "$LOG"
             echo "::endgroup::"
           done
           if ls "$RUNNER_TEMP"/snapshots/*.png >/dev/null 2>&1; then
             {
               echo '### 基準の画像と違う画面'
-              ls "$RUNNER_TEMP/snapshots" | grep -v '\.diff\.png$' | sed 's/^/- /'
+              ls "$RUNNER_TEMP/snapshots" | grep -Ev '\.diff\.png$|^failed-' | sed 's/^/- /'
               echo
               echo '画像は成果物の `snapshots` にあります。意図した変更なら `scripts/accept-snapshots.sh '"$GITHUB_RUN_ID"'` で基準の画像を入れ替えます。'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+      # scripts/accept-snapshots.sh はここから取り出す。成果物の置き場所につながらない環境（クラウドのエージェント）でも使えるように
+      - name: 違った画面の画像をログにも書く
+        if: ${{ failure() }}
+        run: |
+          cd "$RUNNER_TEMP/snapshots" 2>/dev/null || exit 0
+          echo "::group::画像"
+          echo "SNAPSHOTS_BEGIN"
+          tar cz -- *.png | base64 -b 4000
+          echo "SNAPSHOTS_END"
+          echo "::endgroup::"
       - name: 違った画面の画像を残す
         if: ${{ failure() }}
         uses: actions/upload-artifact@v7

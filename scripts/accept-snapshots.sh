@@ -13,13 +13,16 @@ target="$(cd "$(dirname "$0")/.." && pwd)/NotionCardUITests/__Snapshots__"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-id=$(gh api "repos/$repo/actions/runs/$run/artifacts" -q '[.artifacts[] | select(.name == "snapshots")] | last | .id // empty')
-if [ -z "$id" ]; then
+# 画像は、落ちたジョブのログに固めて書いてある（.github/workflows/ci.yml）
+job=$(gh api "repos/$repo/actions/runs/$run/jobs?per_page=100" -q '[.jobs[] | select(.name | startswith("アプリ"))][0].id // empty')
+gh api "repos/$repo/actions/jobs/${job:?アプリのジョブがありません}/logs" | tr -d '\r' | sed 's/^[^ ]* //' \
+  | sed -n '/^SNAPSHOTS_BEGIN$/,/^SNAPSHOTS_END$/p' | sed '1d;$d' > "$work/images.b64"
+if [ ! -s "$work/images.b64" ]; then
   echo "この実行には、画面の画像がありません（画像の違いで落ちた実行だけに付きます）" >&2
   exit 1
 fi
-gh api "repos/$repo/actions/artifacts/$id/zip" > "$work/snapshots.zip"
-unzip -q "$work/snapshots.zip" -d "$work/images"
+mkdir "$work/images"
+base64 --decode < "$work/images.b64" | tar xz -C "$work/images"
 mkdir -p "$target"
-find "$work/images" -name '*.png' ! -name '*.diff.png' -exec cp {} "$target/" \;
+find "$work/images" -name '*.png' ! -name '*.diff.png' ! -name 'failed-*' -exec cp {} "$target/" \;
 git -C "$target" status --short .

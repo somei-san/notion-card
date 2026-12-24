@@ -68,8 +68,7 @@ final class MoreFlowTests: UITestCase {
 
         tap(app.buttons["タグ：買い物"])
         let row = app.buttons["#買い物"]
-        wait(row)
-        XCTAssertEqual(row.value as? String, "付いている")
+        waitForValue(row, "付いている")
         row.tap()
         goBack()
         wait(app.buttons["タグ：なし"])
@@ -104,8 +103,7 @@ final class MoreFlowTests: UITestCase {
         tap(field)
         field.typeText("にんじん")
         tap(button(containing: "基本のカレー"))
-        wait(titleField)
-        XCTAssertEqual(titleField.value as? String, "基本のカレー")
+        waitForValue(titleField, "基本のカレー")
     }
 
     /// データベースを切り替える → 起動し直しても同じデータベース

@@ -53,18 +53,16 @@ final class CoreFlowTests: UITestCase {
         launch()
         openNote("週末の買い物")
         let milk = app.buttons["牛乳"]
-        wait(milk)
-        XCTAssertEqual(milk.value as? String, "未完了")
+        waitForValue(milk, "未完了")
         milk.tap()
         wait(app.buttons["チェック済み 2件"])
-        XCTAssertEqual(milk.value as? String, "完了")
+        waitForValue(milk, "完了")
         waitForNotion("牛乳のチェック") {
             notionLines(of: "shopping").first { $0.id == "milk" }?.checked == true
         }
 
         backToList()
         openNote("週末の買い物")
-        wait(milk)
-        XCTAssertEqual(milk.value as? String, "完了")
+        waitForValue(milk, "完了")
     }
 }
