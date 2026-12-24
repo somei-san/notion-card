@@ -42,6 +42,9 @@ enum Palette {
     /// 全文の背景
     static let page = Color(light: 0xFFFFFF, dark: 0x121212)
 
+    /// 検索で見つかった言葉の下地
+    static let searchMatch = Color(light: 0xFFE9A8, dark: 0x5A4A12)
+
     // 同期の知らせ（issue #25、モック「同期の見せ方（案）」）
     /// 同期できないときの薄い1行
     static let quiet = Color(light: 0x6B6B6B, dark: 0x8C8C8C)

@@ -40,6 +40,7 @@ final class SettingsTests: XCTestCase {
         object["noteOrder"] = nil
         object["manualOrder"] = nil
         object["cardLayout"] = nil
+        object["recentSearches"] = nil
         let old = try JSONDecoder().decode(RegisteredDatabase.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertEqual(old, RegisteredDatabase(dataSource: try dataSource()))
 

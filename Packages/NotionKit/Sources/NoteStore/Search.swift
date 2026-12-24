@@ -6,6 +6,11 @@ public struct SearchResult: Identifiable, Hashable, Sendable {
     public let note: NoteSummary
     /// 本文の中で見つかった行（タイトルだけに見つかったときは nil）。
     public let snippet: String?
+
+    public init(note: NoteSummary, snippet: String?) {
+        self.note = note
+        self.snippet = snippet
+    }
 }
 
 /// 検索語の扱い。

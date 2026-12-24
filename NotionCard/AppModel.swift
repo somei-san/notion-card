@@ -392,6 +392,21 @@ final class AppModel {
         (try? await noteStore.search(dataSourceID: dataSourceID, query: query)) ?? []
     }
 
+    /// 最近の検索に足す。DBごとに、この端末だけに持つ。
+    func rememberSearch(_ query: String, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        let updated = SearchLogic.remembering(query, in: settings.databases[index].recentSearches)
+        guard updated != settings.databases[index].recentSearches else { return }
+        settings.databases[index].recentSearches = updated
+        try settingsStore.save(settings)
+    }
+
+    func clearRecentSearches(for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].recentSearches = []
+        try settingsStore.save(settings)
+    }
+
     // MARK: - バックグラウンド更新（仕様4.8）
 
     /// iOSに次のバックグラウンド更新を頼む（実行時刻は保証されない）。

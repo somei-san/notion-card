@@ -42,6 +42,8 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     var manualOrder: [String] = []
     /// カードの見せ方（issue #43）。
     var cardLayout: CardLayout = .grid
+    /// 最近の検索（issue #42）。新しい順。
+    var recentSearches: [String] = []
 
     init(dataSource: DataSource) {
         dataSourceID = dataSource.id
@@ -66,6 +68,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         noteOrder = (try? container.decodeIfPresent(NoteOrder.self, forKey: .noteOrder)) ?? .edited
         manualOrder = try container.decodeIfPresent([String].self, forKey: .manualOrder) ?? []
         cardLayout = (try? container.decodeIfPresent(CardLayout.self, forKey: .cardLayout)) ?? .grid
+        recentSearches = try container.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
     }
 
     /// タグを選んだことを覚える（「最近選んだ順」に使う）。
