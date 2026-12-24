@@ -6,8 +6,8 @@ import SwiftUI
 struct NoteCardView: View {
     let note: NoteSummary
     let tagPropertyID: String?
-    /// 送信待ちの編集がある（docs/editing.md 2.4）
-    var isPending = false
+    /// Notionへ送れていない変更がある（docs/editing.md 2.4）
+    var isUnsent = false
     /// Notionの内容に合わせた（競合。issue #25）
     var isMerged = false
 
@@ -52,9 +52,11 @@ struct NoteCardView: View {
 
             HStack(spacing: 6) {
                 Text(NoteListLogic.dateLabel(note.lastEditedTime))
-                if isPending {
-                    Label("送信待ち", systemImage: "clock")
-                        .labelStyle(.titleAndIcon)
+                if isUnsent {
+                    // 全文の日付の右と同じアイコン
+                    Image(systemName: "icloud.slash")
+                        .font(.system(size: 12))
+                        .accessibilityLabel("まだNotionへ送れていません")
                 }
             }
             .font(.system(size: 11))
