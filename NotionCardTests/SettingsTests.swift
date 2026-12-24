@@ -32,17 +32,24 @@ final class SettingsTests: XCTestCase {
     }
 
     func testDatabaseSavedByOlderVersionStillLoads() throws {
-        // tagOrder と recentTags が無かったころのファイル、知らない並び順のファイル
+        // 並び順や表示の項目が無かったころのファイル、知らない並び順のファイル
         let base = String(decoding: try JSONEncoder().encode(RegisteredDatabase(dataSource: try dataSource())), as: UTF8.self)
         var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(base.utf8)) as? [String: Any])
         object["tagOrder"] = nil
         object["recentTags"] = nil
+        object["noteOrder"] = nil
+        object["manualOrder"] = nil
+        object["cardLayout"] = nil
         let old = try JSONDecoder().decode(RegisteredDatabase.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertEqual(old, RegisteredDatabase(dataSource: try dataSource()))
 
         object["tagOrder"] = "未来の並び順"
+        object["noteOrder"] = "未来の並び順"
+        object["cardLayout"] = "未来の表示"
         let future = try JSONDecoder().decode(RegisteredDatabase.self, from: JSONSerialization.data(withJSONObject: object))
         XCTAssertEqual(future.tagOrder, .property)
+        XCTAssertEqual(future.noteOrder, .edited)
+        XCTAssertEqual(future.cardLayout, .grid)
     }
 
     func testRecentTagsAreNewestFirstWithoutDuplicates() throws {

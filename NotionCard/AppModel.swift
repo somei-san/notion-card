@@ -250,6 +250,50 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    /// カードの並び順（issue #39）。初めて「自分で並べた順」にしたときは、今の並びから始める。
+    func setNoteOrder(_ order: NoteOrder, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        let database = settings.databases[index]
+        if order == .manual, database.manualOrder.isEmpty, dataSourceID == notesLoadedFor {
+            settings.databases[index].manualOrder = database.noteOrder.sorted(notes, manualOrder: []).map(\.id)
+        }
+        settings.databases[index].noteOrder = order
+        try settingsStore.save(settings)
+    }
+
+    /// 自分で並べた結果を覚える。`ids` は並べ替えたノートだけでよい（絞り込み中など）。ほかのノートは動かさない。
+    func setManualOrder(_ ids: [String], for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }),
+              dataSourceID == notesLoadedFor else { return }
+        let stored = settings.databases[index].manualOrder
+        let shown = NoteOrder.manual.sorted(notes, manualOrder: stored).map(\.id)
+        // まだ並べていないノートも、見えている場所（先頭）で全体の順に入れてから直す
+        let placed = Set(stored)
+        let unplaced = shown.filter { !placed.contains($0) }
+        settings.databases[index].manualOrder = NoteOrder.merging(ids, into: unplaced + stored)
+        try settingsStore.save(settings)
+    }
+
+    /// 新しいノートは、Notionへ送るとIDが付け替わる。並べた場所を失わないように直す。
+    private func resolveManualOrder(for dataSourceID: String) async {
+        guard let database = database(id: dataSourceID) else { return }
+        var resolved: [String: String] = [:]
+        for id in database.manualOrder where PendingEdit.isLocalID(id) {
+            let current = await resolvedID(id)
+            if current != id { resolved[id] = current }
+        }
+        guard !resolved.isEmpty,
+              let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].manualOrder = settings.databases[index].manualOrder.map { resolved[$0] ?? $0 }
+        try? settingsStore.save(settings)
+    }
+
+    func setCardLayout(_ layout: CardLayout, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].cardLayout = layout
+        try settingsStore.save(settings)
+    }
+
     /// 表示するDBを切り替える（仕様4.3）。最後に開いたDBとして覚える。
     func selectDatabase(_ dataSourceID: String) throws {
         guard settings.currentDataSourceID != dataSourceID else { return }
@@ -683,6 +727,7 @@ final class AppModel {
         await pruneKeptEditsOnce()
         let loaded = (try? await noteStore.notes(dataSourceID: id)) ?? []
         let loadedSnapshot = (try? await noteStore.snapshot(dataSourceID: id)).map(tagCleanup.hidingRemovedTags)
+        await resolveManualOrder(for: id)
         // 読んでいる間にDBが切り替わっていたら捨てる
         guard id == currentDatabase?.dataSourceID else { return }
         if notesLoadedFor != id || notes != loaded { notes = loaded }

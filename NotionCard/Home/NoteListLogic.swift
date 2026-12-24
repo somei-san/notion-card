@@ -34,24 +34,32 @@ enum NoteListLogic {
         return counts
     }
 
-    /// 2列のメイソンリーに分ける。高さは中身から見積もり、低い方の列に足していく。
-    /// 実際の高さを測らないので、どちらの列も遅延読み込み（LazyVStack）にできる。
-    static func columns(_ notes: [NoteSummary], tagPropertyID: String?) -> (left: [NoteSummary], right: [NoteSummary]) {
-        var left: [NoteSummary] = []
-        var right: [NoteSummary] = []
-        var leftHeight = 0.0
-        var rightHeight = 0.0
+    /// 高さのそろわない列（メイソンリー）に分ける。高さは中身から見積もり、いちばん低い列に足していく。
+    /// 実際の高さを測らないので、どの列も遅延読み込み（LazyVStack）にできる。
+    static func columns(_ notes: [NoteSummary], count: Int = 2, tagPropertyID: String?) -> [[NoteSummary]] {
+        guard count > 1 else { return [notes] }
+        var columns = Array(repeating: [NoteSummary](), count: count)
+        var heights = Array(repeating: 0.0, count: count)
         for note in notes {
-            let height = estimatedHeight(note, tagPropertyID: tagPropertyID)
-            if leftHeight <= rightHeight {
-                left.append(note)
-                leftHeight += height
-            } else {
-                right.append(note)
-                rightHeight += height
+            // 同じ高さなら左の列
+            let index = heights.indices.min { heights[$0] < heights[$1] } ?? 0
+            columns[index].append(note)
+            heights[index] += estimatedHeight(note, tagPropertyID: tagPropertyID)
+        }
+        return columns
+    }
+
+    /// 1行で見せるときの見出し。タイトルが無ければ本文の最初の文字。
+    static func headline(_ note: NoteSummary) -> String {
+        if !note.title.isEmpty { return note.title }
+        for line in note.preview {
+            switch line {
+            case let .text(text), let .toDo(text, _):
+                let shown = DateLabel.display(text)
+                if !shown.isEmpty { return shown }
             }
         }
-        return (left, right)
+        return "無題"
     }
 
     /// カードの高さの見積もり（pt）。列の幅は全角11文字くらいとして数える。

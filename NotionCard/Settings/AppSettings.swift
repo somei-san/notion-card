@@ -36,6 +36,12 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     var tagOrder: TagOrder = .property
     /// 選んだタグの名前。新しい順。
     private(set) var recentTags: [String] = []
+    /// カードの並び順（issue #39）。
+    var noteOrder: NoteOrder = .edited
+    /// 自分で並べたノートのID。並べたことが無ければ空。
+    var manualOrder: [String] = []
+    /// カードの見せ方（issue #43）。
+    var cardLayout: CardLayout = .grid
 
     init(dataSource: DataSource) {
         dataSourceID = dataSource.id
@@ -57,6 +63,9 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         selectedTag = try container.decodeIfPresent(String.self, forKey: .selectedTag)
         tagOrder = (try? container.decodeIfPresent(TagOrder.self, forKey: .tagOrder)) ?? .property
         recentTags = try container.decodeIfPresent([String].self, forKey: .recentTags) ?? []
+        noteOrder = (try? container.decodeIfPresent(NoteOrder.self, forKey: .noteOrder)) ?? .edited
+        manualOrder = try container.decodeIfPresent([String].self, forKey: .manualOrder) ?? []
+        cardLayout = (try? container.decodeIfPresent(CardLayout.self, forKey: .cardLayout)) ?? .grid
     }
 
     /// タグを選んだことを覚える（「最近選んだ順」に使う）。

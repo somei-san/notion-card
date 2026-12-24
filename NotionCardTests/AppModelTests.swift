@@ -197,6 +197,26 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(settingsStore.settings.databases.first?.selectedTag, "料理", "次に開いたときも同じ状態")
     }
 
+    func testManualOrderStartsFromCurrentOrderAndKeepsNewNotesOnTop() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+        let saved = model.notes.map(\.id)
+
+        try model.setNoteOrder(.manual, for: "ds-1")
+        XCTAssertEqual(model.currentDatabase?.manualOrder, saved, "今の並びから始める")
+
+        let created = await model.createNote(tag: nil)
+        let new = try XCTUnwrap(created).id
+        let shown = NoteOrder.manual.sorted(model.notes, manualOrder: model.currentDatabase?.manualOrder ?? []).map(\.id)
+        XCTAssertEqual(shown, [new] + saved, "新しいノートは先頭")
+
+        try model.setManualOrder(saved + [new], for: "ds-1")
+        XCTAssertEqual(settingsStore.settings.databases.first?.manualOrder, saved + [new], "次に開いたときも同じ並び")
+    }
+
     func testUnauthorizedSyncAsksToReconnect() async throws {
         try tokenStore.save("ntn_revoked")
         stubNotesDatabase()

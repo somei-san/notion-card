@@ -13,6 +13,7 @@ struct HomeView: View {
     @State private var isShowingTagBoard = false
     /// 「最近選んだ順」の並びに使う。押したチップがその場で動かないよう、開いたときなどにだけ読み直す。
     @State private var recentTags: [String] = []
+    @State private var isShowingReorder = false
     @State private var openedNote: NoteSummary?
     @State private var isShowingSearch = false
     /// 一覧の＋で作ったノート（docs/editing.md 2.1）
@@ -57,6 +58,13 @@ struct HomeView: View {
             .sheet(isPresented: $isShowingTagBoard, onDismiss: refreshRecentTags) {
                 if let database = model.currentDatabase { tagBoard(database) }
             }
+            .sheet(isPresented: $isShowingReorder) {
+                if let database = model.currentDatabase {
+                    NoteReorderView(initial: shownNotes(database)) { ids in
+                        try? model.setManualOrder(ids, for: database.dataSourceID)
+                    }
+                }
+            }
             .sheet(isPresented: $isShowingReconnect) {
                 // トークンを貼り直すだけ。保存済みのノートは消さない
                 ConnectView {
@@ -92,6 +100,13 @@ struct HomeView: View {
         return nil
     }
 
+    /// 一覧に出すノート：タグで絞り込んで、選んだ順に並べる。
+    private func shownNotes(_ database: RegisteredDatabase) -> [NoteSummary] {
+        let tag = tagPropertyID == nil ? nil : database.selectedTag
+        let filtered = NoteListLogic.filter(model.notes, propertyID: tagPropertyID, tag: tag)
+        return database.noteOrder.sorted(filtered, manualOrder: database.manualOrder)
+    }
+
     private func refreshRecentTags() {
         recentTags = model.currentDatabase?.recentTags ?? []
     }
@@ -121,8 +136,8 @@ struct HomeView: View {
     @ViewBuilder
     private func content(_ database: RegisteredDatabase) -> some View {
         let selectedTag = tagPropertyID == nil ? nil : database.selectedTag
-        let shown = NoteListLogic.filter(model.notes, propertyID: tagPropertyID, tag: selectedTag)
-        let columns = NoteListLogic.columns(shown, tagPropertyID: tagPropertyID)
+        let shown = shownNotes(database)
+        let columns = NoteListLogic.columns(shown, count: database.cardLayout.columnCount, tagPropertyID: tagPropertyID)
 
         ScrollView {
             VStack(spacing: 0) {
@@ -154,8 +169,9 @@ struct HomeView: View {
                         .padding(.top, 80)
                 } else {
                     HStack(alignment: .top, spacing: 10) {
-                        column(columns.left)
-                        column(columns.right)
+                        ForEach(columns.indices, id: \.self) { index in
+                            column(columns[index], order: database.noteOrder)
+                        }
                     }
                     .padding(.horizontal, 14)
 
@@ -226,14 +242,14 @@ struct HomeView: View {
         .accessibilityLabel("新しいノート")
     }
 
-    private func column(_ notes: [NoteSummary]) -> some View {
+    private func column(_ notes: [NoteSummary], order: NoteOrder) -> some View {
         let showsUnsent = model.showsUnsent(isOnline: network.isOnline)
         return LazyVStack(spacing: 10) {
             ForEach(notes) { note in
                 Button {
                     openedNote = note
                 } label: {
-                    NoteCardView(note: note, tagPropertyID: tagPropertyID,
+                    NoteCardView(note: note, tagPropertyID: tagPropertyID, date: order.date(of: note),
                         isUnsent: showsUnsent && model.unsentPageIDs.contains(note.id),
                         isMerged: model.mergedPageIDs.contains(note.id))
                 }
@@ -297,6 +313,7 @@ struct HomeView: View {
         ToolbarItem(placement: .topBarTrailing) {
             // 設定の入口はここ1か所（issue #63）
             Menu {
+                if let database = model.currentDatabase { listMenu(database) }
                 Button {
                     isShowingDatabaseSettings = true
                 } label: {
@@ -311,7 +328,45 @@ struct HomeView: View {
                 Image(systemName: "slider.horizontal.3")
                     .foregroundStyle(Palette.text)
             }
-            .accessibilityLabel("設定")
+            .accessibilityLabel("並び順・表示・設定")
+        }
+    }
+
+    /// いま見ているDBの一覧の見せ方（issue #39・#43）。
+    @ViewBuilder
+    private func listMenu(_ database: RegisteredDatabase) -> some View {
+        Section {
+            Picker(selection: Binding(
+                get: { database.noteOrder },
+                set: { order in
+                    try? model.setNoteOrder(order, for: database.dataSourceID)
+                    // 選んだだけでは並びが変わらないので、そのまま並べる画面を開く
+                    if order == .manual { isShowingReorder = true }
+                }
+            )) {
+                ForEach(NoteOrder.allCases) { Text($0.label).tag($0) }
+            } label: {
+                Label("並び順", systemImage: "arrow.up.arrow.down")
+            }
+            .pickerStyle(.menu)
+
+            if database.noteOrder == .manual {
+                Button {
+                    isShowingReorder = true
+                } label: {
+                    Label("カードを並べる", systemImage: "line.3.horizontal")
+                }
+            }
+
+            Picker(selection: Binding(
+                get: { database.cardLayout },
+                set: { try? model.setCardLayout($0, for: database.dataSourceID) }
+            )) {
+                ForEach(CardLayout.allCases) { Label($0.label, systemImage: $0.systemImage).tag($0) }
+            } label: {
+                Label("カードの表示", systemImage: database.cardLayout.systemImage)
+            }
+            .pickerStyle(.menu)
         }
     }
 }
