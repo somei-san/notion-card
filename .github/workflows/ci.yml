@@ -76,12 +76,19 @@ jobs:
             -project NotionCard.xcodeproj \
             -scheme NotionCard \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:NotionCardTests/ScreenProbe \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
             COMPILER_INDEX_STORE_ENABLE=NO \
             > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+      - name: iPadでも撮る
+        if: ${{ !cancelled() }}
+        run: |
+          UDID=$(xcrun simctl list devices available --json \
+            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPad")))')
+          xcodebuild test -project NotionCard.xcodeproj -scheme NotionCard -destination "id=$UDID" \
+            -only-testing:NotionCardTests/ScreenProbe CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM= \
+            COMPILER_INDEX_STORE_ENABLE=NO > "$RUNNER_TEMP/ipad.log" 2>&1 || { grep -E "error:|failed" "$RUNNER_TEMP/ipad.log"; exit 1; }
       - name: 結果のまとめ
         if: ${{ !cancelled() }}
         run: |

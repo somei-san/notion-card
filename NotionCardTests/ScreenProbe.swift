@@ -42,6 +42,15 @@ final class ScreenProbe: XCTestCase {
         try await show(HomeView().environment(model), "home-created-recent")
         let options2 = NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: "tag", notes: model.notes)
         let sheet = TagListSheet(options: options2, counts: NoteListLogic.tagCounts(model.notes, propertyID: "tag"), totalCount: 8, selected: "買い物") { _ in }
+        try model.setCardLayout(.stack, for: "ds-1")
+        try await show(HomeView().environment(model), "home-stack")
+        try model.setCardLayout(.grid, for: "ds-1")
+        try await show(SettingsSheet(dataSourceID: "ds-1").environment(model), "settings-sheet")
+        let note = try XCTUnwrap(model.notes.first)
+        try await show(NavigationStack { NoteDetailView(note: note, tagPropertyID: "tag") }.environment(model).environment(NetworkMonitor()), "detail")
+        model.rememberSearch("本文")
+        try await show(NavigationStack { SearchView(dataSourceID: "ds-1", tagPropertyID: "tag") }.environment(model), "search")
+        try await show(Text(SearchHighlight.attributed("牛乳とパンの本文です", query: "本文 牛乳")), "highlight")
         try await show(sheet, "tags-light")
         try await show(sheet.preferredColorScheme(.dark), "tags-dark", dark: true)
         try await show(NavigationStack { DatabaseSettingsView(dataSourceID: "ds-1") }.environment(model), "settings")
@@ -64,7 +73,7 @@ final class ScreenProbe: XCTestCase {
         }
         let out = URL(fileURLWithPath: "/tmp/shots")
         try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-        try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent("\(name).png"))
+        try XCTUnwrap(image.pngData()).write(to: out.appendingPathComponent("\(UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone")-\(name).png"))
         window.isHidden = true
     }
 }
