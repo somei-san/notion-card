@@ -23,6 +23,10 @@ struct DatabaseSettingsView: View {
             if let database {
                 tagPropertySection(database)
 
+                if !isInitialSetup {
+                    sortSection(database)
+                }
+
                 syncSection
 
                 if let url = database.notionURL {
@@ -71,6 +75,26 @@ struct DatabaseSettingsView: View {
             }
         } message: {
             Text("Notionのデータは消えません。端末に保存した内容だけ消えます。")
+        }
+    }
+
+    /// 並び順（issue #39・#61）。
+    private func sortSection(_ database: RegisteredDatabase) -> some View {
+        Section("並び順") {
+            Picker("ノート", selection: Binding(
+                get: { database.noteSort },
+                set: { try? model.setNoteSort($0, for: dataSourceID) }
+            )) {
+                ForEach(NoteSort.allCases) { Text($0.label).tag($0) }
+            }
+            if case .property = database.tagProperty {
+                Picker("タグ", selection: Binding(
+                    get: { database.tagSort },
+                    set: { try? model.setTagSort($0, for: dataSourceID) }
+                )) {
+                    ForEach(TagSort.allCases) { Text($0.label).tag($0) }
+                }
+            }
         }
     }
 

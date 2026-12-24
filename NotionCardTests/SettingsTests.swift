@@ -13,7 +13,7 @@ final class SettingsTests: XCTestCase {
 
     func testChangingTagPropertyResetsSelectedTag() throws {
         var database = RegisteredDatabase(dataSource: try dataSource())
-        database.selectedTag = "料理"
+        database.selectTag("料理")
 
         database.setTagProperty(.unused)
 
@@ -23,12 +23,40 @@ final class SettingsTests: XCTestCase {
 
     func testRenamedPropertyKeepsSelectedTag() throws {
         var database = RegisteredDatabase(dataSource: try dataSource())
-        database.selectedTag = "料理"
+        database.selectTag("料理")
 
         database.setTagProperty(.property(id: "tag", name: "ラベル"))
 
         XCTAssertEqual(database.tagProperty, .property(id: "tag", name: "ラベル"))
         XCTAssertEqual(database.selectedTag, "料理")
+    }
+
+    func testSelectTagRemembersRecentOrder() throws {
+        var database = RegisteredDatabase(dataSource: try dataSource())
+
+        database.selectTag("料理")
+        database.selectTag("筋トレ")
+        database.selectTag(nil)
+        database.selectTag("料理")
+
+        XCTAssertEqual(database.recentTags, ["料理", "筋トレ"], "選び直したタグが先頭に来て、重ならない")
+        database.setTagProperty(.unused)
+        XCTAssertTrue(database.recentTags.isEmpty, "項目を変えたら忘れる")
+    }
+
+    func testReadsDatabaseSavedBeforeSortWasAdded() throws {
+        var settings = AppSettings()
+        settings.databases = [RegisteredDatabase(dataSource: try dataSource())]
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
+        var database = try XCTUnwrap((json["databases"] as? [[String: Any]])?.first)
+        for key in ["noteSort", "tagSort", "recentTags"] {
+            XCTAssertNotNil(database.removeValue(forKey: key))
+        }
+        json["databases"] = [database]
+
+        let loaded = try JSONDecoder().decode(AppSettings.self, from: JSONSerialization.data(withJSONObject: json))
+
+        XCTAssertEqual(loaded, settings)
     }
 
     func testFileSettingsStoreRoundTrip() throws {

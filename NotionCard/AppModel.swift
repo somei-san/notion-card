@@ -238,7 +238,24 @@ final class AppModel {
     /// 一覧で選んでいるタグ（nil は「すべて」）。DBごとに覚える（仕様4.2）。
     func setSelectedTag(_ tag: String?, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
-        settings.databases[index].selectedTag = tag
+        settings.databases[index].selectTag(tag)
+        try settingsStore.save(settings)
+    }
+
+    /// ノートの並び順（issue #39）。DBごとに覚える。
+    func setNoteSort(_ sort: NoteSort, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].noteSort = sort
+        if dataSourceID == currentDatabase?.dataSourceID {
+            notes = NoteListLogic.sorted(notes, by: sort)
+        }
+        try settingsStore.save(settings)
+    }
+
+    /// タグの並び順（issue #61）。DBごとに覚える。
+    func setTagSort(_ sort: TagSort, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].tagSort = sort
         try settingsStore.save(settings)
     }
 
@@ -673,10 +690,12 @@ final class AppModel {
         }
         lastNotesReload = Date()
         await pruneKeptEditsOnce()
-        let loaded = (try? await noteStore.notes(dataSourceID: id)) ?? []
+        let stored = (try? await noteStore.notes(dataSourceID: id)) ?? []
         let loadedSnapshot = (try? await noteStore.snapshot(dataSourceID: id)).map(tagCleanup.hidingRemovedTags)
         // 読んでいる間にDBが切り替わっていたら捨てる
         guard id == currentDatabase?.dataSourceID else { return }
+        // 並べ替えは画面を描くたびではなく、読んだときに1回だけする
+        let loaded = NoteListLogic.sorted(stored, by: currentDatabase?.noteSort ?? .lastEdited)
         if notesLoadedFor != id || notes != loaded { notes = loaded }
         if snapshot != loadedSnapshot { snapshot = loadedSnapshot }
         notesLoadedFor = id

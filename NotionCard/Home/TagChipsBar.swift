@@ -6,13 +6,31 @@ struct TagChipsBar: View {
     let options: [SelectOption]
     let selected: String?
     let onSelect: (String?) -> Void
+    let onShowAll: () -> Void
 
     var body: some View {
+        ScrollViewReader { proxy in
+            chips
+                .onChange(of: selected) { _, tag in
+                    // タグの一覧で選んだとき、最近選んだ順で前へ動いたときも、選んだタグが見えるようにする
+                    withAnimation { proxy.scrollTo(tag ?? Self.allID) }
+                }
+        }
+    }
+
+    /// 「すべて」のチップのID。タグの名前と重ならないように、Notionのタグに使えないコンマを入れる
+    private static let allID = ",all"
+
+    private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
+                if !options.isEmpty {
+                    showAllButton
+                }
                 chip(label: "すべて", dot: Palette.text, isSelected: selected == nil) {
                     onSelect(nil)
                 }
+                .id(Self.allID)
                 ForEach(options, id: \.name) { option in
                     chip(label: "#\(option.name)", dot: TagColors.of(option.color).dot, isSelected: selected == option.name) {
                         // もう一度タップで解除
@@ -23,6 +41,19 @@ struct TagChipsBar: View {
             .padding(.horizontal, 20)
             .padding(.vertical, 6)
         }
+    }
+
+    private var showAllButton: some View {
+        Button(action: onShowAll) {
+            Image(systemName: "number")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Palette.text)
+                .frame(width: 36, height: 36)
+                .background(Palette.card, in: Circle())
+                .overlay(Circle().strokeBorder(Palette.cardBorder))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("タグの一覧")
     }
 
     private func chip(label: String, dot: Color, isSelected: Bool, action: @escaping () -> Void) -> some View {
