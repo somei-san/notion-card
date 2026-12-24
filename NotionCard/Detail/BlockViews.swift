@@ -67,7 +67,7 @@ struct BlockView: View {
         VStack(alignment: .leading, spacing: 0) {
             content
             // 対応しているブロックの中の子だけ字下げして表示する（仕様4.6）。
-            // トグル・コールアウト・表は、子を自分の中に出す。
+            // トグル・コールアウト・表・段組みは、子を自分の中に出す。
             if !stored.children.isEmpty, Self.showsChildrenBelow(block), depth < 8 {
                 BlockListView(blocks: stored.children, context: context, depth: depth + 1)
                     .padding(.leading, 20)
@@ -78,7 +78,7 @@ struct BlockView: View {
     /// 子ブロックを、このブロックの下に字下げして出すか。
     static func showsChildrenBelow(_ block: Block) -> Bool {
         switch block.content {
-        case .unsupported, .toggle, .callout, .table, .tableRow, .image:
+        case .unsupported, .toggle, .callout, .table, .tableRow, .image, .columnList, .column:
             return false
         case let .heading1(text), let .heading2(text), let .heading3(text):
             return !text.isToggleable
@@ -187,6 +187,17 @@ struct BlockView: View {
             EmptyView()
         case let .image(image):
             ImageBlockView(block: block, image: image, context: context)
+        case .columnList:
+            let columns = ColumnsBlockView.visibleColumns(stored.children)
+            if columns.isEmpty {
+                // 中身が端末に無いときに、黙って消さない
+                UnsupportedBlockView(type: block.type, pageURL: context.pageURL)
+            } else {
+                ColumnsBlockView(columns: columns, context: context, depth: depth)
+            }
+        case .column:
+            // 列は段組みの中で出す。外に出てきたときは中身だけ出す
+            childList
         case .unsupported:
             UnsupportedBlockView(type: block.type, pageURL: context.pageURL)
         }
