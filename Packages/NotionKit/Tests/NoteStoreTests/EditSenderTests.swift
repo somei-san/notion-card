@@ -142,6 +142,92 @@ final class EditSenderTests: XCTestCase {
         XCTAssertFalse(blocks.contains { $0.id == "x1" })
     }
 
+    // MARK: - 字下げした行（issue #44）
+
+    /// t1 の下に、c1（段落）と c2（ToDo）を字下げする。
+    private func syncNested() async throws {
+        notion.setBody("p1", [
+            .init(id: "t1", type: "bulleted_list_item", text: "野菜", children: [
+                .init(id: "c1", type: "paragraph", text: "玉ねぎ"),
+                .init(id: "c2", type: "to_do", text: "にんじん"),
+            ]),
+            .init(id: "t2", type: "to_do", text: "牛乳"),
+        ])
+        notion.pages[0].lastEdited = "2026-12-18T11:00:00.000Z"
+        try await engine.sync(dataSourceID: "ds-1")
+        notion.resetRequests()
+    }
+
+    private func localChildren(_ blockID: String) async throws -> [String] {
+        try await store.blocks(pageID: "p1").first { $0.id == blockID }?.children.map(\.block.plainText) ?? []
+    }
+
+    func testNestedLinesCanBeEditedAddedAndDeleted() async throws {
+        try await syncNested()
+        try await store.updateBlock(pageID: "p1", blockID: "c1", to: EditableBlock(kind: .paragraph, text: "玉ねぎ 2個"))
+        let first = try await store.insertBlock(pageID: "p1", after: "c1", block: EditableBlock(kind: .paragraph, text: "じゃがいも"))
+        try await store.insertBlock(pageID: "p1", after: first, block: todo("なす"))
+        try await store.deleteBlock(pageID: "p1", blockID: "c2")
+
+        let expected = ["玉ねぎ 2個", "じゃがいも", "なす"]
+        var local = try await localChildren("t1")
+        XCTAssertEqual(local, expected, "同じ字下げで足す")
+
+        try await sender.flush()
+
+        XCTAssertEqual(notion.findBlock("t1")?.children.map(\.text), expected)
+        XCTAssertEqual(notion.body(of: "p1").map(\.text), ["野菜", "牛乳"], "ページのすぐ下には足さない")
+        local = try await localChildren("t1")
+        XCTAssertEqual(local, expected)
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testChangingKindOfNestedLineKeepsItsPlace() async throws {
+        try await syncNested()
+        try await store.updateBlock(pageID: "p1", blockID: "c1", to: todo("玉ねぎ"))
+
+        try await sender.flush()
+
+        XCTAssertEqual(notion.findBlock("t1")?.children.map(\.type), ["to_do", "to_do"])
+        XCTAssertEqual(notion.findBlock("t1")?.children.map(\.text), ["玉ねぎ", "にんじん"])
+        XCTAssertEqual(notion.body(of: "p1").count, 2)
+    }
+
+    func testKindOfLineWithNestedLinesIsNotChanged() async throws {
+        try await syncNested()
+        try await store.updateBlock(pageID: "p1", blockID: "t1", to: todo("野菜"))
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty, "種類を変えると、Notionで子ブロックごと消えてしまう")
+    }
+
+    func testNestedLinesAddedInNotionAreNotDeletedWithParent() async throws {
+        try await store.updateBlock(pageID: "p1", blockID: "t1", to: EditableBlock(kind: .paragraph, text: "卵"))
+        try await store.deleteBlock(pageID: "p1", blockID: "t2")
+        for id in ["t1", "t2"] {
+            notion.updateBlock(id) { $0.children = [.init(id: "n-\(id)", type: "paragraph", text: "Notionで足した")] }
+        }
+
+        try await sender.flush()
+
+        XCTAssertNotNil(notion.findBlock("n-t1"), "種類の変更で子を消さない")
+        XCTAssertNotNil(notion.findBlock("n-t2"), "削除で子を消さない")
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testNestedLineIsKeptWhenParentWasDeletedInNotion() async throws {
+        try await syncNested()
+        try await store.insertBlock(pageID: "p1", after: "c2", block: todo("なす"))
+        notion.removeBlock("t1")
+
+        try await sender.flush()
+
+        XCTAssertEqual(notion.body(of: "p1").map(\.text), ["牛乳"])
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertEqual(kept.map(\.mine), ["なす"], "書いた文章は残す")
+    }
+
     func testAlreadySameInNotionIsNotSent() async throws {
         try await store.updateBlock(pageID: "p1", blockID: "t1", to: todo("卵 2パック"))
         notion.updateBlock("t1") { $0.text = "卵 2パック" }

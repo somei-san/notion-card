@@ -27,6 +27,8 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         /// このブロックの後ろに足す。nil ならページの先頭。
         public var afterBlockID: String?
         public var block: EditableBlock
+        /// 字下げした行なら、親のブロック。nil ならページのすぐ下。
+        public var parentID: String?
     }
 
     public struct UpdateBlock: Codable, Equatable, Sendable {
@@ -95,6 +97,7 @@ public enum PendingEdit: Codable, Equatable, Sendable {
             edit.blockID = swap(edit.blockID)
             edit.pageID = swap(edit.pageID)
             edit.afterBlockID = edit.afterBlockID.map(swap)
+            edit.parentID = edit.parentID.map(swap)
             return .insertBlock(edit)
         case var .updateBlock(edit):
             edit.blockID = swap(edit.blockID)

@@ -165,6 +165,59 @@ final class LineEditingTests: XCTestCase {
                        [.line(index: 1, id: "a"), .addItem, .checkedHeader(count: 1), .line(index: 2, id: "b")])
     }
 
+    // MARK: - 字下げした行（issue #44）
+
+    private func stored(_ id: String, _ type: String, _ children: [StoredBlock] = []) throws -> StoredBlock {
+        let checked = type == "to_do" ? #""checked":true,"# : ""
+        let json = #"{"id":"\#(id)","type":"\#(type)","has_children":\#(!children.isEmpty),"last_edited_time":"2026-12-01T00:00:00.000Z","\#(type)":{\#(checked)"rich_text":[],"color":"default"}}"#
+        return StoredBlock(block: try Block.decode(json: Data(json.utf8)), children: children)
+    }
+
+    /// a（b（c）、d）、e の並び。
+    private func nestedLines() throws -> [EditLine] {
+        [
+            EditLine(stored: try stored("a", "bulleted_list_item", [
+                stored("b", "paragraph", [stored("c", "to_do")]), stored("d", "to_do"),
+            ]), editable: true),
+            EditLine(stored: try stored("e", "to_do"), editable: true),
+        ]
+    }
+
+    func testNestedLinesAreEditable() throws {
+        let lines = try nestedLines()
+        XCTAssertEqual(lines.line("c")?.draft?.kind, .toDo)
+        XCTAssertEqual(lines.place(of: "d"), .init(parentID: "a", index: 1))
+        XCTAssertEqual(lines.place(of: "e"), .init(parentID: nil, index: 1))
+        XCTAssertNil(lines.place(of: "x"))
+        XCTAssertEqual(lines.outermost(containing: "c")?.id, "a")
+        XCTAssertEqual(lines.toDoCount.total, 3)
+        XCTAssertEqual(lines.toDoCount.done, 3)
+        XCTAssertEqual(lines.line("a")?.canChangeKind, false, "字下げした行ごと消えるので、親の種類は変えない")
+        XCTAssertEqual(lines.line("c")?.canChangeKind, true)
+    }
+
+    func testNestedLinesKeepIndentWhenAddedAndRemoved() throws {
+        var lines = try nestedLines()
+        lines.insertLine(EditLine(id: "new", draft: p("追加")), after: "b")
+        XCTAssertEqual(lines.line("a")?.children.map(\.id), ["b", "new", "d"], "同じ字下げで足す")
+        lines.updateLine("c") { $0.draft?.text = "書いた" }
+        XCTAssertEqual(lines.line("c")?.draft?.text, "書いた")
+        lines.removeLine("new")
+        lines.removeLine("c")
+        XCTAssertEqual(lines.line("a")?.children.map(\.id), ["b", "d"])
+        XCTAssertEqual(lines.line("b")?.children, [])
+        lines.insertLine(EditLine(id: "top", draft: p("")), after: "a")
+        lines.insertLine(EditLine(id: "first", draft: p("")), after: nil)
+        XCTAssertEqual(lines.map(\.id), ["first", "a", "top", "e"])
+    }
+
+    /// トグルの中身は、トグルを開いたときに今までどおり出す（読むだけ）。
+    func testToggleContentsStayInsideToggle() throws {
+        let line = EditLine(stored: try stored("t", "toggle", [stored("i", "to_do")]), editable: true)
+        XCTAssertTrue(line.children.isEmpty)
+        XCTAssertEqual([line].toDoCount.total, 1)
+    }
+
     func testNumberingFromKinds() {
         XCTAssertEqual(BlockNumbering.numbers(kinds: [true, true, false, true]), [1, 2, nil, 1])
     }
