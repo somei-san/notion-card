@@ -138,7 +138,7 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
             if !NoteStore.isBlank(insert.block.text) {
                 try await store.keep(pageID: insert.pageID, label: Self.label(insert.block.kind, "足した"),
-                                     mine: insert.block.text, notion: "（Notionで消されていました）", at: now())
+                                     mine: insert.block.plainText, notion: "（Notionで消されていました）", at: now())
                 try await store.setNotice(pageID: insert.pageID, message: Self.notionWinsNotice)
             }
             try await store.markNeedsRefetch(pageID: insert.pageID)
