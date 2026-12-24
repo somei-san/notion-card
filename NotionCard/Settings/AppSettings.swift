@@ -79,6 +79,8 @@ struct AppSettings: Codable, Equatable {
     var lockEnabled = false
     /// ToDoだけのページで、チェック済みを下にまとめる（issue #32）。
     var groupCheckedToDos = true
+    /// 並び替えるときの確認を出さない（「動かして、今後は表示しない」を選んだ。issue #58）。
+    var skipsMoveWarning = false
 
     init() {}
 
@@ -90,6 +92,7 @@ struct AppSettings: Codable, Equatable {
         appearance = try container.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
         lockEnabled = try container.decodeIfPresent(Bool.self, forKey: .lockEnabled) ?? false
         groupCheckedToDos = try container.decodeIfPresent(Bool.self, forKey: .groupCheckedToDos) ?? true
+        skipsMoveWarning = try container.decodeIfPresent(Bool.self, forKey: .skipsMoveWarning) ?? false
     }
 }
 

@@ -170,11 +170,14 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             body = pageJSON(pages[index])
         } else if method == "PATCH", path.hasPrefix("/v1/blocks/"), path.hasSuffix("/children") {
             let parentID = String(path.dropFirst("/v1/blocks/".count).dropLast("/children".count))
-            let children = (json?["children"] as? [[String: Any]] ?? []).map { child -> FakeBlock in
+            func make(_ child: [String: Any]) -> FakeBlock {
                 let type = child["type"] as? String ?? "paragraph"
                 let content = child[type] as? [String: Any]
-                return FakeBlock(id: newID("nb"), type: type, text: Self.text(of: content), checked: content?["checked"] as? Bool ?? false)
+                return FakeBlock(id: newID("nb"), type: type, text: Self.text(of: content),
+                                 checked: content?["checked"] as? Bool ?? false,
+                                 children: (content?["children"] as? [[String: Any]] ?? []).map(make))
             }
+            let children = (json?["children"] as? [[String: Any]] ?? []).map(make)
             let position = json?["position"] as? [String: Any]
             let afterID = (position?["after_block"] as? [String: Any])?["id"] as? String
             func insert(into blocks: inout [FakeBlock]) {

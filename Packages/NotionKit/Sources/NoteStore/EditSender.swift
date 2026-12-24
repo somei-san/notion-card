@@ -15,6 +15,9 @@ public struct EditSender: Sendable {
     public static let notionWinsNotice = PendingSender.notionWinsNotice
     public static let missingInsertPermission = "Notionのインテグレーションで「コンテンツを挿入」をオンにしてください"
 
+    public static let cannotMoveNotice = "この項目はNotionでしか動かせないので、元の順番に戻します"
+    public static let movedTwiceNotice = "動かしている間にNotionで変更されたので、元の行も残しました"
+
     private let client: NotionClient
     private let store: NoteStore
     private let now: @Sendable () -> Date
@@ -103,6 +106,10 @@ public struct EditSender: Sendable {
             if let updated { alivePages[pageID] = updated }
         case let .trashPage(trash):
             try await trashIfEmpty(trash, remote: remotePage, seq: entry.seq)
+        case let .moveBlock(move):
+            try await moveBlock(move, seq: entry.seq)
+        case let .removeMoved(moved):
+            try await removeMoved(moved, seq: entry.seq)
         }
     }
 
@@ -156,9 +163,13 @@ public struct EditSender: Sendable {
     /// 足す位置。「この後ろ」のブロックがNotionで消えていたら、端末で1つ前にあり、Notionにも残っているブロックの後ろ。
     /// 無ければページ（字下げした行なら親）の先頭（nil）。
     private func anchorForInsert(_ insert: PendingEdit.InsertBlock) async throws -> String? {
-        guard let after = insert.afterBlockID else { return nil }
+        try await anchor(after: insert.afterBlockID, blockID: insert.blockID, pageID: insert.pageID)
+    }
+
+    private func anchor(after: String?, blockID: String, pageID: String) async throws -> String? {
+        guard let after else { return nil }
         if try await isAlive(blockID: after) { return after }
-        for candidate in try await store.previousSiblings(pageID: insert.pageID, of: insert.blockID)
+        for candidate in try await store.previousSiblings(pageID: pageID, of: blockID)
         where candidate != after && !PendingEdit.isLocalID(candidate) {
             if try await isAlive(blockID: candidate) { return candidate }
         }
@@ -228,6 +239,106 @@ public struct EditSender: Sendable {
             try await store.markNeedsRefetch(pageID: delete.pageID)
             try await store.setNotice(pageID: delete.pageID, message: Self.notionWinsNotice)
         }
+    }
+
+    // MARK: - 並び替え（docs/editing.md 2.5）
+
+    /// Notionの今の中身を、子ブロックごと新しい場所に写す。写せたら、元を消す操作を積む。
+    /// 今の中身を写すので、Notionで文字を書き換えていても競合にならない。
+    private func moveBlock(_ move: PendingEdit.MoveBlock, seq: Int) async throws {
+        guard let remote = try await fetchBlock(move.blockID) else {
+            // Notionで消されていた：動かすものが無いので、全文を取り直す
+            try await giveUpMove(move, seq: seq, message: Self.notionWinsNotice)
+            return
+        }
+        let tree = try await fetchTree(remote, depth: 0)
+        guard let copy = BlockCopy(tree) else {
+            try await giveUpMove(move, seq: seq, message: Self.cannotMoveNotice)
+            return
+        }
+        let anchor = try await anchor(after: move.afterBlockID, blockID: move.blockID, pageID: move.pageID)
+        let added: [RawBlock]
+        do {
+            added = try await client.appendBlocksRaw(parentID: move.pageID, children: [copy.requestBody], after: anchor)
+        } catch NotionError.api(400, _, _) {
+            // Notionが受け付けない中身だった。止めたままにせず、元の並びに戻す
+            try await giveUpMove(move, seq: seq, message: Self.cannotMoveNotice)
+            return
+        }
+        guard let block = added.first else { throw NotionError.decoding("足したブロックが返りません") }
+        // 先に親だけ付け替える。子のIDを調べる途中で通信に失敗しても、同じ行を2つ作らないように
+        try await store.finishMove(move, seq: seq, ids: [(move.blockID, block.block.id)], copied: copy.json)
+        if !tree.children.isEmpty {
+            // 子の書き換えは新しいブロックへ送る。対応が分からなければ、次の同期で全文を取り直す
+            if let ids = try? await childPairs(tree.children, parentID: block.block.id) {
+                try await store.adoptMovedChildren(pageID: move.pageID, ids: ids)
+            } else {
+                try await store.markNeedsRefetch(pageID: move.pageID)
+            }
+        }
+    }
+
+    /// 写し終えた元のブロックを消す。写したあとにNotionで書き足されていたら、消さずに両方残す。
+    private func removeMoved(_ moved: PendingEdit.RemoveMoved, seq: Int) async throws {
+        guard let remote = try await fetchBlock(moved.blockID) else {
+            try await store.removePendingEdit(seq: seq)
+            return
+        }
+        let copy = BlockCopy(try await fetchTree(remote, depth: 0))
+        if let copy, copy.json == moved.copied || copy.differsOnlyInCheck(from: moved.copied) {
+            // 写したあとに元の行でチェックが変わっていたら（送っている途中に押した、Notionで押した）、写した行にも移す
+            if copy.json != moved.copied, case let .toDo(toDo) = remote.block.content {
+                let newID = try await store.resolvedID(moved.blockID)
+                _ = try await client.setToDoCheckedRaw(blockID: newID, checked: toDo.checked)
+            }
+            try await client.deleteBlock(id: moved.blockID)
+            try await store.removePendingEdit(seq: seq)
+            return
+        }
+        try await deferIfEditing(pageID: moved.pageID)
+        try await store.removePendingEdit(seq: seq)
+        try await store.markNeedsRefetch(pageID: moved.pageID)
+        try await store.setNotice(pageID: moved.pageID, message: Self.movedTwiceNotice)
+    }
+
+    private func giveUpMove(_ move: PendingEdit.MoveBlock, seq: Int, message: String) async throws {
+        try await deferIfEditing(pageID: move.pageID)
+        try await store.removePendingEdit(seq: seq)
+        try await store.markNeedsRefetch(pageID: move.pageID)
+        try await store.setNotice(pageID: move.pageID, message: message)
+    }
+
+    /// ブロックを子ブロックごと取る。写せる深さより下は取らない（`BlockCopy` が写せないと判断する）。
+    private func fetchTree(_ raw: RawBlock, depth: Int) async throws -> BlockCopy.Tree {
+        var tree = BlockCopy.Tree(raw: raw)
+        guard raw.block.shouldFetchChildren, depth < BlockCopy.maxDepth else { return tree }
+        for child in try await fetchChildren(of: raw.block.id) {
+            tree.children.append(try await fetchTree(child, depth: depth + 1))
+        }
+        return tree
+    }
+
+    private func fetchChildren(of id: String) async throws -> [RawBlock] {
+        var result: [RawBlock] = []
+        var cursor: String?
+        repeat {
+            let page = try await client.blockChildrenRaw(blockID: id, startCursor: cursor)
+            result += page.results
+            cursor = page.hasMore ? page.nextCursor : nil
+        } while cursor != nil
+        return result
+    }
+
+    /// 元の子ブロックと、写してできた子ブロックのIDの組（並び順で対応させる。親が先）。
+    private func childPairs(_ old: [BlockCopy.Tree], parentID: String) async throws -> [(old: String, new: String)] {
+        let new = try await fetchChildren(of: parentID)
+        guard new.count == old.count else { throw NotionError.decoding("写した子ブロックの数が合いません") }
+        var pairs: [(old: String, new: String)] = []
+        for (tree, copy) in zip(old, new) {
+            pairs.append((tree.raw.block.id, copy.block.id))
+            if !tree.children.isEmpty { pairs += try await childPairs(tree.children, parentID: copy.block.id) }
+        }
+        return pairs
     }
 
     private func setTitle(_ title: PendingEdit.SetTitle, remote: NotionPage, seq: Int) async throws -> NotionPage? {
