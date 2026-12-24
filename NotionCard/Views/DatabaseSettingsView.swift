@@ -25,7 +25,7 @@ struct DatabaseSettingsView: View {
                 tagPropertySection(database)
 
                 if !isInitialSetup {
-                    sortSection(database)
+                    listSection(database)
                 }
 
                 syncSection
@@ -84,10 +84,16 @@ struct DatabaseSettingsView: View {
         }
     }
 
-    /// 並び順（issue #39・#61）。
-    private func sortSection(_ database: RegisteredDatabase) -> some View {
-        Section("並び順") {
-            Picker("ノート", selection: Binding(
+    /// 一覧の見せ方と並び順（issue #39・#43・#61）。
+    private func listSection(_ database: RegisteredDatabase) -> some View {
+        Section("一覧の表示") {
+            Picker("カード", selection: Binding(
+                get: { database.cardLayout },
+                set: { try? model.setCardLayout($0, for: dataSourceID) }
+            )) {
+                ForEach(CardLayout.allCases) { Text($0.label).tag($0) }
+            }
+            Picker("ノートの並び順", selection: Binding(
                 get: { database.noteSort },
                 set: { try? model.setNoteSort($0, for: dataSourceID) }
             )) {
@@ -102,7 +108,7 @@ struct DatabaseSettingsView: View {
                 }
             }
             if case .property = database.tagProperty {
-                Picker("タグ", selection: Binding(
+                Picker("タグの並び順", selection: Binding(
                     get: { database.tagSort },
                     set: { try? model.setTagSort($0, for: dataSourceID) }
                 )) {

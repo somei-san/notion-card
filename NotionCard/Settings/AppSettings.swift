@@ -21,6 +21,20 @@ enum TagProperty: Codable, Equatable, Hashable {
     }
 }
 
+/// 一覧のカードの並べ方（issue #43）。
+enum CardLayout: String, Codable, CaseIterable, Identifiable {
+    case grid, stack
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .grid: return "タイル"
+        case .stack: return "縦1列"
+        }
+    }
+}
+
 /// 一覧のノートの並び順（issue #39）。
 enum NoteSort: String, Codable, CaseIterable, Identifiable {
     case lastEdited, created, title
@@ -64,6 +78,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     private(set) var tagProperty: TagProperty
     /// 一覧で選んでいるタグ。nil は「すべて」。
     private(set) var selectedTag: String?
+    var cardLayout: CardLayout = .grid
     var noteSort: NoteSort = .lastEdited
     var tagSort: TagSort = .notion
     /// 自分で並べたノートのID。並べたことが無ければ空
@@ -91,6 +106,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         notionURL = try container.decodeIfPresent(URL.self, forKey: .notionURL)
         tagProperty = try container.decode(TagProperty.self, forKey: .tagProperty)
         selectedTag = try container.decodeIfPresent(String.self, forKey: .selectedTag)
+        cardLayout = try container.decodeIfPresent(CardLayout.self, forKey: .cardLayout) ?? .grid
         noteSort = try container.decodeIfPresent(NoteSort.self, forKey: .noteSort) ?? .lastEdited
         tagSort = try container.decodeIfPresent(TagSort.self, forKey: .tagSort) ?? .notion
         manualOrder = try container.decodeIfPresent([String].self, forKey: .manualOrder) ?? []

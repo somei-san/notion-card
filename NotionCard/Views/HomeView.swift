@@ -20,6 +20,8 @@ struct HomeView: View {
     @State private var isShowingReconnect = false
     @State private var isShowingTagList = false
     @State private var isShowingReorder = false
+    /// 一覧の幅。列の数を決めるのに使う
+    @State private var listWidth: CGFloat = 0
 
     var body: some View {
         NavigationStack {
@@ -91,7 +93,11 @@ struct HomeView: View {
             NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes),
             by: database.tagSort, recent: database.recentTags
         )
-        let columns = NoteListLogic.columns(shown, tagPropertyID: tagPropertyID)
+        let columns = NoteListLogic.columns(
+            shown,
+            count: NoteListLogic.columnCount(width: listWidth, layout: database.cardLayout),
+            tagPropertyID: tagPropertyID
+        )
 
         ScrollView {
             VStack(spacing: 0) {
@@ -120,9 +126,10 @@ struct HomeView: View {
                         .padding(.top, 80)
                 } else {
                     HStack(alignment: .top, spacing: 10) {
-                        column(columns.left)
-                        column(columns.right)
+                        ForEach(columns.indices, id: \.self) { column(columns[$0]) }
                     }
+                    // iPadの縦1列で、行が長くなりすぎないようにする
+                    .frame(maxWidth: database.cardLayout == .stack ? 640 : .infinity)
                     .padding(.horizontal, 14)
 
                     Text("\(shown.count.formatted())件のノート")
@@ -133,6 +140,7 @@ struct HomeView: View {
             }
             .padding(.bottom, 88)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .refreshable {
             await model.syncNow()
         }

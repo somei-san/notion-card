@@ -115,8 +115,10 @@ struct NoteDetailView: View {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            // iPadで行が長くなりすぎないように、幅を抑えて中央に置く（issue #34）
+            .frame(maxWidth: 720, alignment: .leading)
             .padding(.horizontal, ToDoLayout.pageMargin)
+            .frame(maxWidth: .infinity)
             .padding(.top, 8)
             .padding(.bottom, 40)
         }
