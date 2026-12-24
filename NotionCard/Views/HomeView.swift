@@ -230,6 +230,11 @@ struct HomeView: View {
         }
     }
 
+    /// DB名の幅の上限。右の2つのボタンと左右の余白、下向きの印の分を残す。
+    private static var titleMaxWidth: CGFloat {
+        max(120, UIScreen.main.bounds.width - 190)
+    }
+
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) {
@@ -237,14 +242,18 @@ struct HomeView: View {
                 isShowingSwitcher = true
             } label: {
                 HStack(spacing: 4) {
-                    Text(model.currentDatabase?.title ?? "")
-                        .font(.system(size: 22, weight: .bold))
-                        .lineLimit(1)
+                    CappedWidth(maxWidth: Self.titleMaxWidth) {
+                        Text(model.currentDatabase?.title ?? "")
+                            .font(.system(size: 22, weight: .bold))
+                            .lineLimit(1)
+                    }
                     Image(systemName: "chevron.down")
                         .font(.system(size: 14, weight: .bold))
                 }
                 .foregroundStyle(Palette.text)
             }
+            // 切り替えたとき、前の名前の幅を使い回させない（issue #41）
+            .id(model.currentDatabase?.dataSourceID)
             .accessibilityLabel("データベースを切り替え：\(model.currentDatabase?.title ?? "")")
         }
         ToolbarItem(placement: .topBarTrailing) {
@@ -275,5 +284,22 @@ struct HomeView: View {
             }
             .accessibilityLabel("設定")
         }
+    }
+}
+
+/// 中身の幅が `maxWidth` を超えたら、そこで止める。短ければ中身の幅のまま。
+/// `frame(maxWidth:)` は短い中身でも上限まで広がるので、上のバーでは使えない。
+struct CappedWidth: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let natural = view.sizeThatFits(.unspecified)
+        let width = min(natural.width, maxWidth, proposal.width ?? .infinity)
+        return CGSize(width: width, height: natural.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }

@@ -20,6 +20,8 @@ struct DatabaseSwitcherSheet: View {
                                     Text(database.title)
                                         .font(.system(size: 17, weight: .medium))
                                         .foregroundStyle(.primary)
+                                        .lineLimit(2)
+                                        .multilineTextAlignment(.leading)
                                     Text(DatabaseSummary.meta(database, status: model.syncStatuses[database.dataSourceID]))
                                         .font(.system(size: 12))
                                         .foregroundStyle(.secondary)
