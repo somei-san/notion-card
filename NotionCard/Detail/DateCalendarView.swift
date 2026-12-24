@@ -167,7 +167,8 @@ struct DateCalendarView: View {
             .font(.system(size: 15))
             .fixedSize()
         }
-        // iOS 26 が足す丸い下地で幅が足りなくなり、「クリア」がつぶれるのを防ぐ
+        // iOSがキーボードの場所のボタンに足す丸い下地を付けない。付くと幅が足りず「クリア」がつぶれる。Menu にも効くよう両方指定する
+        .menuStyle(.button)
         .buttonStyle(.plain)
         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     }

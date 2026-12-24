@@ -532,8 +532,25 @@ struct LineTextView: UIViewRepresentable {
 
 /// キーボードの上のバーの入れ物。中身に合わせて高さを変える（キーボードを出し直すと変換が切れるので、出し直さない）。
 final class InputBarView: UIView {
+    /// 画面に出た・大きさが変わった（`KeyboardInset` が余白を測り直す）
+    static let didLayout = Notification.Name("InputBarView.didLayout")
+
+    /// このバーを付けている入力欄
+    weak var field: LineUITextView?
+
     var height: CGFloat = 44 {
         didSet { if height != oldValue { invalidateIntrinsicContentSize() } }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        NotificationCenter.default.post(name: Self.didLayout, object: self)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 同じ大きさのまま出し直されると layoutSubviews が呼ばれない
+        if window != nil { setNeedsLayout() }
     }
 
     override var intrinsicContentSize: CGSize {
@@ -576,6 +593,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         ])
         bar.autoresizingMask = .flexibleHeight
         bar.clipsToBounds = true
+        bar.field = self
         dateTap.delegate = self
         addGestureRecognizer(dateTap)
         linkTap.delegate = self
@@ -710,7 +728,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
 
     func setBarHeight(_ height: CGFloat) {
         if toolbarHost.view.superview == nil {
-            // 画面の下の余白（ホームバー）の分だけ中身が上へずれて、上側が切れるのを防ぐ
+            // ホームバーの余白（34pt）を中身に足させない。足すと中身が半分の17pt上へずれて、上側が切れる
             toolbarHost.safeAreaRegions = []
             toolbarHost.view.frame = bar.bounds
             toolbarHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -741,7 +759,8 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
             guard let self, isFirstResponder else { return }
             var view = superview
             while let current = view, !(current is UIScrollView) { view = current.superview }
-            guard let scroll = view as? UIScrollView else { return }
+            // 指でスクロールしている間（下へスワイプしてキーボードを閉じる途中など）は動かさない
+            guard let scroll = view as? UIScrollView, !scroll.isDragging else { return }
             let rect = bounds.height < 200 ? bounds : (selectedTextRange.map { self.caretRect(for: $0.end) } ?? bounds)
             scroll.scrollRectToVisible(convert(rect.insetBy(dx: 0, dy: -12), to: scroll), animated: true)
         }
@@ -838,7 +857,8 @@ struct KeyboardToolbar: View {
                 slimBar
             }
         }
-        // iOS 26 はキーボードの上のボタンに丸い下地を足す。44ptのバーより高くなって切れるので付けない
+        // iOSがキーボードの上のボタンに足す丸い下地を付けない。付くと44ptのバーに収まらず切れる。Menu にも効くよう両方指定する
+        .menuStyle(.button)
         .buttonStyle(.plain)
     }
 
