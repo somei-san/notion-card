@@ -39,6 +39,8 @@ enum Palette {
     static let line = Color(UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.1)
     })
+    /// 検索で見つかった言葉の背景
+    static let searchHit = Color(light: 0xFFE9A8, dark: 0x5A4A1A)
     /// 全文の背景
     static let page = Color(light: 0xFFFFFF, dark: 0x121212)
 

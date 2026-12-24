@@ -156,6 +156,10 @@ struct AppSettings: Codable, Equatable {
     var groupCheckedToDos = true
     /// 並び替えるときの確認を出さない（「動かして、今後は表示しない」を選んだ。issue #58）。
     var skipsMoveWarning = false
+    /// 検索した言葉。新しい順（issue #42）。
+    private(set) var recentSearches: [String] = []
+
+    static let recentSearchesLimit = 10
 
     init() {}
 
@@ -168,6 +172,19 @@ struct AppSettings: Codable, Equatable {
         lockEnabled = try container.decodeIfPresent(Bool.self, forKey: .lockEnabled) ?? false
         groupCheckedToDos = try container.decodeIfPresent(Bool.self, forKey: .groupCheckedToDos) ?? true
         skipsMoveWarning = try container.decodeIfPresent(Bool.self, forKey: .skipsMoveWarning) ?? false
+        recentSearches = try container.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
+    }
+
+    mutating func rememberSearch(_ query: String) {
+        let query = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return }
+        recentSearches.removeAll { $0 == query }
+        recentSearches.insert(query, at: 0)
+        recentSearches = Array(recentSearches.prefix(Self.recentSearchesLimit))
+    }
+
+    mutating func clearRecentSearches() {
+        recentSearches = []
     }
 }
 
