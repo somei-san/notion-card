@@ -710,6 +710,8 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
 
     func setBarHeight(_ height: CGFloat) {
         if toolbarHost.view.superview == nil {
+            // 画面の下の余白（ホームバー）の分だけ中身が上へずれて、上側が切れるのを防ぐ
+            toolbarHost.safeAreaRegions = []
             toolbarHost.view.frame = bar.bounds
             toolbarHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             bar.addSubview(toolbarHost.view)
@@ -825,15 +827,19 @@ struct KeyboardToolbar: View {
     ]
 
     var body: some View {
-        if let onResumeWriting {
-            resumeRow(onResumeWriting)
-        } else if let dateSuggestions {
-            dateList(dateSuggestions)
-        } else if let tagSuggestions {
-            suggestionRow(tagSuggestions)
-        } else {
-            slimBar
+        Group {
+            if let onResumeWriting {
+                resumeRow(onResumeWriting)
+            } else if let dateSuggestions {
+                dateList(dateSuggestions)
+            } else if let tagSuggestions {
+                suggestionRow(tagSuggestions)
+            } else {
+                slimBar
+            }
         }
+        // iOS 26 はキーボードの上のボタンに丸い下地を足す。44ptのバーより高くなって切れるので付けない
+        .buttonStyle(.plain)
     }
 
     private func resumeRow(_ action: @escaping () -> Void) -> some View {
