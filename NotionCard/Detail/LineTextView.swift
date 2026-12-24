@@ -753,14 +753,17 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         }
     }
 
+    var enclosingScroll: UIScrollView? {
+        var view = superview
+        while let current = view, !(current is UIScrollView) { view = current.superview }
+        return view as? UIScrollView
+    }
+
     /// バーやカレンダーで見える範囲が狭くなったとき、書いている行が隠れないようにスクロールする。
     func revealCursor() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, isFirstResponder else { return }
-            var view = superview
-            while let current = view, !(current is UIScrollView) { view = current.superview }
-            // 指でスクロールしている間（下へスワイプしてキーボードを閉じる途中など）は動かさない
-            guard let scroll = view as? UIScrollView, !scroll.isDragging else { return }
+            // 指でスクロールしている間（下へスワイプしてキーボードを閉じる途中など）と、指を離して流れている間は動かさない
+            guard let self, isFirstResponder, let scroll = enclosingScroll, !scroll.isDragging, !scroll.isDecelerating else { return }
             let rect = bounds.height < 200 ? bounds : (selectedTextRange.map { self.caretRect(for: $0.end) } ?? bounds)
             scroll.scrollRectToVisible(convert(rect.insetBy(dx: 0, dy: -12), to: scroll), animated: true)
         }
@@ -922,6 +925,7 @@ struct KeyboardToolbar: View {
                                 .padding(.horizontal, 12)
                                 .frame(height: 36)
                                 .overlay(Capsule().strokeBorder(Palette.line))
+                                .contentShape(Capsule())
                         }
                         .foregroundStyle(Palette.text)
                     }
@@ -949,6 +953,7 @@ struct KeyboardToolbar: View {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 18))
                     .frame(width: 44, height: 36)
+                    .contentShape(Rectangle())
             }
             .foregroundStyle(Palette.text)
             .accessibilityLabel("キーボードを閉じる")
@@ -990,6 +995,7 @@ struct KeyboardToolbar: View {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 18))
                     .frame(width: 44, height: 40)
+                    .contentShape(Rectangle())
             }
             .foregroundStyle(Palette.text)
             .accessibilityLabel("キーボードを閉じる")

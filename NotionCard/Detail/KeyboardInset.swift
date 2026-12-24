@@ -38,6 +38,8 @@ final class KeyboardHeightView: UIView {
     private let probe = UIView()
     private weak var bar: InputBarView?
     private var reported: [CGFloat] = []
+    /// 指でキーボードを下げ始める前の、キーボードの高さ。閉じるか元の高さへ戻るとnil
+    private var heightBeforePull: CGFloat?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -67,6 +69,12 @@ final class KeyboardHeightView: UIView {
         report()
     }
 
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 画面から外れている間はキーボードの高さを測れないので、戻ったときに測り直す
+        if window != nil { report() }
+    }
+
     @objc private func barDidLayout(_ notification: Notification) {
         bar = notification.object as? InputBarView
         report()
@@ -94,12 +102,22 @@ final class KeyboardHeightView: UIView {
             guard let self, let window else { return }
             let values = [height, window.safeAreaInsets.bottom]
             guard values != reported else { return }
-            let isNarrower = values[0] > reported.first ?? 0
+            let oldHeight = reported.first ?? 0
+            let isNarrower = values[0] > oldHeight
+            let field = bar?.field.flatMap { $0.isFirstResponder ? $0 : nil }
+            if field == nil {
+                heightBeforePull = nil
+            } else if !isNarrower, heightBeforePull == nil, field?.enclosingScroll?.isTracking == true {
+                heightBeforePull = oldHeight
+            }
+            let isReturning = heightBeforePull != nil
+            if let before = heightBeforePull, values[0] >= before { heightBeforePull = nil }
             reported = values
             withAnimation(duration > 0 ? .easeOut(duration: duration) : nil) {
                 self.onChange?(values[0], values[1])
             }
-            if isNarrower { bar?.field?.revealCursor() }
+            // 下げかけたキーボードが戻るだけのときは、読んでいる場所からカーソルの行へスクロールさせない
+            if isNarrower, !isReturning { field?.revealCursor() }
         }
     }
 }
