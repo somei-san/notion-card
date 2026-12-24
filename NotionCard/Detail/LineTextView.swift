@@ -105,8 +105,11 @@ struct LineTextView: UIViewRepresentable {
                 view.selectedRange = NSRange(location: min(offset, length), length: 0)
                 if cursorRequest == request { cursorRequest = nil }
             }
-        } else if focusedID == id, !view.isFirstResponder, view.window != nil {
-            DispatchQueue.main.async { view.becomeFirstResponder() }
+        } else if focusedID == id, !view.isFirstResponder {
+            // 作られたばかりの欄は、まだ画面に載っていない。載ってからカーソルを入れる（Aa で行の種類を変えたとき）
+            DispatchQueue.main.async {
+                if view.window != nil { view.becomeFirstResponder() }
+            }
         } else if focusedID != id, view.isFirstResponder {
             DispatchQueue.main.async { view.resignFirstResponder() }
         }
