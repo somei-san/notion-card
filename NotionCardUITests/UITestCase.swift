@@ -206,6 +206,8 @@ class UITestCase: XCTestCase {
 
     /// カーソルのある行に打つ。
     func type(_ text: String) {
+        // 行の種類が変わった直後などは、カーソルが入り直すまで少しかかる
+        wait(app.descendants(matching: .textView).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch)
         app.typeText(text)
     }
 

@@ -43,19 +43,17 @@ final class ScreenTests: UITestCase {
         launch()
         wait(card("朝のトースト"))
         tap(app.buttons["データベースを切り替え：ノート"])
-        wait(app.buttons["アプリの設定"])
-        assertScreen("database-switcher")
-        tap(app.buttons["アプリの設定"])
         wait(app.buttons["データベースを追加"])
-        assertScreen("app-settings")
-        app.terminate()
+        assertScreen("database-switcher")
+        tap(app.buttons["閉じる"])
 
-        launch()
-        tap(app.buttons["このデータベースの設定"])
+        tap(app.buttons["設定"])
         let synced = app.staticTexts["最終同期"]
         wait(synced)
-        wait(button(containing: "タグ"))
         assertScreen("database-settings", masking: [row(synced)])
+        tap(app.buttons["アプリ全体"])
+        wait(app.buttons["データベースを追加"])
+        assertScreen("app-settings")
     }
 
     /// 初回の接続からデータベースの追加まで

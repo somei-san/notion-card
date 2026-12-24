@@ -92,6 +92,8 @@ jobs:
         # NotionKit が失敗しても、アプリの結果も1回で分かるようにする
         if: ${{ !cancelled() && steps.notionkit.outcome != 'skipped' }}
         run: |
+          # 起動に5分ほどかかるので、ビルドの裏で始めておく
+          scripts/ui-test-simulator.sh > /dev/null 2>&1 &
           xcodebuild build-for-testing \
             -project NotionCard.xcodeproj \
             -scheme NotionCard \
@@ -143,9 +145,11 @@ jobs:
             LOG="$RUNNER_TEMP/$name.log"
             [ -f "$LOG" ] || continue
             echo "== $name"
-            grep -E "^[^ ]+: error:|^error:|' (passed|failed) \([0-9]{2,}|' failed|Test Suite '.*\.xctest' (passed|failed)|Executed [0-9]+ tests|\*\* (TEST|BUILD)" "$LOG" || true
+            grep -E "^[^ ]+: error:|^error:|' (passed|failed) \([0-9]{2,}|' failed|Test Suite '.*\.xctest' (passed|failed)|Executed [0-9]+ tests|\*\* (TEST|BUILD)" "$LOG" | cut -c 1-400 || true
+            # 長いログは、落ちた段階の分だけ出す
+            grep -q '^\*\* TEST .*SUCCEEDED \*\*$' "$LOG" && continue
             echo "::group::$name のログの最後"
-            tail -n 150 "$LOG" | cut -c 1-400
+            tail -n $([ "$name" = ui ] && echo 2500 || echo 150) "$LOG" | cut -c 1-300
             echo "::endgroup::"
           done
           if ls "$RUNNER_TEMP"/snapshots/*.png >/dev/null 2>&1; then
@@ -156,16 +160,6 @@ jobs:
               echo '画像は成果物の `snapshots` にあります。意図した変更なら `scripts/accept-snapshots.sh '"$GITHUB_RUN_ID"'` で基準の画像を入れ替えます。'
             } >> "$GITHUB_STEP_SUMMARY"
           fi
-      - name: 画面のテストのログ
-        if: ${{ failure() }}
-        run: |
-          LOG="$RUNNER_TEMP/ui.log"
-          [ -f "$LOG" ] || exit 0
-          wc "$LOG"
-          head -n 100 "$LOG" | cut -c 1-400
-          echo "::group::最後の2500行"
-          tail -n 2500 "$LOG" | cut -c 1-300
-          echo "::endgroup::"
       # scripts/accept-snapshots.sh はここから取り出す。成果物の置き場所につながらない環境（クラウドのエージェント）でも使えるように
       - name: 違った画面の画像をログにも書く
         if: ${{ failure() }}
