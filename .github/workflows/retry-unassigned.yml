@@ -1,0 +1,54 @@
+# Macの実行機が割り当てられないまま打ち切られたCIだけを、自動でやり直す。
+# GitHub側のMacが足りないと、テストが1つも始まらずに打ち切られ、誰かがやり直すまでマージできないため。
+# テストが本当に落ちたとき、新しいpushで打ち切られたとき、人が止めたときは、やり直さない。
+name: 割り当てられなかったCIのやり直し
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+# workflow_run は main にあるこのファイルで動く。PRのコードはチェックアウトも実行もしない（書き込み権限を持つため）。
+permissions:
+  actions: write
+  checks: read
+
+jobs:
+  retry:
+    name: やり直す
+    # 最初の1回 + やり直し3回まで
+    if: ${{ github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.run_attempt < 4 }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      WORKFLOW_ID: ${{ github.event.workflow_run.workflow_id }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      EVENT: ${{ github.event.workflow_run.event }}
+    steps:
+      - name: 割り当てられずに打ち切られたか確かめて、やり直す
+        run: |
+          set -euo pipefail
+          jobs=$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[] | select(.conclusion == "cancelled" and (.steps | length) == 0) | .id')
+          unassigned=false
+          for job in $jobs; do
+            messages=$(gh api "repos/$REPO/check-runs/$job/annotations" --jq '.[].message')
+            if [[ "$messages" == *"was not acquired by Runner"* ]]; then unassigned=true; fi
+          done
+          if [ "$unassigned" = false ]; then
+            echo "割り当ての失敗ではないので、やり直さない"
+            exit 0
+          fi
+          # 古い実行をやり直すと、同じブランチの新しい実行を打ち切ってしまう
+          latest=$(gh api -X GET "repos/$REPO/actions/workflows/$WORKFLOW_ID/runs" \
+            -f branch="$BRANCH" -f event="$EVENT" -f per_page=1 --jq '.workflow_runs[0].id')
+          if [ "$latest" != "$RUN_ID" ]; then
+            echo "新しい実行（$latest）があるので、やり直さない"
+            exit 0
+          fi
+          gh api -X POST "repos/$REPO/actions/runs/$RUN_ID/rerun-failed-jobs"
+          echo "やり直した（${ATTEMPT}回目が割り当てられなかった）" | tee -a "$GITHUB_STEP_SUMMARY"

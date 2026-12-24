@@ -97,6 +97,8 @@ xcodebuild test -project NotionCard.xcodeproj -scheme NotionCard \
 
 CI（GitHub Actions）はPRごとに両方を、1台のMacで続けて実行する。`docs/`・`design/`・一番上の `.md` だけのPRでは、Macでのテストは飛ばす。
 
+GitHubのMacが足りず、割り当てられないまま打ち切られたCIは、`retry-unassigned.yml` が3回まで自動でやり直す。テストが本当に落ちたときはやり直さない。
+
 - Keychainを使うテストがあるので、`CODE_SIGNING_ALLOWED=NO` にはしない（署名がないとKeychainが -34018 で失敗する）。CIはチームなしのローカル署名でビルドしている。
 
 ## Notion APIのバージョン
