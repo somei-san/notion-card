@@ -51,6 +51,7 @@ final class ScreenProbe: XCTestCase {
         model.rememberSearch("本文")
         try await show(NavigationStack { SearchView(dataSourceID: "ds-1", tagPropertyID: "tag") }.environment(model), "search")
         try await show(Text(SearchHighlight.attributed("牛乳とパンの本文です", query: "本文 牛乳")), "highlight")
+        try await show(Text(RichTextRenderer.dateText(DateMention(start: "2026-12-25"), font: .body) + RichTextRenderer.userText("@山田", font: .body) + AttributedString("に渡す")), "mention")
         try await show(sheet, "tags-light")
         try await show(sheet.preferredColorScheme(.dark), "tags-dark", dark: true)
         try await show(NavigationStack { DatabaseSettingsView(dataSourceID: "ds-1") }.environment(model), "settings")
