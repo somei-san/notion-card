@@ -30,6 +30,10 @@ struct LineTextView: UIViewRepresentable {
     var onEndEditing: (() -> Void)?
     /// `#タグ` の入力（docs/editing.md 2.3）。タグ項目を使わないDBでは nil（`#` はただの文字）。
     var tagInput: TagInputCallbacks?
+    /// `@` で日付を入れられるか（docs/editing.md 2.5）。タイトルでは使わない
+    var allowsDates = false
+    /// キーボードを出さずにカレンダーだけを開いた・閉じた
+    var onCalendarOnly: ((Bool) -> Void)?
 
     /// 打っている `#タグ` を知らせる・チップに変える。
     struct TagInputCallbacks {
@@ -60,23 +64,22 @@ struct LineTextView: UIViewRepresentable {
             if let view { context.coordinator.attachToolbar(to: view) }
         }
         view.onBackspaceAtStart = { context.coordinator.parent.onBackspaceAtStart?() }
+        view.onDateTap = { [weak view] location in
+            if let view { context.coordinator.openCalendar(at: location, in: view) }
+        }
         return view
     }
 
     func updateUIView(_ view: LineUITextView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.isDark = context.environment.colorScheme == .dark
         let attributes = textAttributes
         if view.markedTextRange == nil { view.typingAttributes = attributes }
-        let current = view.attributedText ?? NSAttributedString()
         // 変換中に入れ直すと、変換中の文字が消える（書いている間も送信が終わるたびに画面が更新される）
         if view.markedTextRange != nil {
             // 確定したら textViewDidChange で書き込まれる
-        } else if current.string != text || context.coordinator.lastAttributes != AttributesKey(self) {
-            let selection = view.selectedRange
-            view.attributedText = NSAttributedString(string: text, attributes: attributes)
-            let length = (text as NSString).length
-            view.selectedRange = NSRange(location: min(selection.location, length), length: 0)
-            context.coordinator.lastAttributes = AttributesKey(self)
+        } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey {
+            context.coordinator.show(text, in: view)
         }
         view.placeholderLabel.text = placeholder
         view.placeholderLabel.font = attributes[.font] as? UIFont
@@ -89,7 +92,7 @@ struct LineTextView: UIViewRepresentable {
             DispatchQueue.main.async {
                 if !view.isFirstResponder { view.becomeFirstResponder() }
                 let length = (view.text as NSString).length
-                let offset = (text.prefix(request.offset) as Substring).utf16.count
+                let offset = (view.text.prefix(request.offset) as Substring).utf16.count
                 view.selectedRange = NSRange(location: min(offset, length), length: 0)
                 if cursorRequest == request { cursorRequest = nil }
             }
@@ -106,7 +109,7 @@ struct LineTextView: UIViewRepresentable {
         return CGSize(width: width, height: max(size.height, (textAttributes[.font] as? UIFont)?.lineHeight ?? 20))
     }
 
-    private var textAttributes: [NSAttributedString.Key: Any] {
+    fileprivate var textAttributes: [NSAttributedString.Key: Any] {
         let base = UIFont.systemFont(ofSize: fontSize, weight: bold ? .bold : .regular)
         let font = UIFontMetrics.default.scaledFont(for: base)
         let paragraph = NSMutableParagraphStyle()
@@ -126,12 +129,21 @@ struct LineTextView: UIViewRepresentable {
         let bold: Bool
         let struck: Bool
         let dimmed: Bool
+        // 日付は画像で描くので、変わったら描き直す
+        let dark: Bool
+        /// カレンダーを開いている日付の位置
+        let selectedDate: Int?
+        /// 日が変わったら「今日」「明日」を直す
+        let today: Date
 
-        init(_ view: LineTextView) {
+        init(_ view: LineTextView, dark: Bool, selectedDate: Int?) {
             fontSize = view.fontSize
             bold = view.bold
             struck = view.struck
             dimmed = view.dimmed
+            self.dark = dark
+            self.selectedDate = selectedDate
+            today = Calendar.current.startOfDay(for: Date())
         }
     }
 
@@ -141,6 +153,21 @@ struct LineTextView: UIViewRepresentable {
         var lastQuery: HashtagQuery?
         /// 変換中の文字があって、まだ `text` に書き込んでいない
         private var hasUnwrittenText = false
+        var isDark = false
+        /// 打っている途中の `@` と、その候補
+        private var dateQuery: DateQuery?
+        private(set) var dateCandidates: [DateInput.Candidate] = []
+        /// 開いているカレンダー
+        private(set) var calendar: OpenCalendar?
+
+        struct OpenCalendar: Equatable {
+            /// 日付の位置（文字数）
+            var offset: Int
+            /// 開いたときにキーボードが出ていた：閉じたらキーボードに戻る
+            var returnsToKeyboard: Bool
+            /// 開いたときのカーソル。ほかの文字を押して動いたら閉じる
+            var selection: NSRange
+        }
 
         init(_ parent: LineTextView) {
             self.parent = parent
@@ -148,13 +175,181 @@ struct LineTextView: UIViewRepresentable {
 
         /// キーボードの上のバーを付ける。付いていれば中身だけ新しくする。
         func attachToolbar(to view: LineUITextView) {
-            guard let toolbar = parent.toolbar else { return }
+            guard var toolbar = parent.toolbar else { return }
+            if calendar != nil {
+                toolbar.onResumeWriting = { [weak self, weak view] in
+                    if let view { self?.closeCalendar(in: view) }
+                }
+            } else if !dateCandidates.isEmpty {
+                toolbar.dateSuggestions = .init(
+                    options: dateCandidates,
+                    onPick: { [weak self, weak view] in
+                        if let view { self?.insertDate($0.date, in: view) }
+                    },
+                    onChoose: { [weak self, weak view] in
+                        guard let self, let view,
+                              let location = insertDate(DateLabel.mention(on: Date()), in: view) else { return }
+                        openCalendar(at: location, in: view)
+                    }
+                )
+            }
             view.toolbarHost.rootView = toolbar
+            // カレンダーだけを開いているときは、戻る先のキーボードが無いのでバーを出さない
+            view.setBarHeight(calendar?.returnsToKeyboard == false ? 0 : toolbar.height)
             guard view.inputAccessoryView == nil else { return }
-            view.toolbarHost.view.frame = CGRect(x: 0, y: 0, width: 0, height: 44)
             view.toolbarHost.view.backgroundColor = UIColor(Palette.page)
-            view.inputAccessoryView = view.toolbarHost.view
+            view.inputAccessoryView = view.bar
             if view.isFirstResponder { view.reloadInputViews() }
+        }
+
+        // MARK: 文字を入れ直す
+
+        var attributesKey: AttributesKey {
+            AttributesKey(parent, dark: isDark, selectedDate: calendar?.offset)
+        }
+
+        /// 入力欄の文字を入れ直す。カーソルは同じ位置に置く。
+        func show(_ text: String, in view: LineUITextView) {
+            let selection = view.selectedRange
+            let attributes = parent.textAttributes
+            view.attributedText = DateAttachment.attributed(
+                text, attributes: attributes, struck: parent.struck, dark: isDark, selectedOffset: calendar?.offset
+            )
+            let length = view.attributedText.length
+            view.selectedRange = NSRange(location: min(selection.location, length), length: 0)
+            view.typingAttributes = attributes
+            lastAttributes = attributesKey
+        }
+
+        // MARK: `@` で日付を入れる（docs/editing.md 2.5）
+
+        /// カーソルの前の `@` を調べて、候補が変わればバーを入れ替える。変換中（確定する前）の `@` でも出す。
+        private func updateDateQuery(_ textView: UITextView) {
+            guard parent.allowsDates, let view = textView as? LineUITextView else { return }
+            var query: DateQuery?
+            if view.isFirstResponder, calendar == nil, view.selectedRange.length == 0 {
+                query = DateInput.query(in: view.textWithDates, cursor: view.characterOffset(view.selectedRange.location))
+            }
+            let candidates = query.map { DateInput.candidates($0.name) } ?? []
+            dateQuery = query
+            guard candidates != dateCandidates else { return }
+            dateCandidates = candidates
+            attachToolbar(to: view)
+            view.revealCursor()
+        }
+
+        /// 打っている `@…` を日付に替える。入れた日付の位置を返す。
+        @discardableResult
+        func insertDate(_ date: DateMention, in view: LineUITextView) -> Int? {
+            guard let query = dateQuery else { return nil }
+            // 変換中の「@」は、先に確定させてから置き換える
+            if view.markedTextRange != nil { view.unmarkText() }
+            let characters = Array(view.textWithDates)
+            guard query.end <= characters.count, "@＠".contains(characters[query.start]) else { return nil }
+            let after = characters[query.end...]
+            // 続けて書きやすいよう、Notionと同じく後ろに空白を1つ入れる
+            let space = after.first?.isWhitespace == true ? "" : " "
+            let text = String(characters[..<query.start]) + date.token + space + String(after)
+            view.inputDelegate?.textWillChange(view)
+            show(text, in: view)
+            let location = view.utf16Offset(query.start)
+            view.selectedRange = NSRange(location: location + 2, length: 0)
+            view.inputDelegate?.textDidChange(view)
+            dateQuery = nil
+            dateCandidates = []
+            view.updatePlaceholder()
+            writeText(view)
+            attachToolbar(to: view)
+            return location
+        }
+
+        // MARK: 日付を押したときのカレンダー
+
+        /// - Parameter location: 押した日付の位置（UTF-16）
+        func openCalendar(at location: Int, in view: LineUITextView) {
+            if view.markedTextRange != nil { view.unmarkText() }
+            if hasUnwrittenText { writeText(view) }
+            let keepsKeyboard = calendar?.returnsToKeyboard ?? (parent.focusedID != nil || view.isFirstResponder)
+            dateQuery = nil
+            dateCandidates = []
+            calendar = OpenCalendar(
+                offset: view.characterOffset(location), returnsToKeyboard: keepsKeyboard, selection: view.selectedRange
+            )
+            show(view.textWithDates, in: view)
+            showCalendar(in: view, isNew: true)
+            attachToolbar(to: view)
+            if !keepsKeyboard { parent.onCalendarOnly?(true) }
+            if view.isFirstResponder {
+                view.reloadInputViews()
+            } else {
+                view.becomeFirstResponder()
+            }
+            view.revealCursor()
+        }
+
+        /// 開いているカレンダーの中身を、今の日付にそろえる。
+        private func showCalendar(in view: LineUITextView, isNew: Bool = false) {
+            guard let calendar else { return }
+            let characters = Array(view.textWithDates)
+            guard calendar.offset < characters.count, let date = DateMention(token: characters[calendar.offset]) else { return }
+            view.setCalendar(
+                DateCalendarView(
+                    date: date,
+                    showsGrabber: !calendar.returnsToKeyboard,
+                    bottomInset: view.window?.safeAreaInsets.bottom ?? 0,
+                    onChange: { [weak self, weak view] in
+                        if let view { self?.replaceDate(with: $0.token, in: view) }
+                    },
+                    onClear: { [weak self, weak view] in
+                        guard let self, let view else { return }
+                        replaceDate(with: "", in: view)
+                        closeCalendar(in: view)
+                    },
+                    onClose: { [weak self, weak view] in
+                        if let view { self?.closeCalendar(in: view) }
+                    }
+                ),
+                isNew: isNew
+            )
+        }
+
+        private func replaceDate(with replacement: String, in view: LineUITextView) {
+            guard let offset = calendar?.offset else { return }
+            var characters = Array(view.textWithDates)
+            guard offset < characters.count, DateMention(token: characters[offset]) != nil else { return }
+            characters.replaceSubrange(offset ... offset, with: Array(replacement))
+            let old = view.selectedRange.location
+            show(String(characters), in: view)
+            if replacement.isEmpty {
+                // 消した日付より後ろにあったカーソルは、1つ前へ
+                let location = view.utf16Offset(offset)
+                view.selectedRange = NSRange(location: old > location ? old - 1 : old, length: 0)
+            }
+            calendar?.selection = view.selectedRange
+            view.updatePlaceholder()
+            writeText(view)
+            if !replacement.isEmpty { showCalendar(in: view) }
+        }
+
+        func closeCalendar(in view: LineUITextView) {
+            guard let closing = calendar else { return }
+            finishCalendar(in: view)
+            if closing.returnsToKeyboard {
+                view.reloadInputViews()
+                view.revealCursor()
+            } else {
+                view.resignFirstResponder()
+            }
+        }
+
+        /// カレンダーを片付ける（キーボードを出すかどうかは呼ぶ側で決める）。
+        private func finishCalendar(in view: LineUITextView) {
+            guard let closing = calendar else { return }
+            calendar = nil
+            view.inputView = nil
+            show(view.textWithDates, in: view)
+            attachToolbar(to: view)
+            if !closing.returnsToKeyboard { parent.onCalendarOnly?(false) }
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
@@ -164,6 +359,8 @@ struct LineTextView: UIViewRepresentable {
         func textViewDidEndEditing(_ textView: UITextView) {
             // 変換中のままキーボードを閉じた・ほかの行へ移ったときも、見えている文字を残す
             if hasUnwrittenText { writeText(textView) }
+            if let view = textView as? LineUITextView { finishCalendar(in: view) }
+            updateDateQuery(textView)
             // ほかの行へ移ったときは、そちらが focusedID を書き換える
             DispatchQueue.main.async { [parent] in
                 guard !textView.isFirstResponder else { return }
@@ -194,21 +391,32 @@ struct LineTextView: UIViewRepresentable {
             // 変換中の文字は確定してから書き込む
             guard textView.markedTextRange == nil else {
                 hasUnwrittenText = true
+                updateDateQuery(textView)
                 return
             }
             writeText(textView)
             updateQuery(textView)
+            updateDateQuery(textView)
         }
 
         private func writeText(_ textView: UITextView) {
             hasUnwrittenText = false
-            let newText = textView.text.replacingOccurrences(of: "\n", with: " ")
+            let newText = DateAttachment.text(of: textView.attributedText).replacingOccurrences(of: "\n", with: " ")
             if parent.text != newText { parent.text = newText }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
             updateQuery(textView)
+            updateDateQuery(textView)
+            // カレンダーを開いたまま、同じ行のほかの文字を押した
+            if let calendar, calendar.returnsToKeyboard, textView.isFirstResponder, textView.selectedRange != calendar.selection {
+                DispatchQueue.main.async { [weak self, weak textView] in
+                    guard let self, let view = textView as? LineUITextView, let open = self.calendar,
+                          view.selectedRange != open.selection else { return }
+                    closeCalendar(in: view)
+                }
+            }
             // 文字が変わらない確定では textViewDidChange が来ないことがあるので、ここでも書き込む。
             // 確定の途中にも呼ばれるので、入力が済む次の回まで待つ
             guard hasUnwrittenText else { return }
@@ -236,8 +444,24 @@ struct LineTextView: UIViewRepresentable {
     }
 }
 
-/// 先頭での削除を受け取れる UITextView。
-final class LineUITextView: UITextView {
+/// キーボードの上のバーの入れ物。中身に合わせて高さを変える（キーボードを出し直すと変換が切れるので、出し直さない）。
+final class InputBarView: UIView {
+    var height: CGFloat = 44 {
+        didSet { if height != oldValue { invalidateIntrinsicContentSize() } }
+    }
+
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: height)
+    }
+}
+
+/// 先頭での削除と、日付のタップを受け取れる UITextView。
+final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
+    /// 日付を押した（UTF-16 での位置）
+    var onDateTap: ((Int) -> Void)?
+    let bar = InputBarView(frame: CGRect(x: 0, y: 0, width: 0, height: 44))
+    private lazy var dateTap = UITapGestureRecognizer(target: self, action: #selector(dateTapped))
+    private var calendarHost: UIHostingController<AnyView>?
     var onBackspaceAtStart: (() -> Void)?
     /// キーボードが出る直前
     var onWillFocus: (() -> Void)?
@@ -254,6 +478,124 @@ final class LineUITextView: UITextView {
             placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
             placeholderLabel.topAnchor.constraint(equalTo: topAnchor),
         ])
+        bar.autoresizingMask = .flexibleHeight
+        bar.clipsToBounds = true
+        dateTap.delegate = self
+        addGestureRecognizer(dateTap)
+    }
+
+    // MARK: - 日付
+
+    /// 入力欄の中身。日付は1文字の印（`DateMention.token`）にする。
+    var textWithDates: String { DateAttachment.text(of: attributedText) }
+
+    /// 日付は入力欄でも印でも1文字なので、文字数で数えた位置はどちらでも同じ。
+    func characterOffset(_ utf16: Int) -> Int {
+        let string = text as NSString
+        return string.substring(to: min(utf16, string.length)).count
+    }
+
+    func utf16Offset(_ characters: Int) -> Int {
+        (text.prefix(characters) as Substring).utf16.count
+    }
+
+    /// その場所にある日付の位置。指で押しやすいよう、上下と左右に少し広げて見る。
+    func dateLocation(at point: CGPoint) -> Int? {
+        var found: Int?
+        attributedText.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributedText.length)) { value, range, stop in
+            guard value is DateAttachment,
+                  let start = position(from: beginningOfDocument, offset: range.location),
+                  let end = position(from: start, offset: range.length),
+                  let textRange = textRange(from: start, to: end)
+            else { return }
+            if firstRect(for: textRange).insetBy(dx: -4, dy: -10).contains(point) {
+                found = range.location
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// 日付の上のタップは、カーソルを入れずに日付の操作にする。
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        let isOnDate = dateLocation(at: gestureRecognizer.location(in: self)) != nil
+        if gestureRecognizer === dateTap { return isOnDate }
+        if isOnDate, gestureRecognizer is UITapGestureRecognizer { return false }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    @objc private func dateTapped() {
+        if let location = dateLocation(at: dateTap.location(in: self)) { onDateTap?(location) }
+    }
+
+    /// 読み上げでも日付を変えられるように、行の操作に足す。
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            var actions = super.accessibilityCustomActions ?? []
+            attributedText.enumerateAttribute(.attachment, in: NSRange(location: 0, length: attributedText.length)) { value, range, _ in
+                guard let date = value as? DateAttachment else { return }
+                actions.append(UIAccessibilityCustomAction(name: "\(DateLabel.text(date.mention))を変える") { [weak self] _ in
+                    self?.onDateTap?(range.location)
+                    return true
+                })
+            }
+            return actions
+        }
+        set { super.accessibilityCustomActions = newValue }
+    }
+
+    /// 日付は部品なので、そのまま写すと貼った先で消える。見えている文字にして写す。
+    override func copy(_ sender: Any?) {
+        let selected = attributedText.attributedSubstring(from: selectedRange)
+        super.copy(sender)
+        if selected.containsAttachments(in: NSRange(location: 0, length: selected.length)) {
+            UIPasteboard.general.string = DateLabel.display(DateAttachment.text(of: selected))
+        }
+    }
+
+    override func cut(_ sender: Any?) {
+        let selected = attributedText.attributedSubstring(from: selectedRange)
+        super.cut(sender)
+        if selected.containsAttachments(in: NSRange(location: 0, length: selected.length)) {
+            UIPasteboard.general.string = DateLabel.display(DateAttachment.text(of: selected))
+        }
+    }
+
+    func setBarHeight(_ height: CGFloat) {
+        if toolbarHost.view.superview == nil {
+            toolbarHost.view.frame = bar.bounds
+            toolbarHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            bar.addSubview(toolbarHost.view)
+        }
+        bar.height = height
+    }
+
+    /// キーボードの代わりにカレンダーを出す。
+    func setCalendar(_ calendar: DateCalendarView, isNew: Bool) {
+        if isNew || calendarHost == nil {
+            let host = UIHostingController(rootView: AnyView(calendar))
+            host.safeAreaRegions = []
+            host.view.backgroundColor = UIColor(Palette.page)
+            let height = DateCalendarView.height(showsGrabber: calendar.showsGrabber) + calendar.bottomInset
+            host.view.frame = CGRect(x: 0, y: 0, width: window?.bounds.width ?? 390, height: height)
+            host.view.autoresizingMask = .flexibleWidth
+            calendarHost = host
+            inputView = host.view
+        } else {
+            calendarHost?.rootView = AnyView(calendar)
+        }
+    }
+
+    /// バーやカレンダーで見える範囲が狭くなったとき、書いている行が隠れないようにスクロールする。
+    func revealCursor() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            guard let self, isFirstResponder else { return }
+            var view = superview
+            while let current = view, !(current is UIScrollView) { view = current.superview }
+            guard let scroll = view as? UIScrollView else { return }
+            let rect = bounds.height < 200 ? bounds : (selectedTextRange.map { caretRect(for: $0.end) } ?? bounds)
+            scroll.scrollRectToVisible(convert(rect.insetBy(dx: 0, dy: -12), to: scroll), animated: true)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -299,6 +641,24 @@ struct KeyboardToolbar: View {
     var onDone: () -> Void
     /// `#タグ` を打っている間は、種類の切り替えの代わりにタグの候補を出す（docs/editing.md 2.3）
     var tagSuggestions: TagSuggestions?
+    /// `@` を打っている間は、日付の候補を縦に積んで出す（2.5）
+    var dateSuggestions: DateSuggestions?
+    /// 日付のカレンダーを開いている間は「続きを書く」だけを出す（2.5）
+    var onResumeWriting: (() -> Void)?
+
+    struct DateSuggestions {
+        var options: [DateInput.Candidate]
+        var onPick: (DateInput.Candidate) -> Void
+        /// 「日付を選ぶ」
+        var onChoose: () -> Void
+    }
+
+    static let rowHeight: CGFloat = 44
+
+    var height: CGFloat {
+        guard onResumeWriting == nil, let dateSuggestions else { return Self.rowHeight }
+        return Self.rowHeight * CGFloat(dateSuggestions.options.count + 1)
+    }
 
     struct TagSuggestions {
         var options: [SelectOption]
@@ -318,11 +678,62 @@ struct KeyboardToolbar: View {
     ]
 
     var body: some View {
-        if let tagSuggestions {
+        if let onResumeWriting {
+            resumeRow(onResumeWriting)
+        } else if let dateSuggestions {
+            dateList(dateSuggestions)
+        } else if let tagSuggestions {
             suggestionRow(tagSuggestions)
         } else {
             slimBar
         }
+    }
+
+    private func resumeRow(_ action: @escaping () -> Void) -> some View {
+        HStack {
+            Spacer()
+            Button(action: action) {
+                Label("続きを書く", systemImage: "keyboard")
+                    .font(.system(size: 14))
+                    .padding(.horizontal, 14)
+                    .frame(height: 32)
+                    .overlay(Capsule().strokeBorder(Palette.line))
+                    .contentShape(Rectangle())
+            }
+            .foregroundStyle(Palette.text)
+        }
+        .padding(.horizontal, 12)
+        .frame(height: Self.rowHeight)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
+    }
+
+    /// 日付の候補：横に並べると、すぐ下のキーボードの変換候補と見分けにくいので縦に積む。
+    private func dateList(_ suggestions: DateSuggestions) -> some View {
+        VStack(spacing: 0) {
+            ForEach(suggestions.options) { option in
+                dateRow(action: { suggestions.onPick(option) }) {
+                    Text(option.title).font(.system(size: 16)).foregroundStyle(Palette.text)
+                    Spacer()
+                    Text(option.detail).font(.system(size: 14)).foregroundStyle(Palette.faint)
+                }
+            }
+            dateRow(action: suggestions.onChoose) {
+                Text("日付を選ぶ").font(.system(size: 16)).foregroundStyle(Palette.text)
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Palette.faint)
+            }
+        }
+    }
+
+    private func dateRow(action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
+        Button(action: action) {
+            HStack { label() }
+                .padding(.horizontal, 22)
+                .frame(height: Self.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     }
 
     private func suggestionRow(_ suggestions: TagSuggestions) -> some View {

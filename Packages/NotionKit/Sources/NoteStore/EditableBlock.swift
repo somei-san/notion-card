@@ -4,7 +4,7 @@ import NotionKit
 /// アプリで書けるブロック1つ分の中身（docs/editing.md 2.2）。
 ///
 /// 書けるのは、段落・見出し1〜3・箇条書き・番号付きリスト・ToDo・引用で、
-/// 文字に装飾（太字、斜体、リンク、文字色、インラインコードなど）が無いものだけ。
+/// 文字に装飾（太字、斜体、リンク、文字色、インラインコードなど）が無いものだけ。`@` で入れた日付は書ける（issue #51）。
 /// 装飾があるブロックは `init?(_:)` が nil を返す（今は読むだけ。issue #18）。
 public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
@@ -19,6 +19,7 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
     }
 
     public var kind: Kind
+    /// 行の文字。日付は1文字の印（`DateMention.token`）で入っている。
     public var text: String
     /// ToDoのチェック。ToDo以外では常に false。
     public var checked: Bool
@@ -46,13 +47,16 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
         default: return nil
         }
         guard richText.allSatisfy(Self.isPlain) else { return nil }
-        self.init(kind: kind, text: richText.plainText, checked: checked)
+        self.init(kind: kind, text: richText.textWithDates, checked: checked)
     }
 
-    /// 装飾の無い、ただの文字か。メンションや数式もアプリでは書き戻せないので除く。
+    /// 日付をNotionの `plain_text` と同じ書き方にした文字。
+    public var plainText: String { DateMention.plainText(of: text) }
+
+    /// 装飾の無い、ただの文字か日付か。日付のほかのメンションや数式は、アプリでは書き戻せないので除く。
     static func isPlain(_ text: RichText) -> Bool {
         let a = text.annotations
-        return text.type == "text" && text.href == nil
+        return (text.type == "text" || text.date != nil) && text.href == nil
             && !a.bold && !a.italic && !a.strikethrough && !a.underline && !a.code && a.color == .default
     }
 
@@ -82,7 +86,12 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
 
     /// 送るときのリッチテキスト。
     var requestRichText: [[String: Any]] {
-        Self.chunks(text).map { ["type": "text", "text": ["content": $0]] }
+        DateMention.segments(of: text).flatMap { segment -> [[String: Any]] in
+            switch segment {
+            case let .text(text): Self.chunks(text).map { ["type": "text", "text": ["content": $0]] }
+            case let .date(date): [date.requestRichText]
+            }
+        }
     }
 
     /// 種類名の下に入る中身（`rich_text` と、ToDoなら `checked`）。
@@ -106,17 +115,36 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
 
     /// Notionが返すのと同じ形のリッチテキスト（端末の表示用）。
     var storedRichText: [[String: Any]] {
-        Self.chunks(text).map { chunk in
-            [
-                "type": "text",
-                "text": ["content": chunk, "link": NSNull()] as [String: Any],
-                "plain_text": chunk,
-                "href": NSNull(),
-                "annotations": [
-                    "bold": false, "italic": false, "strikethrough": false,
-                    "underline": false, "code": false, "color": "default",
-                ] as [String: Any],
-            ]
+        let annotations: [String: Any] = [
+            "bold": false, "italic": false, "strikethrough": false,
+            "underline": false, "code": false, "color": "default",
+        ]
+        return DateMention.segments(of: text).flatMap { segment -> [[String: Any]] in
+            switch segment {
+            case let .text(text):
+                return Self.chunks(text).map { chunk in
+                    [
+                        "type": "text",
+                        "text": ["content": chunk, "link": NSNull()] as [String: Any],
+                        "plain_text": chunk,
+                        "href": NSNull(),
+                        "annotations": annotations,
+                    ]
+                }
+            case let .date(date):
+                let value: [String: Any] = [
+                    "start": date.start,
+                    "end": date.end as Any? ?? NSNull(),
+                    "time_zone": date.timeZone as Any? ?? NSNull(),
+                ]
+                return [[
+                    "type": "mention",
+                    "mention": ["type": "date", "date": value] as [String: Any],
+                    "plain_text": date.notionPlainText,
+                    "href": NSNull(),
+                    "annotations": annotations,
+                ]]
+            }
         }
     }
 

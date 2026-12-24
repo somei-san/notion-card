@@ -42,6 +42,8 @@ struct NoteDetailView: View {
     /// 押したばかりのチェック（書けない行のToDo用）。端末から読み直すまで、押した後の値を見せる
     @State private var justToggled: [String: Bool] = [:]
     @State private var isCheckedExpanded = true
+    /// キーボードを出さずに、日付のカレンダーだけを開いている（docs/editing.md 2.5）
+    @State private var isCalendarOnly = false
 
     private static let titleID = "title"
 
@@ -101,6 +103,19 @@ struct NoteDetailView: View {
             .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
+        .overlay {
+            // カレンダーの外を押すか、下へスワイプで閉じる。押した先のチェックや行には触らない
+            if isCalendarOnly {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { focusedID = nil }
+                    .gesture(DragGesture().onEnded { if $0.translation.height > 40 { focusedID = nil } })
+                    .accessibilityElement()
+                    .accessibilityLabel("カレンダーを閉じる")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { focusedID = nil }
+            }
+        }
         .background(Palette.page)
         .foregroundStyle(Palette.text)
         .toolbar {
@@ -379,7 +394,8 @@ struct NoteDetailView: View {
                 onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
                 onBackspaceAtStart: { backspaceAtStart(line.id) },
                 onEndEditing: { if line.id == blankID { isAddingItem = false } },
-                tagInput: tagInput(for: line.id)
+                tagInput: tagInput(for: line.id),
+                onCalendarOnly: { isCalendarOnly = $0 }
             )
             if !line.children.isEmpty {
                 BlockListView(blocks: line.children, context: context, depth: 1)
@@ -853,6 +869,7 @@ struct EditableLineRow: View {
     var onBackspaceAtStart: () -> Void
     var onEndEditing: (() -> Void)?
     var tagInput: LineTextView.TagInputCallbacks?
+    var onCalendarOnly: ((Bool) -> Void)?
 
     var body: some View {
         switch block.kind {
@@ -890,7 +907,7 @@ struct EditableLineRow: View {
                 .buttonStyle(.plain)
                 .padding(.leading, -ToDoLayout.tapOutset)
                 .sensoryFeedback(.selection, trigger: block.checked)
-                .accessibilityLabel(block.text.isEmpty ? "空の項目" : block.text)
+                .accessibilityLabel(block.text.isEmpty ? "空の項目" : DateLabel.display(block.text))
                 .accessibilityValue(block.checked ? "完了" : "未完了")
                 field(size: 17, struck: block.checked, dimmed: block.checked)
                     .padding(.vertical, 12)
@@ -925,7 +942,9 @@ struct EditableLineRow: View {
             onReturn: onReturn,
             onBackspaceAtStart: onBackspaceAtStart,
             onEndEditing: onEndEditing,
-            tagInput: tagInput
+            tagInput: tagInput,
+            allowsDates: true,
+            onCalendarOnly: onCalendarOnly
         )
     }
 }
