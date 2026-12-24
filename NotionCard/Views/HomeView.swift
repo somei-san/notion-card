@@ -9,6 +9,7 @@ struct HomeView: View {
     @State private var network = NetworkMonitor()
     @State private var isShowingSwitcher = false
     @State private var isShowingDatabaseSettings = false
+    @State private var isShowingAppSettings = false
     @State private var openedNote: NoteSummary?
     @State private var isShowingSearch = false
     /// 一覧の＋で作ったノート（docs/editing.md 2.1）
@@ -32,6 +33,9 @@ struct HomeView: View {
                 if let database = model.currentDatabase {
                     DatabaseSettingsView(dataSourceID: database.dataSourceID)
                 }
+            }
+            .navigationDestination(isPresented: $isShowingAppSettings) {
+                AppSettingsView()
             }
             .navigationDestination(isPresented: $isShowingSearch) {
                 if let database = model.currentDatabase {
@@ -253,13 +257,23 @@ struct HomeView: View {
             .accessibilityLabel("検索")
         }
         ToolbarItem(placement: .topBarTrailing) {
-            Button {
-                isShowingDatabaseSettings = true
+            // 設定の入口はここ1か所（issue #63）
+            Menu {
+                Button {
+                    isShowingDatabaseSettings = true
+                } label: {
+                    Label("このデータベースの設定", systemImage: "square.stack")
+                }
+                Button {
+                    isShowingAppSettings = true
+                } label: {
+                    Label("アプリの設定", systemImage: "gearshape")
+                }
             } label: {
                 Image(systemName: "slider.horizontal.3")
                     .foregroundStyle(Palette.text)
             }
-            .accessibilityLabel("このデータベースの設定")
+            .accessibilityLabel("設定")
         }
     }
 }
