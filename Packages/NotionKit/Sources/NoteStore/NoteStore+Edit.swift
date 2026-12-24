@@ -180,6 +180,62 @@ extension NoteStore {
         try recomputeSummary(pageID: pageID)
     }
 
+    /// ページのすぐ下のブロックを動かす（並び替え：issue #58）。
+    /// - Parameter afterBlockID: このブロックの後ろへ。nil ならページの先頭。
+    public func moveBlock(pageID rawPageID: String, blockID rawBlockID: String, after rawAfterBlockID: String?, at now: Date = Date()) throws {
+        let pageID = try resolvedID(rawPageID)
+        let blockID = try resolvedID(rawBlockID)
+        let afterBlockID = try rawAfterBlockID.map(resolvedID)
+        var ids = try childIDs(pageID: pageID, of: pageID)
+        guard let from = ids.firstIndex(of: blockID), afterBlockID != blockID else { return }
+        let previous = from > 0 ? ids[from - 1] : nil
+        guard previous != afterBlockID else { return }
+        ids.remove(at: from)
+        if let afterBlockID {
+            guard let index = ids.firstIndex(of: afterBlockID) else { return }
+            ids.insert(blockID, at: index + 1)
+        } else {
+            ids.insert(blockID, at: 0)
+        }
+        try db.transaction {
+            let update = try db.prepare("UPDATE blocks SET position = ? WHERE page_id = ? AND id = ?")
+            for (position, id) in ids.enumerated() {
+                try update.run(.int(position), .text(pageID), .text(id))
+            }
+            try enqueue(.moveBlock(.init(blockID: blockID, pageID: pageID, afterBlockID: afterBlockID, fromAfterBlockID: previous)))
+            try touch(pageID: pageID, at: now)
+        }
+        try recomputeSummary(pageID: pageID)
+    }
+
+    /// チェックを変えた項目を、チェック済みと未チェックのまとまりに合わせて動かす（issue #59）。
+    /// - Parameter blockIDs: チェックを変えた項目。ほかの項目は動かさない。
+    /// - Returns: 動かした数
+    @discardableResult
+    public func groupToggled(pageID rawPageID: String, blockIDs: Set<String>, at now: Date = Date()) throws -> Int {
+        let pageID = try resolvedID(rawPageID)
+        let toggled = Set(try blockIDs.map(resolvedID))
+        let items = try blocks(pageID: pageID).compactMap { stored -> CheckedOrder.Item? in
+            guard case let .toDo(toDo) = stored.block.content else { return nil }
+            return .init(id: stored.block.id, checked: toDo.checked)
+        }
+        let order = try childIDs(pageID: pageID, of: pageID)
+        let moves = CheckedOrder.moves(items, toggled: toggled) { id in
+            order.firstIndex(of: id).flatMap { $0 > 0 ? order[$0 - 1] : nil }
+        }
+        for move in moves { try moveBlock(pageID: pageID, blockID: move.id, after: move.after, at: now) }
+        return moves.count
+    }
+
+    /// 端末の本文での子ブロック（並び順）。
+    func childIDs(pageID: String, of parentID: String) throws -> [String] {
+        let statement = try db.prepare("SELECT id FROM blocks WHERE page_id = ? AND parent_id = ? ORDER BY position")
+        try statement.bind(.text(pageID), .text(parentID))
+        var ids: [String] = []
+        while try statement.step() { ids.append(statement.text(0)) }
+        return ids
+    }
+
     public func setTitle(pageID rawPageID: String, title: String, at now: Date = Date()) throws {
         let pageID = try resolvedID(rawPageID)
         let statement = try db.prepare("SELECT title FROM pages WHERE id = ?")
@@ -359,6 +415,42 @@ extension NoteStore {
         try removePendingEdit(seq: seq)
         try adoptBlock(pageID: update.pageID, localID: update.blockID, json: json, newID: newID)
         try enqueue(.deleteBlock(.init(blockID: update.blockID, pageID: update.pageID, before: update.before)))
+    }
+
+    /// 動かした先に同じ中身のブロックを作れたとき：IDを子ブロックごと付け替え、元を消す操作を積む。
+    /// 端末の中身はそのまま残す（まだ送っていない書き換えやチェックが消えないように）。
+    /// 消すのに失敗しても、足すところからやり直して同じ行が2つできないように分けておく。
+    func finishMove(_ move: PendingEdit.MoveBlock, seq: Int, ids: [(old: String, new: String)], copied: Data) throws {
+        try db.transaction {
+            try removePendingEdit(seq: seq)
+            try renameBlocks(pageID: move.pageID, ids: ids)
+            try enqueue(.removeMoved(.init(blockID: move.blockID, pageID: move.pageID, copied: copied)))
+        }
+        try recomputeSummary(pageID: move.pageID)
+    }
+
+    /// 動かしたブロックの子ブロックのIDを付け替える。
+    func adoptMovedChildren(pageID: String, ids: [(old: String, new: String)]) throws {
+        try db.transaction { try renameBlocks(pageID: pageID, ids: ids) }
+    }
+
+    /// 端末のブロックのIDだけを付け替える（中身と並びはそのまま）。
+    private func renameBlocks(pageID: String, ids: [(old: String, new: String)]) throws {
+        for (old, new) in ids {
+            if let json = try blockJSON(pageID: pageID, blockID: old),
+               var object = try JSONSerialization.jsonObject(with: json) as? [String: Any] {
+                object["id"] = new
+                try db.prepare("UPDATE blocks SET id = ?, json = ? WHERE page_id = ? AND id = ?").run(
+                    .text(new), .blob(try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])),
+                    .text(pageID), .text(old)
+                )
+            }
+            try db.prepare("UPDATE blocks SET parent_id = ? WHERE page_id = ? AND parent_id = ?")
+                .run(.text(new), .text(pageID), .text(old))
+            try db.prepare("UPDATE pending_checks SET block_id = ? WHERE block_id = ?").run(.text(new), .text(old))
+            try replaceQueuedID(old, with: new)
+            try addAlias(old, new)
+        }
     }
 
     /// 端末で作ったページをNotionで作れたとき。IDとURLを付け替える。

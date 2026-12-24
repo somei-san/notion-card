@@ -23,7 +23,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
       - name: アプリに関わる変更があるか
@@ -64,7 +64,7 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
       DESTINATION: platform=iOS Simulator,OS=26.2,name=iPhone 17
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # brew install だと Intel 版ではソースからビルドされて6〜9分かかるので、公式の配布物を使う。
       # 版を上げるときは SHA256 も書きかえる。
       - name: XcodeGen を入れる

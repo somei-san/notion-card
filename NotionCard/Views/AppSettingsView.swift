@@ -4,6 +4,7 @@ import SwiftUI
 struct AppSettingsView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppLock.self) private var lock
+    @State private var isConfirmingSink = false
     @State private var isConfirmingDisconnect = false
 
     var body: some View {
@@ -62,8 +63,16 @@ struct AppSettingsView: View {
                     get: { model.settings.groupCheckedToDos },
                     set: { try? model.setGroupCheckedToDos($0) }
                 ))
+                if model.settings.groupCheckedToDos {
+                    Toggle("Notionの本文でも下へ移す", isOn: Binding(
+                        get: { model.settings.sinksCheckedInNotion },
+                        set: { enabled in
+                            if enabled { isConfirmingSink = true } else { try? model.setSinksCheckedInNotion(false) }
+                        }
+                    ))
+                }
             } footer: {
-                Text("ToDoだけのページ（買い物リストなど）で、チェックした項目を下にまとめて折りたためるようにします。Notionの並びは変えません。")
+                Text("ToDoだけのページ（買い物リストなど）で、チェックした項目を下にまとめて折りたためるようにします。「Notionの本文でも下へ移す」がオフなら、Notionの並びは変えません。")
             }
 
             Section {
@@ -76,6 +85,12 @@ struct AppSettingsView: View {
         }
         .navigationTitle("アプリの設定")
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Notionの本文でも下へ移しますか？", isPresented: $isConfirmingSink) {
+            Button("オンにする") { try? model.setSinksCheckedInNotion(true) }
+            Button("キャンセル", role: .cancel) {}
+        } message: {
+            Text("ノートを閉じたときに、このアプリでチェックを変えた項目を移します。移した行の期限、リマインド、コメントは消えます。その行へのリンクは、ページ全体へのリンクになります。元には戻せません。")
+        }
         .confirmationDialog(
             "Notionとの接続を解除しますか？",
             isPresented: $isConfirmingDisconnect,
