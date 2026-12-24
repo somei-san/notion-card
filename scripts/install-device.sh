@@ -16,7 +16,8 @@
 # 入れた日からではないので、入れ直しても、Xcode が前のプロファイルを使い回すと期限は延びない。
 # 期限が近いときは、プロファイルを消して Xcode に作り直させてからビルドする。
 #
-# 署名のチームの ID は、環境変数 NOTION_CARD_TEAM で渡す(docs/development.md の「iPhoneに入れる」)。
+# 署名のチームの ID は、環境変数 NOTION_CARD_TEAM か、無ければ scripts/schedule-install.sh で登録した値を使う
+# (docs/development.md の「iPhoneに入れる」)。
 # 入れる iPhone は、ペアリング済みの iPhone が 1 台ならそれを使う。2 台以上あるときは、
 # 環境変数 NOTION_CARD_DEVICE に iPhone の名前か UDID を入れる。
 # iPhone は USB でつなぐか、Xcode の Devices で「Connect via network」を入れて同じ Wi-Fi に置く
@@ -72,8 +73,17 @@ fail() {
   exit 1
 }
 
+# 手で回すときに毎回 ID を渡さなくて済むよう、定期実行に登録した値を読む
 if [ -z "${NOTION_CARD_TEAM:-}" ]; then
-  log "NOTION_CARD_TEAM が空。署名のチームの ID を入れて実行する(docs/development.md の「iPhoneに入れる」)"
+  plist="$HOME/Library/LaunchAgents/io.github.somei-san.notion-card.install.plist"
+  # plutil は、キーが無いときのエラーも標準出力に出すので、成功したときだけ使う
+  if registered=$(plutil -extract EnvironmentVariables.NOTION_CARD_TEAM raw -o - "$plist" 2>/dev/null); then
+    export NOTION_CARD_TEAM=$registered
+  fi
+fi
+
+if [ -z "${NOTION_CARD_TEAM:-}" ]; then
+  log "署名のチームの ID が無い。scripts/schedule-install.sh で登録するか、NOTION_CARD_TEAM に入れて実行する(docs/development.md の「iPhoneに入れる」)"
   notify "署名のチームの ID が無く、入れられませんでした"
   exit 1
 fi

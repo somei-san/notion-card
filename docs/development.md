@@ -39,7 +39,7 @@ Apple Developer Program に入らなくても、Xcode から自分のiPhoneに�
 ```sh
 NOTION_CARD_TEAM=チームID scripts/schedule-install.sh   # 登録する（登録し直すときも同じ）
 scripts/schedule-install.sh --remove                    # 登録を外す
-scripts/install-device.sh                               # 今すぐ入れる（NOTION_CARD_TEAM が要る）
+scripts/install-device.sh                               # 今すぐ入れる（チームIDは、登録した値を使う）
 ```
 
 - launchd が6時間おきに `scripts/install-device.sh --auto` を回す。回すのは手元のブランチではなく main にあるスクリプト。
