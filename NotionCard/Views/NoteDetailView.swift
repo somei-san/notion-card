@@ -149,7 +149,8 @@ struct NoteDetailView: View {
                     .accessibilityAction { focusedID = nil }
             }
         }
-        .background(Palette.page)
+        // キーボードの後ろまで塗る（塗らないと、バーとの境目に黒い帯が見える）
+        .background { Palette.page.ignoresSafeArea() }
         .foregroundStyle(Palette.text)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {

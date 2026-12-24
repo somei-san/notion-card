@@ -10,6 +10,10 @@ enum RichTextRenderer {
                 result += dateText(date, font: .system(size: baseSize, weight: bold || text.annotations.bold ? .bold : .regular))
                 continue
             }
+            if text.isUserMention {
+                result += userText(text.plainText, font: .system(size: baseSize, weight: bold || text.annotations.bold ? .bold : .regular))
+                continue
+            }
             var piece = AttributedString(text.plainText)
             let a = text.annotations
             var font = Font.system(size: baseSize)
@@ -35,9 +39,18 @@ enum RichTextRenderer {
 
     /// `@` で入れた日付：灰色の「@6月21日」（issue #51）。
     static func dateText(_ date: DateMention, font: Font) -> AttributedString {
+        mentionText(DateLabel.text(date), font: font)
+    }
+
+    /// `@` で入れた人：日付と同じ灰色の「@名前」（issue #52）。Notionが返す文字には、はじめから `@` が付いている。
+    static func userText(_ plainText: String, font: Font) -> AttributedString {
+        mentionText(plainText.hasPrefix("@") ? String(plainText.dropFirst()) : plainText, font: font)
+    }
+
+    private static func mentionText(_ text: String, font: Font) -> AttributedString {
         var at = AttributedString("@")
         at.foregroundColor = Palette.dateMark
-        var label = AttributedString(DateLabel.text(date))
+        var label = AttributedString(text)
         label.foregroundColor = Palette.faint
         var result = at + label
         result.font = font
