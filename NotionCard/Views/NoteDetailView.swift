@@ -52,6 +52,8 @@ struct NoteDetailView: View {
     @State private var rowHeights = RowHeights()
     /// 動かしてよいか確認している並び替え。画面ではもう動かしてある
     @State private var moveToConfirm: LineMove?
+    /// キーボードを出さずに、日付のカレンダーだけを開いている（docs/editing.md 2.5）
+    @State private var isCalendarOnly = false
 
     private static let titleID = "title"
 
@@ -119,6 +121,19 @@ struct NoteDetailView: View {
             .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
+        .overlay {
+            // カレンダーの外を押すか、下へスワイプで閉じる。押した先のチェックや行には触らない
+            if isCalendarOnly {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture { focusedID = nil }
+                    .gesture(DragGesture().onEnded { if $0.translation.height > 40 { focusedID = nil } })
+                    .accessibilityElement()
+                    .accessibilityLabel("カレンダーを閉じる")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { focusedID = nil }
+            }
+        }
         .background(Palette.page)
         .foregroundStyle(Palette.text)
         .toolbar {
@@ -417,7 +432,7 @@ struct NoteDetailView: View {
         }
     }
 
-    // MARK: - つまんで並び替える（docs/editing.md 2.5、issue #58）
+    // MARK: - つまんで並び替える（docs/editing.md 2.6、issue #58）
 
     /// つまみを出す表示のとき、行を右へずらす幅。
     private var handleInset: CGFloat { showsAddItem ? ToDoLayout.handleInset : 0 }
@@ -468,7 +483,7 @@ struct NoteDetailView: View {
             .frame(height: 48)
             .overlay(alignment: .leading) {
                 DragHandle(
-                    label: (line.draft?.text ?? line.stored?.block.plainText).flatMap { $0.isEmpty ? nil : $0 } ?? "空の項目",
+                    label: handleLabel(line),
                     onBegin: { beginReorder(line.id, movable: movable) },
                     onMove: { moveReorder($0) },
                     onEnd: { endReorder(commits: $0) },
@@ -483,6 +498,19 @@ struct NoteDetailView: View {
                 .offset(x: -ToDoLayout.pageMargin)
             }
             .offset(x: -ToDoLayout.handleInset))
+    }
+
+    /// 読み上げに使う、行の文字（日付の印は日付にする）。
+    private func handleLabel(_ line: EditLine) -> String {
+        let text = line.draft.map { draft in
+            DateMention.segments(of: draft.text).map { segment in
+                switch segment {
+                case let .text(text): return text
+                case let .date(date): return date.notionPlainText
+                }
+            }.joined()
+        } ?? line.stored?.block.plainText ?? ""
+        return text.isEmpty ? "空の項目" : text
     }
 
     private func beginReorder(_ id: String, movable: [String]) {
@@ -570,7 +598,8 @@ struct NoteDetailView: View {
                     onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
                     onBackspaceAtStart: { backspaceAtStart(line.id) },
                     onEndEditing: { if line.id == blankID { isAddingItem = false } },
-                    tagInput: tagInput(for: line.id)
+                    tagInput: tagInput(for: line.id),
+                    onCalendarOnly: { isCalendarOnly = $0 }
                 )
             } else if let stored = line.stored {
                 // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
@@ -1073,6 +1102,7 @@ struct EditableLineRow: View {
     var onBackspaceAtStart: () -> Void
     var onEndEditing: (() -> Void)?
     var tagInput: LineTextView.TagInputCallbacks?
+    var onCalendarOnly: ((Bool) -> Void)?
 
     var body: some View {
         switch block.kind {
@@ -1110,7 +1140,7 @@ struct EditableLineRow: View {
                 .buttonStyle(.plain)
                 .padding(.leading, -tapOutset)
                 .sensoryFeedback(.selection, trigger: block.checked)
-                .accessibilityLabel(block.text.isEmpty ? "空の項目" : block.text)
+                .accessibilityLabel(block.text.isEmpty ? "空の項目" : DateLabel.display(block.text))
                 .accessibilityValue(block.checked ? "完了" : "未完了")
                 field(size: 17, struck: block.checked, dimmed: block.checked)
                     .padding(.vertical, 12)
@@ -1145,7 +1175,9 @@ struct EditableLineRow: View {
             onReturn: onReturn,
             onBackspaceAtStart: onBackspaceAtStart,
             onEndEditing: onEndEditing,
-            tagInput: tagInput
+            tagInput: tagInput,
+            allowsDates: true,
+            onCalendarOnly: onCalendarOnly
         )
     }
 }

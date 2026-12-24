@@ -2,7 +2,7 @@
 import XCTest
 @testable import NoteStore
 
-/// 並び替え（docs/editing.md 2.5、issue #58）。
+/// 並び替え（docs/editing.md 2.6、issue #58）。
 final class MoveBlockTests: XCTestCase {
     private var directory: URL!
     private var notion: FakeNotion!

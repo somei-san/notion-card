@@ -1,7 +1,7 @@
 import Foundation
 import NotionKit
 
-/// `@` で入れた日付の見せ方（issue #51、docs/spec.md 4.6）。画面に依らないのでテストできる。
+/// `@` で入れた日付の見せ方と、日の変え方（issue #51、docs/spec.md 4.6、docs/editing.md 2.5）。画面に依らないのでテストできる。
 enum DateLabel {
     /// 端末のカレンダーで見た、日と時刻。
     struct Moment: Equatable {
@@ -15,6 +15,8 @@ enum DateLabel {
         func midnight(_ calendar: Calendar) -> Date? {
             calendar.date(from: DateComponents(year: year, month: month, day: day))
         }
+
+        var isoDay: String { String(format: "%04d-%02d-%02d", year, month, day) }
     }
 
     // MARK: - 読む
@@ -107,5 +109,69 @@ enum DateLabel {
             case let .date(date): "@" + Self.text(date, now: now, calendar: calendar)
             }
         }.joined()
+    }
+
+    // MARK: - 変える
+
+    static func mention(on date: Date, calendar: Calendar = .current) -> DateMention {
+        DateMention(start: day(of: date, calendar).isoDay)
+    }
+
+    private static func day(of date: Date, _ calendar: Calendar) -> Moment {
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        return Moment(year: c.year ?? 0, month: c.month ?? 0, day: c.day ?? 0)
+    }
+
+    /// 日を変える。時刻はそのまま。終わりの日があれば、同じ日数だけずらす。
+    static func moving(_ date: DateMention, to newDay: Date, calendar: Calendar = .current) -> DateMention {
+        guard let old = moment(date.start, timeZone: date.timeZone, calendar: calendar)?.midnight(calendar),
+              let days = calendar.dateComponents([.day], from: old, to: calendar.startOfDay(for: newDay)).day
+        else { return mention(on: newDay, calendar: calendar) }
+        var result = date
+        result.start = shifted(date.start, days: days)
+        result.end = date.end.map { shifted($0, days: days) }
+        return result
+    }
+
+    /// 先頭の `2026-12-25` だけを進める。時刻と時差の文字は変えない。
+    private static func shifted(_ value: String, days: Int) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? calendar.timeZone
+        guard let start = moment(String(value.prefix(10)), timeZone: nil, calendar: calendar)?.midnight(calendar),
+              let moved = calendar.date(byAdding: .day, value: days, to: start)
+        else { return value }
+        return day(of: moved, calendar).isoDay + value.dropFirst(10)
+    }
+
+    /// 時刻を付ける・変える。終わりの日があれば、そちらにも時刻を付ける（片方だけにはしない）。
+    static func settingTime(_ date: DateMention, hour: Int, minute: Int, calendar: Calendar = .current) -> DateMention {
+        guard var start = moment(date.start, timeZone: date.timeZone, calendar: calendar) else { return date }
+        start.hour = hour
+        start.minute = minute
+        var end = date.end.flatMap { moment($0, timeZone: date.timeZone, calendar: calendar) }
+        if end?.hour == nil {
+            end?.hour = hour
+            end?.minute = minute
+        }
+        return DateMention(start: iso(start, calendar), end: end.map { iso($0, calendar) })
+    }
+
+    static func removingTime(_ date: DateMention, calendar: Calendar = .current) -> DateMention {
+        guard let start = moment(date.start, timeZone: date.timeZone, calendar: calendar) else { return date }
+        let end = date.end.flatMap { moment($0, timeZone: date.timeZone, calendar: calendar) }
+        return DateMention(start: start.isoDay, end: end?.isoDay)
+    }
+
+    /// `2026-12-25T09:00:00+09:00`
+    private static func iso(_ moment: Moment, _ calendar: Calendar) -> String {
+        let components = DateComponents(
+            year: moment.year, month: moment.month, day: moment.day, hour: moment.hour, minute: moment.minute
+        )
+        let seconds = calendar.date(from: components).map { calendar.timeZone.secondsFromGMT(for: $0) } ?? 0
+        let offset = abs(seconds) / 60
+        let sign = seconds < 0 ? "-" : "+"
+        return moment.isoDay
+            + String(format: "T%02d:%02d:00", moment.hour ?? 0, moment.minute ?? 0)
+            + sign + String(format: "%02d:%02d", offset / 60, offset % 60)
     }
 }
