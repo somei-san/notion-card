@@ -33,6 +33,11 @@ public actor NoteStore {
     }
 
     private static func migrate(_ db: SQLiteConnection) throws {
+        try migrateVersions(db)
+        try addBodyUnsettledColumn(db)
+    }
+
+    private static func migrateVersions(_ db: SQLiteConnection) throws {
         let version = try db.userVersion
         guard version < schemaVersion else { return }
         if version < 1 { try migrateToV1(db) }
@@ -43,6 +48,19 @@ public actor NoteStore {
         // V4（M8のブロック）とV7（段組み）は、どちらも冒頭と検索用の文字列の作り直し
         if version < 7 { try rebuildSummaries(db) }
         try db.execute("PRAGMA user_version = \(schemaVersion)")
+    }
+
+    /// 本文を取ったあとも、`last_edited_time` が変わらないまま編集されうるページの印（issue #56）。
+    /// 版の番号ではなく列があるかで判断する（冒頭の作り直しで番号を上げる変更と、順番に左右されないように）。
+    private static func addBodyUnsettledColumn(_ db: SQLiteConnection) throws {
+        let column = try db.prepare("SELECT 1 FROM pragma_table_info('pages') WHERE name = 'body_unsettled'")
+        guard try !column.step() else { return }
+        try db.transaction {
+            try db.execute("ALTER TABLE pages ADD COLUMN body_unsettled INTEGER NOT NULL DEFAULT 0")
+            // すでに届いていない編集があるかもしれないので、アプリの同期ができた日（2026-12-19 UTC）から後に
+            // 編集されたページは一度だけ取り直す。それより前に編集されたページでは起きない。
+            try db.execute("UPDATE pages SET body_unsettled = 1 WHERE last_edited_time >= 1797638400")
+        }
     }
 
     /// 新しいノート（M11）：端末で振った仮のIDから、Notionで振られた本当のIDへの対応。
@@ -281,11 +299,15 @@ public actor NoteStore {
         return removed.count
     }
 
-    /// 本文を取り直す必要があるページ。最終更新が新しい順（新しいものから開けるようにする）。
+    /// `last_edited_time` は分単位なので、その1分が過ぎるまでは、編集されても値が変わらない。
+    /// 端末とNotionの時計のずれも考えて余裕を見る。
+    static let editedTimeSettlesAfter: TimeInterval = 120
+
+    /// 本文を取り直す必要があるページ（日時が変わったか、取ったのが編集の直後だったもの）。最終更新が新しい順（新しいものから開けるようにする）。
     public func pagesNeedingBody(dataSourceID: String) throws -> [(id: String, lastEditedTime: Date)] {
         let statement = try db.prepare("""
         SELECT id, last_edited_time FROM pages
-        WHERE data_source_id = ? AND (body_edited_time IS NULL OR body_edited_time != last_edited_time)
+        WHERE data_source_id = ? AND (body_edited_time IS NULL OR body_edited_time != last_edited_time OR body_unsettled = 1)
         ORDER BY last_edited_time DESC
         """)
         try statement.bind(.text(dataSourceID))
@@ -302,7 +324,8 @@ public actor NoteStore {
     /// 1ページ分の本文を入れ替える。
     /// - Parameter editedTime: 一覧を取ったときの、このページの `last_edited_time`。
     ///   取っている間に端末で書き換えていたら、書いたものが消えないよう保存しない（次の同期で取り直す）。
-    public func saveBody(pageID: String, editedTime: Date, blocks: [BlockRow]) throws {
+    /// - Parameter fetchedAt: 本文を取り始めた時刻。編集の直後なら、次の同期でもう一度取る。
+    public func saveBody(pageID: String, editedTime: Date, fetchedAt: Date, blocks: [BlockRow]) throws {
         guard try !pageIDsKeepingLocalContent().contains(pageID) else { return }
         let current = try db.prepare("SELECT last_edited_time FROM pages WHERE id = ?")
         try current.bind(.text(pageID))
@@ -321,15 +344,16 @@ public actor NoteStore {
         INSERT OR REPLACE INTO blocks (page_id, id, parent_id, position, json) VALUES (?, ?, ?, ?, ?)
         """)
         let updatePage = try db.prepare("""
-        UPDATE pages SET body_edited_time = ?, preview = ?, body_text = ? WHERE id = ?
+        UPDATE pages SET body_edited_time = ?, body_unsettled = ?, preview = ?, body_text = ? WHERE id = ?
         """)
+        let isUnsettled = fetchedAt < editedTime.addingTimeInterval(Self.editedTimeSettlesAfter)
         let previewData = try encoder.encode(preview)
         try db.transaction {
             try deleteBlocks.run(.text(pageID))
             for row in blocks {
                 try insertBlock.run(.text(pageID), .text(row.id), .text(row.parentID), .int(row.position), .blob(row.json))
             }
-            try updatePage.run(.date(editedTime), .blob(previewData), .text(searchText), .text(pageID))
+            try updatePage.run(.date(editedTime), .int(isUnsettled ? 1 : 0), .blob(previewData), .text(searchText), .text(pageID))
             try reindex(pageID: pageID)
         }
         // 送れていないチェックがあれば、取り直した本文の上にもう一度のせる
