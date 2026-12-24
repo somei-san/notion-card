@@ -593,7 +593,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
             var view = superview
             while let current = view, !(current is UIScrollView) { view = current.superview }
             guard let scroll = view as? UIScrollView else { return }
-            let rect = bounds.height < 200 ? bounds : (selectedTextRange.map { caretRect(for: $0.end) } ?? bounds)
+            let rect = bounds.height < 200 ? bounds : (selectedTextRange.map { self.caretRect(for: $0.end) } ?? bounds)
             scroll.scrollRectToVisible(convert(rect.insetBy(dx: 0, dy: -12), to: scroll), animated: true)
         }
     }
