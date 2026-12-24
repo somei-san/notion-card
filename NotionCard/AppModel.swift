@@ -369,6 +369,17 @@ final class AppModel {
         (try? await noteStore.search(dataSourceID: dataSourceID, query: query)) ?? []
     }
 
+    /// 結果を開いた言葉を覚える（issue #42）。打っている途中の言葉は残さない。
+    func rememberSearch(_ query: String) {
+        settings.rememberSearch(query)
+        try? settingsStore.save(settings)
+    }
+
+    func clearRecentSearches() {
+        settings.clearRecentSearches()
+        try? settingsStore.save(settings)
+    }
+
     // MARK: - バックグラウンド更新（仕様4.8）
 
     /// iOSに次のバックグラウンド更新を頼む（実行時刻は保証されない）。
