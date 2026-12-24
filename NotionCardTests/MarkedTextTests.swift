@@ -70,6 +70,15 @@ final class MarkedTextTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(300))
     }
 
+    /// 遅いMac(CI)では300ミリ秒で画面の更新が終わらないことがあるので、条件がそろうまで最大10秒待つ
+    private func settle(until condition: () -> Bool) async {
+        await settle()
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !condition(), ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+    }
+
     private func mark(_ text: String) {
         field.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0))
     }
@@ -174,16 +183,16 @@ final class MarkedTextTests: XCTestCase {
     func testCalendarWithoutKeyboardClosesCompletely() async throws {
         box.text = christmas.token
         box.focusedID = nil
-        await settle()
+        await settle(until: { !field.isFirstResponder })
         XCTAssertFalse(field.isFirstResponder)
 
         try coordinator.openCalendar(at: 0, in: field)
-        await settle()
+        await settle(until: { field.isFirstResponder })
         XCTAssertEqual(try coordinator.calendar?.returnsToKeyboard, false)
         XCTAssertTrue(field.isFirstResponder)
 
         box.focusedID = nil
-        await settle()
+        await settle(until: { !field.isFirstResponder && field.inputView == nil })
         XCTAssertFalse(field.isFirstResponder)
         XCTAssertNil(try coordinator.calendar)
         XCTAssertNil(field.inputView)
