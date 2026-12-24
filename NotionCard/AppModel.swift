@@ -43,7 +43,7 @@ final class AppModel {
     private let settingsStore: SettingsStore
     private let makeClient: (NotionTokenProvider) -> NotionClient
     /// 同期で使うクライアント。リクエストの間隔を守るため1つを使い回す。
-    private let client: NotionClient
+    let client: NotionClient
     private var syncTask: Task<Void, Never>?
     private var sendTask: Task<Void, Never>?
     private var editSendTask: Task<Void, Never>?
@@ -67,6 +67,9 @@ final class AppModel {
     private var checkSendFailed = false
     /// 送信待ちの件数（全文の「送信待ち」の印を読み直すきっかけに使う）。
     private(set) var pendingRevision = 0
+    /// 付いているノートが0件になったタグを消す途中の状態（AppModel+TagCleanup.swift、issue #19）。
+    var tagCleanup = TagCleanupState()
+    @ObservationIgnored var tagTasks = TagCleanupTasks()
 
     init(
         tokenStore: TokenStore = KeychainTokenStore(),
@@ -147,6 +150,7 @@ final class AppModel {
         editTimer?.cancel()
         editTimer = nil
         editSendTask?.cancel()
+        resetTagCleanup()
         try tokenStore.delete()
         settings = AppSettings()
         try settingsStore.save(settings)
@@ -246,6 +250,7 @@ final class AppModel {
 
     func removeDatabase(_ dataSourceID: String) async throws {
         if syncingDataSourceID == dataSourceID { cancelSync() }
+        resetTagCleanup()
         settings.databases.removeAll { $0.dataSourceID == dataSourceID }
         if settings.currentDataSourceID == dataSourceID {
             settings.currentDataSourceID = settings.databases.first?.dataSourceID
@@ -521,6 +526,7 @@ final class AppModel {
         await editsChanged()
         sendPendingEdits()
         await loadNotes()
+        await tagChanged(option.name, propertyID: propertyID, on: on)
     }
 
     /// 一覧の＋（docs/editing.md 2.1）。端末にだけ作って一覧のいちばん上に出す。
@@ -592,6 +598,13 @@ final class AppModel {
         }
     }
 
+    /// 送信待ちの編集をすぐ送り、終わるまで待つ。
+    func sendPendingEditsNow() async {
+        editTimer?.cancel()
+        flushPendingEdits()
+        while let task = editSendTask { await task.value }
+    }
+
     /// すぐ送る。送っている途中なら、終わったあとでもう一度送る（通信の途中では止めない）。
     private func flushPendingEdits() {
         guard editSendTask == nil else {
@@ -649,7 +662,7 @@ final class AppModel {
         lastNotesReload = Date()
         await pruneKeptEditsOnce()
         let loaded = (try? await noteStore.notes(dataSourceID: id)) ?? []
-        let loadedSnapshot = try? await noteStore.snapshot(dataSourceID: id)
+        let loadedSnapshot = (try? await noteStore.snapshot(dataSourceID: id)).map(tagCleanup.hidingRemovedTags)
         // 読んでいる間にDBが切り替わっていたら捨てる
         guard id == currentDatabase?.dataSourceID else { return }
         if notesLoadedFor != id || notes != loaded { notes = loaded }

@@ -57,12 +57,23 @@ public struct DataSource: Decodable, Equatable, Sendable {
 public struct PropertySchema: Codable, Equatable, Sendable {
     public struct Options: Codable, Equatable, Sendable {
         public let options: [SelectOption]
+
+        public init(options: [SelectOption]) {
+            self.options = options
+        }
     }
 
     public let id: String
     public let name: String
     public let type: String
     public let multiSelect: Options?
+
+    public init(id: String, name: String, type: String, multiSelect: Options?) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.multiSelect = multiSelect
+    }
 
     enum CodingKeys: String, CodingKey {
         case id, name, type
