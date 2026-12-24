@@ -222,6 +222,24 @@ final class LineEditingTests: XCTestCase {
         XCTAssertEqual([line].toDoCount.total, 1)
     }
 
+    // MARK: - 書けない所を押したときの案内
+
+    func testGuideForReadOnlyBlocks() throws {
+        func message(_ type: String, _ richText: String = "[]") throws -> String? {
+            let json = #"{"id":"g","type":"\#(type)","has_children":false,"last_edited_time":"2026-12-01T00:00:00.000Z","\#(type)":{"rich_text":\#(richText),"color":"default"}}"#
+            return EditGuide.message(for: try Block.decode(json: Data(json.utf8)))
+        }
+        func piece(_ type: String, href: String = "null") -> String {
+            #"[{"type":"\#(type)","plain_text":"卵","href":\#(href),"annotations":{"bold":false,"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}}]"#
+        }
+        XCTAssertEqual(try message("toggle"), "トグルは、Notionで編集できます")
+        XCTAssertEqual(try message("paragraph", piece("mention")), "メンションのある行は、Notionで編集できます")
+        XCTAssertEqual(try message("paragraph", piece("equation")), "数式のある行は、Notionで編集できます")
+        XCTAssertEqual(try message("quote", piece("text", href: #""/abc""#)), "Notionのページへのリンクがある行は、Notionで編集できます")
+        XCTAssertNil(try message("divider"), "書く文字が無い")
+        XCTAssertNil(try message("bookmark"), "枠を押すとNotionが開く")
+    }
+
     func testNumberingFromKinds() {
         XCTAssertEqual(BlockNumbering.numbers(kinds: [true, true, false, true]), [1, 2, nil, 1])
     }

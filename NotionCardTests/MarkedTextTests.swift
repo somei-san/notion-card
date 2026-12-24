@@ -183,11 +183,11 @@ final class MarkedTextTests: XCTestCase {
     func testCalendarWithoutKeyboardClosesCompletely() async throws {
         box.text = christmas.token
         box.focusedID = nil
-        await settle()
+        await settle(until: { !field.isFirstResponder })
         XCTAssertFalse(field.isFirstResponder)
 
         try coordinator.openCalendar(at: 0, in: field)
-        await settle()
+        await settle(until: { field.isFirstResponder })
         XCTAssertEqual(try coordinator.calendar?.returnsToKeyboard, false)
         XCTAssertTrue(field.isFirstResponder)
 

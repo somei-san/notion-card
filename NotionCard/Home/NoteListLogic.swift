@@ -11,7 +11,8 @@ enum NoteListLogic {
     }
 
     /// 並べ替える（issue #39）。同じ値どうしは元の順（更新が新しい順）のまま。
-    static func sorted(_ notes: [NoteSummary], by sort: NoteSort) -> [NoteSummary] {
+    /// - Parameter manualOrder: 自分で並べたノートのID（`.manual` のときだけ使う）。
+    static func sorted(_ notes: [NoteSummary], by sort: NoteSort, manualOrder: [String] = []) -> [NoteSummary] {
         let newestFirst = notes.enumerated().sorted {
             ($1.element.lastEditedTime, $0.offset) < ($0.element.lastEditedTime, $1.offset)
         }.map(\.element)
@@ -33,7 +34,35 @@ enum NoteListLogic {
                 case .orderedSame: return $0.offset < $1.offset
                 }
             }.map(\.element) + untitled
+        case .manual:
+            // まだ並べていないノート（新しく作ったもの）は、見落とさないように先頭へ
+            let rank = Dictionary(manualOrder.enumerated().map { ($0.element, $0.offset) }, uniquingKeysWith: min)
+            return newestFirst.enumerated().sorted {
+                (rank[$0.element.id] ?? -1, $0.offset) < (rank[$1.element.id] ?? -1, $1.offset)
+            }.map(\.element)
         }
+    }
+
+    /// 一部のノート（タグで絞り込んだ分）だけを並べ替えた結果を、全体の順に戻す。
+    /// 並べ替えたノートが元々あった場所に、新しい順で入れ直す。ほかのノートは動かない。
+    static func merging(_ reordered: [String], into all: [String]) -> [String] {
+        let moved = Set(reordered)
+        var next = reordered.makeIterator()
+        let merged = all.map { moved.contains($0) ? next.next() ?? $0 : $0 }
+        return merged + Array(next)
+    }
+
+    /// 1行で見せるときの見出し。タイトルが無ければ本文の最初の文字。
+    static func headline(_ note: NoteSummary) -> String {
+        if !note.title.isEmpty { return note.title }
+        for line in note.preview {
+            switch line {
+            case let .text(text), let .toDo(text, _):
+                let shown = DateLabel.display(text)
+                if !shown.isEmpty { return shown }
+            }
+        }
+        return "無題"
     }
 
     /// タグを並べ替える（issue #61）。「最近選んだ順」では、まだ選んでいないタグを元の順で後ろに置く。

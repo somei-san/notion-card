@@ -259,9 +259,48 @@ final class AppModel {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
         settings.databases[index].noteSort = sort
         if dataSourceID == currentDatabase?.dataSourceID {
-            notes = NoteListLogic.sorted(notes, by: sort)
+            seedManualOrderIfNeeded(for: dataSourceID, notes: notes)
+            notes = NoteListLogic.sorted(notes, by: sort, manualOrder: settings.databases[index].manualOrder)
         }
         try settingsStore.save(settings)
+    }
+
+    /// 初めて「自分で並べた順」にしたときは、そのときの並びから始める。
+    private func seedManualOrderIfNeeded(for dataSourceID: String, notes: [NoteSummary]) {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }),
+              settings.databases[index].noteSort == .manual, settings.databases[index].manualOrder.isEmpty else { return }
+        settings.databases[index].manualOrder = notes.map(\.id)
+        try? settingsStore.save(settings)
+    }
+
+    /// 自分で並べた結果を覚える（issue #39）。今見ているDBだけ。
+    /// - Parameter ids: 並べ替えたノートのID。タグで絞り込んだ分だけでよく、ほかのノートは動かさない。
+    func setManualOrder(_ ids: [String], for dataSourceID: String) throws {
+        guard dataSourceID == notesLoadedFor, dataSourceID == currentDatabase?.dataSourceID,
+              let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        let stored = settings.databases[index].manualOrder
+        let placed = Set(stored)
+        // まだ並べていないノートも、見えている場所（先頭）で全体の順に入れてから直す
+        let unplaced = NoteListLogic.sorted(notes, by: .manual, manualOrder: stored).map(\.id).filter { !placed.contains($0) }
+        let order = NoteListLogic.merging(ids, into: unplaced + stored)
+        settings.databases[index].manualOrder = order
+        if settings.databases[index].noteSort == .manual {
+            notes = NoteListLogic.sorted(notes, by: .manual, manualOrder: order)
+        }
+        try settingsStore.save(settings)
+    }
+
+    /// 新しいノートは、Notionへ送るとIDが付け替わる。並べた場所を失わないように直す。
+    private func resolveManualOrder(for dataSourceID: String) async {
+        var resolved: [String: String] = [:]
+        for id in database(id: dataSourceID)?.manualOrder ?? [] where PendingEdit.isLocalID(id) {
+            let current = await resolvedID(id)
+            if current != id { resolved[id] = current }
+        }
+        guard !resolved.isEmpty,
+              let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].manualOrder = settings.databases[index].manualOrder.map { resolved[$0] ?? $0 }
+        try? settingsStore.save(settings)
     }
 
     /// タグの並び順（issue #61）。DBごとに覚える。
@@ -367,6 +406,17 @@ final class AppModel {
 
     func search(_ query: String, in dataSourceID: String) async -> [SearchResult] {
         (try? await noteStore.search(dataSourceID: dataSourceID, query: query)) ?? []
+    }
+
+    /// 結果を開いた言葉を覚える（issue #42）。打っている途中の言葉は残さない。
+    func rememberSearch(_ query: String) {
+        settings.rememberSearch(query)
+        try? settingsStore.save(settings)
+    }
+
+    func clearRecentSearches() {
+        settings.clearRecentSearches()
+        try? settingsStore.save(settings)
     }
 
     // MARK: - バックグラウンド更新（仕様4.8）
@@ -714,10 +764,14 @@ final class AppModel {
         await pruneKeptEditsOnce()
         let stored = (try? await noteStore.notes(dataSourceID: id)) ?? []
         let loadedSnapshot = (try? await noteStore.snapshot(dataSourceID: id)).map(tagCleanup.hidingRemovedTags)
+        await resolveManualOrder(for: id)
         // 読んでいる間にDBが切り替わっていたら捨てる
         guard id == currentDatabase?.dataSourceID else { return }
         // 並べ替えは画面を描くたびではなく、読んだときに1回だけする
-        let loaded = NoteListLogic.sorted(stored, by: currentDatabase?.noteSort ?? .lastEdited)
+        seedManualOrderIfNeeded(for: id, notes: stored)
+        let loaded = NoteListLogic.sorted(
+            stored, by: currentDatabase?.noteSort ?? .lastEdited, manualOrder: currentDatabase?.manualOrder ?? []
+        )
         if notesLoadedFor != id || notes != loaded { notes = loaded }
         if snapshot != loadedSnapshot { snapshot = loadedSnapshot }
         notesLoadedFor = id

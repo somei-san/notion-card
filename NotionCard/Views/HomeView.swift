@@ -8,7 +8,9 @@ struct HomeView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var network = NetworkMonitor()
     @State private var isShowingSwitcher = false
-    @State private var isShowingDatabaseSettings = false
+    @State private var isShowingSettings = false
+    /// 画面の幅。DB名をどこまで伸ばせるかを決めるのに使う
+    @State private var screenWidth: CGFloat = 0
     @State private var openedNote: NoteSummary?
     @State private var isShowingSearch = false
     /// 一覧の＋で作ったノート（docs/editing.md 2.1）
@@ -17,6 +19,7 @@ struct HomeView: View {
     @State private var dismissedNotices: Set<String> = []
     @State private var isShowingReconnect = false
     @State private var isShowingTagList = false
+    @State private var isShowingReorder = false
     /// 一覧の幅。列の数を決めるのに使う
     @State private var listWidth: CGFloat = 0
 
@@ -31,9 +34,10 @@ struct HomeView: View {
             .toolbar { toolbar }
             .toolbarBackground(Palette.ground, for: .navigationBar)
             .navigationBarTitleDisplayMode(.inline)
-            .navigationDestination(isPresented: $isShowingDatabaseSettings) {
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { screenWidth = $0 }
+            .sheet(isPresented: $isShowingSettings) {
                 if let database = model.currentDatabase {
-                    DatabaseSettingsView(dataSourceID: database.dataSourceID)
+                    SettingsSheet(dataSourceID: database.dataSourceID)
                 }
             }
             .navigationDestination(isPresented: $isShowingSearch) {
@@ -150,6 +154,11 @@ struct HomeView: View {
                 try? model.setSelectedTag(tag, for: database.dataSourceID)
             }
         }
+        .sheet(isPresented: $isShowingReorder) {
+            NoteReorderView(initial: shown) { ids in
+                try? model.setManualOrder(ids, for: database.dataSourceID)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             newNoteButton(database, selectedTag: selectedTag)
         }
@@ -220,6 +229,13 @@ struct HomeView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
+                    if model.currentDatabase?.noteSort == .manual {
+                        Button {
+                            isShowingReorder = true
+                        } label: {
+                            Label("カードを並べる", systemImage: "line.3.horizontal")
+                        }
+                    }
                     if let url = note.url {
                         Link(destination: url) {
                             Label("Notionで開く", systemImage: "arrow.up.right.square")
@@ -259,6 +275,8 @@ struct HomeView: View {
                     Text(model.currentDatabase?.title ?? "")
                         .font(.system(size: 22, weight: .bold))
                         .lineLimit(1)
+                        // 長い名前が右のボタンまではみ出さないように省略する（issue #41）
+                        .limitedWidth(max(120, screenWidth - 210))
                     Image(systemName: "chevron.down")
                         .font(.system(size: 14, weight: .bold))
                 }
@@ -277,12 +295,12 @@ struct HomeView: View {
         }
         ToolbarItem(placement: .topBarTrailing) {
             Button {
-                isShowingDatabaseSettings = true
+                isShowingSettings = true
             } label: {
-                Image(systemName: "slider.horizontal.3")
+                Image(systemName: "gearshape")
                     .foregroundStyle(Palette.text)
             }
-            .accessibilityLabel("このデータベースの設定")
+            .accessibilityLabel("設定")
         }
     }
 }
