@@ -1,0 +1,161 @@
+import NoteStore
+import NotionKit
+import XCTest
+@testable import NotionCard
+
+/// 0件になったタグを確認してから消す（docs/editing.md 2.3.1）。
+@MainActor
+final class TagCleanupTests: XCTestCase {
+    private var transport: StubTransport!
+    private var directory: URL!
+    private let tag = SelectOption(id: "o0", name: "料理", color: .default)
+
+    override func setUp() async throws {
+        transport = StubTransport()
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        stubDataSource(["料理", "筋トレ"])
+        stubPage(tags: ["料理"])
+        transport.stub("GET", "/v1/blocks/p1/children", json: Self.emptyList)
+        transport.stub("GET", "/v1/views", json: Self.emptyList)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: directory)
+    }
+
+    private static let emptyList = #"{"object":"list","results":[],"next_cursor":null,"has_more":false}"#
+
+    private func stubDataSource(_ options: [String], method: String = "GET", status: Int = 200) {
+        transport.stub(method, "/v1/data_sources/ds-1", status: status, json: Samples.dataSource(
+            id: "ds-1", title: "ノート", multiSelects: [Samples.multiSelect(id: "tag", name: "タグ", options: options)]
+        ))
+    }
+
+    private func pageJSON(tags: [String]) -> String {
+        let options = tags.map { #"{"id":"o0","name":"\#($0)","color":"blue"}"# }.joined(separator: ",")
+        return Samples.page(id: "p1", title: "カレー").replacingOccurrences(
+            of: #""properties":{"#, with: #""properties":{"タグ":{"id":"tag","type":"multi_select","multi_select":[\#(options)]},"#
+        )
+    }
+
+    private func stubPage(tags: [String]) {
+        transport.stub("GET", "/v1/pages/p1", json: pageJSON(tags: tags))
+        transport.stub("POST", "/v1/data_sources/ds-1/query",
+                       json: #"{"object":"list","results":[\#(pageJSON(tags: tags))],"next_cursor":null,"has_more":false}"#)
+    }
+
+    /// 「料理」の付いたノートが1件あるDBから、そのタグを外したところ。
+    private func modelAfterRemovingTag(undoTime: Duration = .seconds(60)) async throws -> AppModel {
+        let tokenStore = InMemoryTokenStore()
+        try tokenStore.save("ntn_abc")
+        let transport = transport!
+        let model = AppModel(
+            tokenStore: tokenStore,
+            settingsStore: InMemorySettingsStore(),
+            noteStore: try NoteStore(url: directory.appendingPathComponent("notes.sqlite")),
+            imageCache: ImageCache(directory: directory.appendingPathComponent("Images", isDirectory: true)),
+            imageTransport: transport
+        ) { provider in
+            NotionClient(tokenProvider: provider, transport: transport,
+                         rateLimiter: RateLimiter(minimumInterval: .zero), sleep: { _ in })
+        }
+        model.tagTasks.undoTime = undoTime
+        model.tagTasks.recheckDelays = []
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+        try model.setSelectedTag("料理", for: "ds-1")
+        XCTAssertEqual(model.notes.first?.tags(propertyID: "tag").map(\.name), ["料理"])
+
+        transport.stub("PATCH", "/v1/pages/p1", json: pageJSON(tags: []))
+        await model.setTag(pageID: "p1", propertyID: "tag", option: tag, on: false)
+        // 外したあとは、Notionで数えても0件
+        transport.stub("POST", "/v1/data_sources/ds-1/query", json: Self.emptyList)
+        return model
+    }
+
+    private func optionNames(_ model: AppModel) -> [String] {
+        model.snapshot?.multiSelectProperties.first?.multiSelect?.options.map(\.name) ?? []
+    }
+
+    private var tagPatches: Int {
+        transport.requests.filter { $0.httpMethod == "PATCH" && $0.url?.path == "/v1/data_sources/ds-1" }.count
+    }
+
+    private func ask(_ model: AppModel) async {
+        model.askAboutEmptiedTags()
+        await model.tagTasks.check?.value
+    }
+
+    func testAsksThenRemovesAfterUndoTime() async throws {
+        let model = try await modelAfterRemovingTag(undoTime: .milliseconds(50))
+        stubDataSource(["筋トレ"], method: "PATCH")
+        await ask(model)
+        XCTAssertEqual(model.tagCleanup.question?.names, ["料理"])
+        XCTAssertEqual(tagPatches, 0, "聞いただけでは消さない")
+
+        await model.removeEmptiedTags()
+        XCTAssertNil(model.currentDatabase?.selectedTag, "消したタグの絞り込みは解除する")
+        await model.tagTasks.countdown?.value
+        await model.tagTasks.removal?.value
+
+        XCTAssertEqual(tagPatches, 1)
+        XCTAssertEqual(optionNames(model), ["筋トレ"])
+        XCTAssertNil(model.tagCleanup.undoable)
+        XCTAssertNil(model.tagCleanup.message)
+    }
+
+    func testUndoKeepsTheTagWithoutTouchingNotion() async throws {
+        let model = try await modelAfterRemovingTag()
+        await ask(model)
+        await model.removeEmptiedTags()
+        XCTAssertEqual(optionNames(model), ["筋トレ"], "すぐ見えなくする")
+
+        await model.undoTagRemoval()
+
+        XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
+        XCTAssertNil(model.tagCleanup.undoable)
+        XCTAssertEqual(tagPatches, 0)
+    }
+
+    func testKeepDoesNotAskAgain() async throws {
+        let model = try await modelAfterRemovingTag()
+        await ask(model)
+        model.keepEmptiedTags()
+        await ask(model)
+
+        XCTAssertNil(model.tagCleanup.question)
+        XCTAssertEqual(tagPatches, 0)
+    }
+
+    func testAttachingAgainWhileWaitingCancelsRemoval() async throws {
+        let model = try await modelAfterRemovingTag()
+        await ask(model)
+        await model.removeEmptiedTags()
+
+        await model.setTag(pageID: "p1", propertyID: "tag", option: tag, on: true)
+
+        XCTAssertNil(model.tagCleanup.undoable)
+        XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
+        XCTAssertEqual(tagPatches, 0)
+    }
+
+    func testAttachingAgainBeforeLeavingTagScreenDoesNotAsk() async throws {
+        let model = try await modelAfterRemovingTag()
+        await model.setTag(pageID: "p1", propertyID: "tag", option: tag, on: true)
+        await ask(model)
+        XCTAssertNil(model.tagCleanup.question)
+    }
+
+    func testFailureKeepsTheTagAndTells() async throws {
+        let model = try await modelAfterRemovingTag(undoTime: .milliseconds(50))
+        transport.stub("PATCH", "/v1/data_sources/ds-1", status: 403,
+                       json: #"{"object":"error","status":403,"code":"restricted_resource","message":"x"}"#)
+        await ask(model)
+        await model.removeEmptiedTags()
+        await model.tagTasks.countdown?.value
+        await model.tagTasks.removal?.value
+
+        XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
+        XCTAssertEqual(model.tagCleanup.message, "「#料理」を消せませんでした。タグは残っています")
+    }
+}
