@@ -1,4 +1,5 @@
 import ImageIO
+import NoteStore
 import NotionKit
 import SwiftUI
 import UIKit
