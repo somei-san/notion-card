@@ -24,6 +24,16 @@ enum NoteListLogic {
         return options
     }
 
+    /// タグごとのノートの数。
+    static func tagCounts(_ notes: [NoteSummary], propertyID: String?) -> [String: Int] {
+        guard let propertyID else { return [:] }
+        var counts: [String: Int] = [:]
+        for note in notes {
+            for name in Set(note.tags(propertyID: propertyID).map(\.name)) { counts[name, default: 0] += 1 }
+        }
+        return counts
+    }
+
     /// 2列のメイソンリーに分ける。高さは中身から見積もり、低い方の列に足していく。
     /// 実際の高さを測らないので、どちらの列も遅延読み込み（LazyVStack）にできる。
     static func columns(_ notes: [NoteSummary], tagPropertyID: String?) -> (left: [NoteSummary], right: [NoteSummary]) {

@@ -10,6 +10,9 @@ struct HomeView: View {
     @State private var isShowingSwitcher = false
     @State private var isShowingDatabaseSettings = false
     @State private var isShowingAppSettings = false
+    @State private var isShowingTagBoard = false
+    /// 「最近選んだ順」の並びに使う。押したチップがその場で動かないよう、開いたときなどにだけ読み直す。
+    @State private var recentTags: [String] = []
     @State private var openedNote: NoteSummary?
     @State private var isShowingSearch = false
     /// 一覧の＋で作ったノート（docs/editing.md 2.1）
@@ -51,6 +54,9 @@ struct HomeView: View {
             .sheet(isPresented: $isShowingSwitcher) {
                 DatabaseSwitcherSheet()
             }
+            .sheet(isPresented: $isShowingTagBoard, onDismiss: refreshRecentTags) {
+                if let database = model.currentDatabase { tagBoard(database) }
+            }
             .sheet(isPresented: $isShowingReconnect) {
                 // トークンを貼り直すだけ。保存済みのノートは消さない
                 ConnectView {
@@ -60,6 +66,7 @@ struct HomeView: View {
             }
             // 開いたとき・DBを切り替えたとき：保存済みの内容をすぐ出し、裏で同期
             .task(id: model.currentDatabase?.dataSourceID) {
+                refreshRecentTags()
                 await model.loadNotes()
                 if let id = model.currentDatabase?.dataSourceID {
                     await model.refreshSyncStatus(dataSourceID: id)
@@ -67,7 +74,10 @@ struct HomeView: View {
                 model.startSync()
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { model.startSync() }
+                if phase == .active {
+                    refreshRecentTags()
+                    model.startSync()
+                }
             }
             .onChange(of: network.isOnline) { _, online in
                 if online { model.startSync() }
@@ -80,6 +90,32 @@ struct HomeView: View {
     private var tagPropertyID: String? {
         if case let .property(id, _) = model.currentDatabase?.tagProperty { return id }
         return nil
+    }
+
+    private func refreshRecentTags() {
+        recentTags = model.currentDatabase?.recentTags ?? []
+    }
+
+    /// 選んだ順に並べたタグ（issue #61）。
+    private func sortedTags(_ database: RegisteredDatabase, counts: [String: Int]) -> [SelectOption] {
+        let options = NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes)
+        return database.tagOrder.sorted(options, recent: recentTags, counts: counts)
+    }
+
+    private func tagBoard(_ database: RegisteredDatabase) -> some View {
+        let counts = NoteListLogic.tagCounts(model.notes, propertyID: tagPropertyID)
+        return TagBoardView(
+            options: sortedTags(database, counts: counts),
+            counts: counts,
+            totalCount: model.notes.count,
+            selected: database.selectedTag,
+            order: database.tagOrder
+        ) { order in
+            refreshRecentTags()
+            try? model.setTagOrder(order, for: database.dataSourceID)
+        } onSelect: { tag in
+            try? model.setSelectedTag(tag, for: database.dataSourceID)
+        }
     }
 
     @ViewBuilder
@@ -103,10 +139,12 @@ struct HomeView: View {
                 }
                 if tagPropertyID != nil {
                     TagChipsBar(
-                        options: NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes),
+                        options: sortedTags(database, counts: NoteListLogic.tagCounts(model.notes, propertyID: tagPropertyID)),
                         selected: selectedTag
                     ) { tag in
                         try? model.setSelectedTag(tag, for: database.dataSourceID)
+                    } onShowAll: {
+                        isShowingTagBoard = true
                     }
                     .padding(.bottom, 6)
                 }

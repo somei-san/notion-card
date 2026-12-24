@@ -32,6 +32,10 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     private(set) var tagProperty: TagProperty
     /// 一覧で選んでいるタグ。nil は「すべて」。
     var selectedTag: String?
+    /// タグの並び順（issue #61）。
+    var tagOrder: TagOrder = .property
+    /// 選んだタグの名前。新しい順。
+    private(set) var recentTags: [String] = []
 
     init(dataSource: DataSource) {
         dataSourceID = dataSource.id
@@ -40,6 +44,26 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         notionURL = dataSource.notionURL
         tagProperty = .initial(for: dataSource)
         selectedTag = nil
+    }
+
+    // 古い設定ファイル（項目が足りない）も、知らない値が入っていても読めるようにする
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        dataSourceID = try container.decode(String.self, forKey: .dataSourceID)
+        databaseID = try container.decodeIfPresent(String.self, forKey: .databaseID)
+        title = try container.decode(String.self, forKey: .title)
+        notionURL = try container.decodeIfPresent(URL.self, forKey: .notionURL)
+        tagProperty = try container.decode(TagProperty.self, forKey: .tagProperty)
+        selectedTag = try container.decodeIfPresent(String.self, forKey: .selectedTag)
+        tagOrder = (try? container.decodeIfPresent(TagOrder.self, forKey: .tagOrder)) ?? .property
+        recentTags = try container.decodeIfPresent([String].self, forKey: .recentTags) ?? []
+    }
+
+    /// タグを選んだことを覚える（「最近選んだ順」に使う）。
+    mutating func rememberTag(_ name: String) {
+        recentTags.removeAll { $0 == name }
+        recentTags.insert(name, at: 0)
+        recentTags = Array(recentTags.prefix(100))
     }
 
     /// 項目を変えたら、選んでいたタグは「すべて」に戻す（仕様4.5）。
@@ -52,6 +76,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         guard newValue != tagProperty else { return }
         tagProperty = newValue
         selectedTag = nil
+        recentTags = []
     }
 }
 

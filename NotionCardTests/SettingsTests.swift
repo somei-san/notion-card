@@ -31,6 +31,29 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(database.selectedTag, "料理")
     }
 
+    func testDatabaseSavedByOlderVersionStillLoads() throws {
+        // tagOrder と recentTags が無かったころのファイル、知らない並び順のファイル
+        let base = String(decoding: try JSONEncoder().encode(RegisteredDatabase(dataSource: try dataSource())), as: UTF8.self)
+        var object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(base.utf8)) as? [String: Any])
+        object["tagOrder"] = nil
+        object["recentTags"] = nil
+        let old = try JSONDecoder().decode(RegisteredDatabase.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(old, RegisteredDatabase(dataSource: try dataSource()))
+
+        object["tagOrder"] = "未来の並び順"
+        let future = try JSONDecoder().decode(RegisteredDatabase.self, from: JSONSerialization.data(withJSONObject: object))
+        XCTAssertEqual(future.tagOrder, .property)
+    }
+
+    func testRecentTagsAreNewestFirstWithoutDuplicates() throws {
+        var database = RegisteredDatabase(dataSource: try dataSource())
+        ["料理", "筋トレ", "料理"].forEach { database.rememberTag($0) }
+        XCTAssertEqual(database.recentTags, ["料理", "筋トレ"])
+
+        database.setTagProperty(.unused)
+        XCTAssertTrue(database.recentTags.isEmpty, "別の項目のタグは持ち越さない")
+    }
+
     func testFileSettingsStoreRoundTrip() throws {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)

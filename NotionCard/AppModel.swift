@@ -239,6 +239,14 @@ final class AppModel {
     func setSelectedTag(_ tag: String?, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
         settings.databases[index].selectedTag = tag
+        if let tag { settings.databases[index].rememberTag(tag) }
+        try settingsStore.save(settings)
+    }
+
+    /// タグの並び順（issue #61）。DBごとに覚える。
+    func setTagOrder(_ order: TagOrder, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].tagOrder = order
         try settingsStore.save(settings)
     }
 

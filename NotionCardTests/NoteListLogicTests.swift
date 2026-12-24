@@ -38,6 +38,23 @@ final class NoteListLogicTests: XCTestCase {
         XCTAssertTrue(NoteListLogic.tagOptions(snapshot: snapshot, propertyID: nil, notes: notes).isEmpty)
     }
 
+    func testTagCounts() {
+        let notes = [note("a", tags: ["料理", "買い物"]), note("b", tags: ["料理"]), note("c")]
+        XCTAssertEqual(NoteListLogic.tagCounts(notes, propertyID: "tag"), ["料理": 2, "買い物": 1])
+        XCTAssertTrue(NoteListLogic.tagCounts(notes, propertyID: nil).isEmpty)
+    }
+
+    func testTagOrders() {
+        let options = ["c", "a10", "b", "a2"].map { SelectOption(id: nil, name: $0, color: .green) }
+        func names(_ order: TagOrder) -> [String] {
+            order.sorted(options, recent: ["b", "消えたタグ", "a2"], counts: ["b": 1, "a10": 3, "a2": 1]).map(\.name)
+        }
+        XCTAssertEqual(names(.property), ["c", "a10", "b", "a2"])
+        XCTAssertEqual(names(.name), ["a2", "a10", "b", "c"], "数字は大きさの順")
+        XCTAssertEqual(names(.recent), ["b", "a2", "c", "a10"], "選んだことのないものは後ろにNotionの順で")
+        XCTAssertEqual(names(.count), ["a10", "b", "a2", "c"], "同じ数はNotionの順")
+    }
+
     func testColumnsBalanceByEstimatedHeight() {
         let tall = note("tall", preview: Array(repeating: .text("長い行です。長い行です。長い行です。"), count: 8))
         let shorts = (1...4).map { note("s\($0)") }
