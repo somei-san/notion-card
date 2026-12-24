@@ -12,31 +12,29 @@ final class NoteDateLineTests: XCTestCase {
     }
 
     func testOnlyEditedDateWhileSynced() {
-        XCTAssertNil(make().syncText(now: now))
-        XCTAssertNil(make(hasUnsent: true).syncText(now: now), "送っている途中の数秒は何も足さない")
+        XCTAssertEqual(make().syncTexts(now: now), [])
+        XCTAssertEqual(make(hasUnsent: true).syncTexts(now: now), [], "送っている途中の数秒は何も足さない")
     }
 
     func testEditedTextNeverChanges() {
-        let expected = "編集 \(SyncNotice.dateTime(edited, now: now))"
+        let expected = SyncNotice.dateTime(edited, now: now)
         XCTAssertEqual(make().editedText(now: now), expected)
         XCTAssertEqual(make(cannotSync: true, hasUnsent: true).editedText(now: now), expected)
     }
 
-    func testLastSyncedIsAddedWhenCannotSync() {
-        XCTAssertEqual(make(cannotSync: true).syncText(now: now), SyncNotice.lastSyncedLabel(synced, now: now))
-        XCTAssertEqual(
-            make(cannotSync: true, hasUnsent: true).syncText(now: now),
-            SyncNotice.lastSyncedLabel(synced, now: now) + "・未送信あり"
-        )
+    func testLastSyncedIsShownWhenCannotSync() {
+        let lastSynced = SyncNotice.lastSyncedLabel(synced, now: now)
+        XCTAssertEqual(make(cannotSync: true).syncTexts(now: now), [lastSynced])
+        XCTAssertEqual(make(cannotSync: true, hasUnsent: true).syncTexts(now: now), [lastSynced, "未送信あり"])
     }
 
     func testSendFailureOnlyMattersForNotesWithUnsentChanges() {
-        XCTAssertNil(make(sendFailing: true).syncText(now: now))
+        XCTAssertNil(make(sendFailing: true).notSynced)
         XCTAssertEqual(make(sendFailing: true, hasUnsent: true).notSynced, .init(lastSyncedAt: synced, hasUnsent: true))
     }
 
     func testNeverSynced() {
         let line = NoteDateLine(editedAt: edited, notSynced: .init(lastSyncedAt: nil, hasUnsent: false))
-        XCTAssertEqual(line.syncText(now: now), "まだ同期していません")
+        XCTAssertEqual(line.syncTexts(now: now), ["まだ同期していません"])
     }
 }
