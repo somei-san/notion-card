@@ -1,12 +1,19 @@
 import SwiftUI
 
 /// 全文のタイトルの下の1行（issue #30）。
-/// ふだんは編集日時だけ。同期できていないときは、同じ場所を「最終同期」に差し替える（一覧の薄い1行と同じ言葉）。
+/// 編集日時は、いつも同じ場所に同じ言葉で出す。同期できていないときだけ、後ろに「最終同期」を足す（一覧の薄い1行と同じ言葉）。
 /// 送っている途中の数秒は、同期できている扱いで何も足さない。
-enum NoteDateLine: Equatable {
-    case edited(Date)
-    /// `lastSyncedAt` がnilならまだ一度も同期していない。
-    case notSynced(lastSyncedAt: Date?, hasUnsent: Bool)
+struct NoteDateLine: Equatable {
+    /// 同期できていないときに足す分。
+    struct NotSynced: Equatable {
+        /// nilならまだ一度も同期していない。
+        var lastSyncedAt: Date?
+        /// このノートに、まだNotionへ送っていない変更がある。
+        var hasUnsent: Bool
+    }
+
+    var editedAt: Date
+    var notSynced: NotSynced?
 
     /// - Parameters:
     ///   - cannotSync: オフライン・最後の同期の失敗・接続切れ。
@@ -15,23 +22,22 @@ enum NoteDateLine: Equatable {
     static func make(
         editedAt: Date, cannotSync: Bool, sendFailing: Bool, lastSyncedAt: Date?, hasUnsent: Bool
     ) -> NoteDateLine {
-        guard cannotSync || (sendFailing && hasUnsent) else { return .edited(editedAt) }
-        return .notSynced(lastSyncedAt: lastSyncedAt, hasUnsent: hasUnsent)
+        let shows = cannotSync || (sendFailing && hasUnsent)
+        return NoteDateLine(
+            editedAt: editedAt,
+            notSynced: shows ? NotSynced(lastSyncedAt: lastSyncedAt, hasUnsent: hasUnsent) : nil
+        )
     }
 
-    func text(now: Date = Date()) -> String {
-        switch self {
-        case let .edited(date):
-            SyncNotice.dateTime(date, now: now)
-        case let .notSynced(date, hasUnsent):
-            SyncNotice.lastSyncedLabel(date, now: now) + (hasUnsent ? "・未送信あり" : "")
-        }
+    /// 「編集 12/20 23:20」
+    func editedText(now: Date = Date()) -> String {
+        "編集 \(SyncNotice.dateTime(editedAt, now: now))"
     }
 
-    func accessibilityText(now: Date = Date()) -> String {
-        switch self {
-        case .edited: "編集 \(text(now: now))"
-        case .notSynced: "同期できていません。\(text(now: now))"
+    /// 「最終同期 12/24 8:30・未送信あり」。同期できているときはnil。
+    func syncText(now: Date = Date()) -> String? {
+        notSynced.map {
+            SyncNotice.lastSyncedLabel($0.lastSyncedAt, now: now) + ($0.hasUnsent ? "・未送信あり" : "")
         }
     }
 }
@@ -40,15 +46,24 @@ struct NoteDateLineView: View {
     let line: NoteDateLine
 
     var body: some View {
-        HStack(spacing: 5) {
-            if case .notSynced = line {
-                Image(systemName: "icloud.slash").imageScale(.small)
+        let edited = line.editedText()
+        Group {
+            if let sync = line.syncText() {
+                // 1行に入らなければ、編集日時を1行目に残して同期の分を2行目に送る
+                ViewThatFits(in: .horizontal) {
+                    Text("\(edited)・\(sync)").lineLimit(1)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(edited)
+                        Text(sync)
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(edited)。同期できていません。\(sync)")
+            } else {
+                Text(edited)
             }
-            Text(line.text())
         }
         .font(.system(size: 12))
         .foregroundStyle(Palette.quiet)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(line.accessibilityText())
     }
 }

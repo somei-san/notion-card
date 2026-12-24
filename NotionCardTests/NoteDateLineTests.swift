@@ -12,25 +12,31 @@ final class NoteDateLineTests: XCTestCase {
     }
 
     func testOnlyEditedDateWhileSynced() {
-        XCTAssertEqual(make(), .edited(edited))
-        XCTAssertEqual(make(hasUnsent: true), .edited(edited), "送っている途中の数秒は何も足さない")
-        XCTAssertEqual(make().text(now: now), SyncNotice.dateTime(edited, now: now))
+        XCTAssertNil(make().syncText(now: now))
+        XCTAssertNil(make(hasUnsent: true).syncText(now: now), "送っている途中の数秒は何も足さない")
     }
 
-    func testLastSyncedWhenCannotSync() {
-        XCTAssertEqual(make(cannotSync: true).text(now: now), SyncNotice.lastSyncedLabel(synced, now: now))
+    func testEditedTextNeverChanges() {
+        let expected = "編集 \(SyncNotice.dateTime(edited, now: now))"
+        XCTAssertEqual(make().editedText(now: now), expected)
+        XCTAssertEqual(make(cannotSync: true, hasUnsent: true).editedText(now: now), expected)
+    }
+
+    func testLastSyncedIsAddedWhenCannotSync() {
+        XCTAssertEqual(make(cannotSync: true).syncText(now: now), SyncNotice.lastSyncedLabel(synced, now: now))
         XCTAssertEqual(
-            make(cannotSync: true, hasUnsent: true).text(now: now),
+            make(cannotSync: true, hasUnsent: true).syncText(now: now),
             SyncNotice.lastSyncedLabel(synced, now: now) + "・未送信あり"
         )
     }
 
     func testSendFailureOnlyMattersForNotesWithUnsentChanges() {
-        XCTAssertEqual(make(sendFailing: true), .edited(edited))
-        XCTAssertEqual(make(sendFailing: true, hasUnsent: true), .notSynced(lastSyncedAt: synced, hasUnsent: true))
+        XCTAssertNil(make(sendFailing: true).syncText(now: now))
+        XCTAssertEqual(make(sendFailing: true, hasUnsent: true).notSynced, .init(lastSyncedAt: synced, hasUnsent: true))
     }
 
     func testNeverSynced() {
-        XCTAssertEqual(NoteDateLine.notSynced(lastSyncedAt: nil, hasUnsent: false).text(now: now), "まだ同期していません")
+        let line = NoteDateLine(editedAt: edited, notSynced: .init(lastSyncedAt: nil, hasUnsent: false))
+        XCTAssertEqual(line.syncText(now: now), "まだ同期していません")
     }
 }
