@@ -17,7 +17,7 @@ jobs:
     outputs:
       code: ${{ steps.diff.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 2
       - name: アプリに関わる変更があるか
@@ -47,7 +47,7 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       # brew install だと Intel 版ではソースからビルドされて6〜9分かかるので、公式の配布物を使う。
       # 版を上げるときは SHA256 も書きかえる。
       - name: XcodeGen を入れる
@@ -62,15 +62,23 @@ jobs:
           echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Xcodeプロジェクトを作る
         run: xcodegen generate
+      # NotionKit はシミュレーターで走らせると余計に3分ほどかかるので、swift test で回す。
+      # シミュレーターを同時に起動すると、取り合いで1分が9分になったので(12/24)、使い終わってから次へ進む
+      - name: NotionKit のテスト
+        id: notionkit
+        run: swift test --package-path Packages/NotionKit
       - name: テストに使うシミュレーターを選ぶ
         id: sim
+        # NotionKit が失敗しても、アプリの結果も1回で分かるようにする
+        if: ${{ !cancelled() && steps.notionkit.outcome != 'skipped' }}
         run: |
           UDID=$(xcrun simctl list devices available --json \
             | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
           echo "udid=$UDID" >> "$GITHUB_OUTPUT"
       # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
       # チームなしのローカル署名（Sign to Run Locally）でビルドする。
-      - name: ビルドとテスト
+      - name: アプリのビルドとテスト
+        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
         run: |
           xcodebuild test \
             -project NotionCard.xcodeproj \
@@ -94,7 +102,7 @@ jobs:
         run: |
           LOG="$RUNNER_TEMP/xcodebuild.log"
           [ -f "$LOG" ] || exit 0
-          grep -E "error:|' failed|Test Suite '.*\.xctest' (passed|failed)|Executed [0-9]+ tests|\*\* TEST" "$LOG" || true
+          grep -E "^[^ ]+: error:|^error:|' failed|Test Suite '.*\.xctest' (passed|failed)|Executed [0-9]+ tests|\*\* TEST" "$LOG" || true
           echo "::group::ログの最後の200行"
           tail -n 200 "$LOG"
           echo "::endgroup::"

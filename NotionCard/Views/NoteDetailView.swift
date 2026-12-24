@@ -15,6 +15,7 @@ struct NoteDetailView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(NetworkMonitor.self) private var network
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blocks: [StoredBlock]?
     @State private var lines: [EditLine] = []
@@ -46,6 +47,8 @@ struct NoteDetailView: View {
     @State private var blankID = NoteStore.newLocalID()
     /// 押したばかりのチェック（書けない行のToDo用）。端末から読み直すまで、押した後の値を見せる
     @State private var justToggled: [String: Bool] = [:]
+    /// 開いてからチェックを変えた項目。閉じるときにNotionの本文でも移す（issue #59）。元に戻したら外す
+    @State private var toggledIDs: Set<String> = []
     @State private var isCheckedExpanded = true
     /// つまんで動かしている途中（issue #58）
     @State private var reorder: LineReorder?
@@ -54,6 +57,9 @@ struct NoteDetailView: View {
     @State private var moveToConfirm: LineMove?
     /// キーボードを出さずに、日付のカレンダーだけを開いている（docs/editing.md 2.5）
     @State private var isCalendarOnly = false
+
+    /// 書けない所を押したときの案内（docs/editing.md 2.9）
+    @State private var guide: EditGuide?
 
     private static let titleID = "title"
 
@@ -123,6 +129,13 @@ struct NoteDetailView: View {
             .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
+        .overlay(alignment: .bottom) {
+            if let guide {
+                EditGuideBar(guide: guide, pageURL: current.url) { self.guide = nil }
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: guide)
         .overlay {
             // カレンダーの外を押すか、下へスワイプで閉じる。押した先のチェックや行には触らない
             if isCalendarOnly {
@@ -206,8 +219,13 @@ struct NoteDetailView: View {
                 }
             )
         }
+        // 閉じずに離れて、そのまま終わることもあるので、端末の送信待ちにだけ積んでおく（送るのは戻ってきたとき）
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { groupToggled() }
+        }
         .onDisappear {
             chain.enqueue { [model] in await model.endEditing() }
+            if !isShowingTagPicker { groupToggled() }
             // タグ画面へ移っただけのときは、まだ書いている途中
             if startsWriting, !isShowingTagPicker {
                 // 何も書いていなければ作らない。タイトルが空なら本文の1行目をタイトルにする
@@ -605,12 +623,18 @@ struct NoteDetailView: View {
                     onBackspaceAtStart: { backspaceAtStart(line.id) },
                     onEndEditing: { if line.id == blankID { isAddingItem = false } },
                     tagInput: tagInput(for: line.id),
+                    currentBlock: { lines.line(line.id)?.draft },
                     onCalendarOnly: { isCalendarOnly = $0 }
                 )
             } else if let stored = line.stored {
                 // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
                 BlockView(stored: line.children.isEmpty ? stored : StoredBlock(block: stored.block, children: []),
                           number: number, context: context, depth: depth)
+                    .contentShape(Rectangle())
+                    // 中のボタンやリンク（チェック、トグルの開閉など）は、そちらが先に受け取る
+                    .onTapGesture {
+                        if canEdit, let message = EditGuide.message(for: stored.block) { guide = EditGuide(message) }
+                    }
             }
         }
         .overlay(alignment: .leading) { handle }
@@ -842,7 +866,7 @@ struct NoteDetailView: View {
             return
         }
         guard let line = lines.line(id), var draft = line.draft, draft.text != text else { return }
-        draft.text = text
+        draft = draft.replacingText(with: text)
         if line.canChangeKind, let converted = LineEditing.applyingShortcut(draft) {
             draft = converted
             cursorRequest = .init(id: id, offset: 0)
@@ -874,7 +898,7 @@ struct NoteDetailView: View {
         guard let line = lines.line(id), let draft = line.draft else { return }
         switch LineEditing.onReturn(draft, cursor: cursor) {
         case let .convert(block):
-            if line.canChangeKind { save(block, to: id) }
+            if line.canChangeKind { save(block, to: id) } else { guide = EditGuide(EditGuide.kindOfParent) }
         case let .split(current, next):
             save(current, to: id)
             insertLine(next, after: id)
@@ -894,9 +918,11 @@ struct NoteDetailView: View {
             return
         }
         // 子ブロックのある行は、つなげたり、消したり、種類を変えたりしない（子ごと消えてしまうため）
-        guard let line = lines.line(id), let draft = line.draft, line.children.isEmpty,
-              let place = lines.place(of: id)
-        else { return }
+        guard let line = lines.line(id), let draft = line.draft, let place = lines.place(of: id) else { return }
+        guard line.canChangeKind else {
+            guide = EditGuide(draft.kind == .paragraph ? EditGuide.removingParent : EditGuide.kindOfParent)
+            return
+        }
         let previous: EditLine?
         let previousEditable: EditableBlock?
         if let parentID = place.parentID, let parent = lines.line(parentID) {
@@ -980,10 +1006,12 @@ struct NoteDetailView: View {
     }
 
     private func changeKind(to kind: EditableBlock.Kind) {
-        guard let id = focusedID, let line = lines.line(id), line.canChangeKind,
-              let draft = line.draft, draft.kind != kind
-        else { return }
-        save(EditableBlock(kind: kind, text: draft.text), to: id)
+        guard let id = focusedID, let line = lines.line(id), let draft = line.draft, draft.kind != kind else { return }
+        guard line.canChangeKind else {
+            guide = EditGuide(EditGuide.kindOfParent)
+            return
+        }
+        save(draft.converted(to: kind), to: id)
     }
 
     private func toggle(_ blockID: String, _ checked: Bool) {
@@ -1005,10 +1033,21 @@ struct NoteDetailView: View {
         }
         if groupsChecked, checked, !isCheckedExpanded, let focusedID,
            lines.outermost(containing: focusedID)?.id == blockID { self.focusedID = nil }
+        if lines.contains(where: { $0.id == blockID }) {
+            toggledIDs.formSymmetricDifference([blockID])
+        }
         // 端末に書き込み終わると pendingRevision が変わり、.task で本文を読み直す
         chain.enqueue { [model, pageID = pageID] in
             await model.toggleToDo(pageID: pageID, blockID: blockID, checked: checked)
         }
+    }
+
+    /// チェックを変えた項目を、Notionの本文でも移す。ToDoだけのノートで、設定がオンのときだけ（issue #59）。
+    private func groupToggled() {
+        let ids = toggledIDs
+        toggledIDs = []
+        guard isChecklist, !ids.isEmpty else { return }
+        chain.enqueue { [model, pageID = pageID] in await model.groupToggled(pageID: pageID, blockIDs: ids) }
     }
 }
 
@@ -1024,7 +1063,7 @@ struct EditLine: Identifiable, Equatable {
     /// 字下げした行も一緒に消えるので、字下げした行を持つ行は変えない。
     var canChangeKind: Bool { children.isEmpty }
 
-    /// 書けないToDo（日付・太字・リンクなどを含む）のチェック。ToDoでなければ nil
+    /// 書けないToDo（人へのメンションなどを含む）のチェック。ToDoでなければ nil
     var storedChecked: Bool?
 
     /// チェック済みのToDo（書けない行も含む）
@@ -1108,6 +1147,8 @@ struct EditableLineRow: View {
     var onBackspaceAtStart: () -> Void
     var onEndEditing: (() -> Void)?
     var tagInput: LineTextView.TagInputCallbacks?
+    /// 書いている行の今の中身（文字の装飾を出すのに使う）
+    var currentBlock: (() -> EditableBlock?)?
     var onCalendarOnly: ((Bool) -> Void)?
 
     var body: some View {
@@ -1182,6 +1223,7 @@ struct EditableLineRow: View {
             onBackspaceAtStart: onBackspaceAtStart,
             onEndEditing: onEndEditing,
             tagInput: tagInput,
+            currentBlock: currentBlock,
             allowsDates: true,
             onCalendarOnly: onCalendarOnly
         )

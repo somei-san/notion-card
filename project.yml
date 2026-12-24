@@ -52,11 +52,8 @@ targets:
         DEVELOPMENT_TEAM: ${NOTION_CARD_TEAM}
         CODE_SIGN_STYLE: Automatic
     scheme:
-      # パッケージのテストも同じ scheme で回す。CIでMacの実行機を2台待たずに済む
       testTargets:
         - NotionCardTests
-        - package: NotionKit/NotionKitTests
-        - package: NotionKit/NoteStoreTests
   NotionCardTests:
     type: bundle.unit-test
     platform: iOS

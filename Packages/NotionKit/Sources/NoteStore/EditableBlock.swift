@@ -3,9 +3,9 @@ import NotionKit
 
 /// アプリで書けるブロック1つ分の中身（docs/editing.md 2.2）。
 ///
-/// 書けるのは、段落・見出し1〜3・箇条書き・番号付きリスト・ToDo・引用で、
-/// 文字に装飾（太字、斜体、リンク、文字色、インラインコードなど）が無いものだけ。`@` で入れた日付は書ける（issue #51）。
-/// 装飾があるブロックは `init?(_:)` が nil を返す（今は読むだけ。issue #18）。
+/// 書けるのは、段落・見出し1〜3・箇条書き・番号付きリスト・ToDo・引用。
+/// 文字の装飾（太字、リンクなど。issue #18）と `@` で入れた日付（issue #51）は残したまま書ける。
+/// 人やページへのメンション、数式を含むブロックは `init?(_:)` が nil を返す（読むだけ）。
 public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
     public enum Kind: String, Codable, Sendable, CaseIterable {
         case paragraph
@@ -20,14 +20,32 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
 
     public var kind: Kind
     /// 行の文字。日付は1文字の印（`DateMention.token`）で入っている。
-    public var text: String
+    public private(set) var text: String
     /// ToDoのチェック。ToDo以外では常に false。
     public var checked: Bool
+    /// 文字の装飾。先頭からの範囲の並びで、長さの合計は `text` の文字数。装飾が無ければ空。
+    public internal(set) var runs: [StyleRun]
 
     public init(kind: Kind, text: String, checked: Bool = false) {
+        self.init(kind: kind, text: text, checked: checked, runs: [])
+    }
+
+    init(kind: Kind, text: String, checked: Bool, runs: [StyleRun]) {
         self.kind = kind
         self.text = text
         self.checked = kind == .toDo ? checked : false
+        self.runs = runs
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // 前の版が送信待ちに積んだものには `runs` が無い
+        self.init(
+            kind: try c.decode(Kind.self, forKey: .kind),
+            text: try c.decode(String.self, forKey: .text),
+            checked: try c.decode(Bool.self, forKey: .checked),
+            runs: try c.decodeIfPresent([StyleRun].self, forKey: .runs) ?? []
+        )
     }
 
     /// 端末に保存したブロックから作る。アプリで書けないブロックなら nil。
@@ -46,19 +64,20 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
         case let .toDo(toDo): kind = .toDo; richText = toDo.richText; checked = toDo.checked
         default: return nil
         }
-        guard richText.allSatisfy(Self.isPlain) else { return nil }
-        self.init(kind: kind, text: richText.textWithDates, checked: checked)
+        var styles: [TextStyle] = []
+        for piece in richText {
+            guard piece.type == "text" || piece.date != nil, let style = TextStyle(piece) else { return nil }
+            styles += Array(repeating: style, count: piece.date == nil ? piece.plainText.count : 1)
+        }
+        let text = richText.textWithDates
+        // 絵文字などが装飾の境目でつながって文字数が変わると、範囲がずれる
+        // Notionが1度に受け取るリッチテキストは100個まで
+        guard richText.count <= 100, styles.count == text.count || styles.allSatisfy(\.isPlain) else { return nil }
+        self.init(kind: kind, text: text, checked: checked, runs: StyledText.runs(styles))
     }
 
     /// 日付をNotionの `plain_text` と同じ書き方にした文字。
     public var plainText: String { DateMention.plainText(of: text) }
-
-    /// 装飾の無い、ただの文字か日付か。日付のほかのメンションや数式は、アプリでは書き戻せないので除く。
-    static func isPlain(_ text: RichText) -> Bool {
-        let a = text.annotations
-        return (text.type == "text" || text.date != nil) && text.href == nil
-            && !a.bold && !a.italic && !a.strikethrough && !a.underline && !a.code && a.color == .default
-    }
 
     // MARK: - Notionへ送る形
 
@@ -86,11 +105,22 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
 
     /// 送るときのリッチテキスト。
     var requestRichText: [[String: Any]] {
-        DateMention.segments(of: text).flatMap { segment -> [[String: Any]] in
+        pieces().flatMap { segment, style -> [[String: Any]] in
+            var items: [[String: Any]]
             switch segment {
-            case let .text(text): Self.chunks(text).map { ["type": "text", "text": ["content": $0]] }
-            case let .date(date): [date.requestRichText]
+            case let .text(text):
+                items = Self.chunks(text).map { chunk in
+                    var content: [String: Any] = ["content": chunk]
+                    if let link = style.link { content["link"] = ["url": link] }
+                    return ["type": "text", "text": content]
+                }
+            case let .date(date):
+                items = [date.requestRichText]
             }
+            if !style.isPlain {
+                for index in items.indices { items[index]["annotations"] = style.annotations }
+            }
+            return items
         }
     }
 
@@ -115,20 +145,18 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
 
     /// Notionが返すのと同じ形のリッチテキスト（端末の表示用）。
     var storedRichText: [[String: Any]] {
-        let annotations: [String: Any] = [
-            "bold": false, "italic": false, "strikethrough": false,
-            "underline": false, "code": false, "color": "default",
-        ]
-        return DateMention.segments(of: text).flatMap { segment -> [[String: Any]] in
+        pieces().flatMap { segment, style -> [[String: Any]] in
             switch segment {
             case let .text(text):
                 return Self.chunks(text).map { chunk in
                     [
                         "type": "text",
-                        "text": ["content": chunk, "link": NSNull()] as [String: Any],
+                        "text": [
+                            "content": chunk, "link": style.link.map { ["url": $0] } as Any? ?? NSNull(),
+                        ] as [String: Any],
                         "plain_text": chunk,
-                        "href": NSNull(),
-                        "annotations": annotations,
+                        "href": style.link as Any? ?? NSNull(),
+                        "annotations": style.annotations,
                     ]
                 }
             case let .date(date):
@@ -142,7 +170,7 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
                     "mention": ["type": "date", "date": value] as [String: Any],
                     "plain_text": date.notionPlainText,
                     "href": NSNull(),
-                    "annotations": annotations,
+                    "annotations": style.annotations,
                 ]]
             }
         }

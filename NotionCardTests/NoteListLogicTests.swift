@@ -53,6 +53,27 @@ final class NoteListLogicTests: XCTestCase {
         XCTAssertEqual(NoteListLogic.sorted(notes, by: .title).map(\.id), ["c", "d", "a", "b"], "数字は大きさで比べ、無題は最後")
     }
 
+    func testManualOrderPutsNewNotesFirst() {
+        let notes = ["a", "b", "c", "d"].enumerated().map {
+            note($0.element, edited: Date(timeIntervalSince1970: Double(-$0.offset)))
+        }
+        XCTAssertEqual(
+            NoteListLogic.sorted(notes, by: .manual, manualOrder: ["c", "消えたノート", "a"]).map(\.id), ["b", "d", "c", "a"],
+            "並べていないものは、更新が新しい順で先頭"
+        )
+    }
+
+    func testReorderingFilteredNotesKeepsOthersInPlace() {
+        XCTAssertEqual(NoteListLogic.merging(["d", "b"], into: ["a", "b", "c", "d"]), ["a", "d", "c", "b"])
+        XCTAssertEqual(NoteListLogic.merging(["b", "x"], into: ["a", "b"]), ["a", "b", "x"])
+    }
+
+    func testHeadlineFallsBackToBody() {
+        XCTAssertEqual(NoteListLogic.headline(note("a", preview: [.text("本文")])), "t")
+        XCTAssertEqual(NoteListLogic.headline(note("a", preview: [.text(""), .toDo("牛乳", checked: false)], title: "")), "牛乳")
+        XCTAssertEqual(NoteListLogic.headline(note("a", title: "")), "無題")
+    }
+
     func testSortTagsByRecentSelection() {
         let options = ["料理", "筋トレ", "旅行"].map { SelectOption(id: nil, name: $0, color: .green) }
 
