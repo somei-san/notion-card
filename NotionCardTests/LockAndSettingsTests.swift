@@ -36,6 +36,7 @@ final class AppSettingsCompatibilityTests: XCTestCase {
         XCTAssertEqual(settings.appearance, .system)
         XCTAssertFalse(settings.lockEnabled)
         XCTAssertTrue(settings.groupCheckedToDos, "チェック済みをまとめるのは、はじめはオン")
+        XCTAssertFalse(settings.skipsMoveWarning, "並び替えの確認は、はじめは出す")
     }
 
     func testAppearanceAndLockRoundTrip() throws {

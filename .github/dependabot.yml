@@ -1,0 +1,17 @@
+version: 2
+
+# CI が使う actions の版を、半年に 1 度まとめて上げる PR を作らせる。
+# Swift の外部パッケージは使っていないので、ここには無い。足したら Package.swift の場所を指定して加える。
+# major を minor / patch と同じ PR に入れない。major だけが壊れたときに、無害な更新まで止まるため。
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: semiannually
+    groups:
+      actions-minor-patch:
+        patterns: ["*"]
+        update-types: [minor, patch]
+      actions-major:
+        patterns: ["*"]
+        update-types: [major]
