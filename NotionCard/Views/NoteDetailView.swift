@@ -14,6 +14,7 @@ struct NoteDetailView: View {
     var startsWriting = false
 
     @Environment(AppModel.self) private var model
+    @Environment(NetworkMonitor.self) private var network
     @State private var blocks: [StoredBlock]?
     @State private var lines: [EditLine] = []
     @State private var pendingIDs: Set<String> = []
@@ -277,18 +278,31 @@ struct NoteDetailView: View {
                 }
             }
             .padding(.top, 14)
-            HStack(spacing: 8) {
-                Text("最終更新 \(current.lastEditedTime.formatted(date: .abbreviated, time: .shortened))")
-                if model.pendingEditPageIDs.contains(pageID) {
-                    Label("送信待ち", systemImage: "clock")
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(Palette.sub)
-            .padding(.top, 4)
-            .padding(.bottom, 16)
+            NoteDateLineView(line: dateLine)
+                .padding(.top, 4)
+                .padding(.bottom, 16)
         }
+    }
+
+    /// 同期できていない（オフライン・最後の同期の失敗・接続切れ）。一覧の「最終同期」と同じ条件に、接続切れを足したもの。
+    /// 接続切れは一覧では説明カードが出るが、全文には無いのでここで見せる。
+    private var cannotSync: Bool {
+        !network.isOnline || model.syncErrorMessage != nil || model.isDisconnected
+    }
+
+    private var dateLine: NoteDateLine {
+        .make(
+            editedAt: current.lastEditedTime,
+            cannotSync: cannotSync,
+            sendFailing: model.isSendFailing,
+            lastSyncedAt: model.currentDatabase.flatMap { model.syncStatuses[$0.dataSourceID]?.lastSyncedAt },
+            hasUnsent: model.pendingEditPageIDs.contains(pageID) || !pendingIDs.isEmpty
+        )
+    }
+
+    /// 行の「未送信」の印を出すToDo。送っている途中の数秒は出さない（issue #30）。
+    private var unsentIDs: Set<String> {
+        cannotSync || model.isSendFailing || model.editFailure != nil ? pendingIDs : []
     }
 
     // MARK: - 本文
@@ -315,7 +329,7 @@ struct NoteDetailView: View {
         let context = BlockContext(
             pageID: pageID,
             pageURL: current.url,
-            pendingIDs: pendingIDs,
+            pendingIDs: unsentIDs,
             justToggled: justToggled,
             onToggle: { blockID, checked in toggle(blockID, checked) },
             loadImage: { [model, pageID = pageID] block in
@@ -352,7 +366,7 @@ struct NoteDetailView: View {
                 focusedID: $focusedID,
                 cursorRequest: $cursorRequest,
                 toolbar: toolbar,
-                isPending: pendingIDs.contains(line.id),
+                isPending: unsentIDs.contains(line.id),
                 onToggle: { toggle(line.id, !draft.checked) },
                 onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
                 onBackspaceAtStart: { backspaceAtStart(line.id) },
@@ -842,7 +856,7 @@ struct EditableLineRow: View {
                 field(size: 17, struck: block.checked, dimmed: block.checked)
                     .padding(.vertical, 12)
                 if isPending {
-                    Text("送信待ち")
+                    Text("未送信")
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.sub)
                 }

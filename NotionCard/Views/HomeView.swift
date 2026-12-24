@@ -69,6 +69,7 @@ struct HomeView: View {
                 if online { model.startSync() }
             }
         }
+        .environment(network)
     }
 
     private var tagPropertyID: String? {

@@ -59,6 +59,10 @@ final class AppModel {
     private(set) var editFailure: String?
     /// 送れずに止まっている編集があるページの数。
     private(set) var failedEditPageCount = 0
+    /// 最後の送信が通信などで失敗して、次の同期を待っている（送り直せば通るもの。`editFailure` とは別）。
+    var isSendFailing: Bool { editSendFailed || checkSendFailed }
+    private var editSendFailed = false
+    private var checkSendFailed = false
     /// 送信待ちの件数（全文の「送信待ち」の印を読み直すきっかけに使う）。
     private(set) var pendingRevision = 0
 
@@ -148,6 +152,8 @@ final class AppModel {
         await imageCache.removeAll()
         syncStatuses = [:]
         syncErrorMessage = nil
+        editSendFailed = false
+        checkSendFailed = false
         notes = []
         snapshot = nil
         updatePhase()
@@ -287,6 +293,9 @@ final class AppModel {
             }
             syncErrorMessage = nil
             isDisconnected = false
+            // 同期の中で送信待ちも送り終えている
+            editSendFailed = false
+            checkSendFailed = false
             pendingRevision += 1
             if dataSourceID == currentDatabase?.dataSourceID { await loadNotes() }
             await pruneImages()
@@ -409,14 +418,17 @@ final class AppModel {
             // 続けてタップしたときにまとめて送れるよう、少しだけ待つ
             try? await Task.sleep(for: .milliseconds(800))
             guard let store = self?.noteStore else { return }
+            var failed = false
             while !Task.isCancelled {
                 let sent = (try? await sender.flush()) != nil
+                failed = !sent
                 let remaining = (try? await store.pendingChecks().count) ?? 0
                 // 送れなければ（オフラインなど）止める。送っている間にタップされた分があれば続けて送る
                 if !sent || remaining == 0 { break }
             }
             guard let self else { return }
             self.sendTask = nil
+            self.checkSendFailed = failed
             self.pendingRevision += 1
             await self.loadNotes()
             // 送れずに残ったものは、次の同期（開いたとき・つながったとき）で送る
@@ -573,8 +585,9 @@ final class AppModel {
         }
         let sender = EditSender(client: client, store: noteStore)
         editSendTask = Task { [weak self] in
-            _ = try? await sender.flush()
+            let sent = (try? await sender.flush()) != nil
             guard let self else { return }
+            self.editSendFailed = !sent
             self.editSendTask = nil
             await self.editsChanged()
             self.pendingRevision += 1
