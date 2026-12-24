@@ -73,17 +73,28 @@ final class NoteListLogicTests: XCTestCase {
         let tall = note("tall", preview: Array(repeating: .text("長い行です。長い行です。長い行です。"), count: 8))
         let shorts = (1...4).map { note("s\($0)") }
 
-        let columns = NoteListLogic.columns([tall] + shorts, tagPropertyID: "tag")
+        let columns = NoteListLogic.columns([tall] + shorts, count: 2, tagPropertyID: "tag")
 
-        XCTAssertEqual(columns.left.map(\.id), ["tall"], "背の高いカードの隣に短いカードが並ぶ")
-        XCTAssertEqual(columns.right.map(\.id), ["s1", "s2", "s3", "s4"])
+        XCTAssertEqual(columns[0].map(\.id), ["tall"], "背の高いカードの隣に短いカードが並ぶ")
+        XCTAssertEqual(columns[1].map(\.id), ["s1", "s2", "s3", "s4"])
     }
 
     func testColumnsKeepOrderWithinEachColumn() {
         let notes = (1...6).map { note("n\($0)") }
-        let columns = NoteListLogic.columns(notes, tagPropertyID: nil)
-        XCTAssertEqual(columns.left.map(\.id), ["n1", "n3", "n5"])
-        XCTAssertEqual(columns.right.map(\.id), ["n2", "n4", "n6"])
+        func ids(_ count: Int) -> [[String]] {
+            NoteListLogic.columns(notes, count: count, tagPropertyID: nil).map { $0.map(\.id) }
+        }
+        XCTAssertEqual(ids(1), [["n1", "n2", "n3", "n4", "n5", "n6"]])
+        XCTAssertEqual(ids(2), [["n1", "n3", "n5"], ["n2", "n4", "n6"]])
+        XCTAssertEqual(ids(3), [["n1", "n4"], ["n2", "n5"], ["n3", "n6"]])
+    }
+
+    func testColumnCountFollowsWidth() {
+        XCTAssertEqual(NoteListLogic.columnCount(width: 0, layout: .grid), 2, "幅が分かる前")
+        XCTAssertEqual(NoteListLogic.columnCount(width: 440, layout: .grid), 2, "iPhone")
+        XCTAssertEqual(NoteListLogic.columnCount(width: 744, layout: .grid), 3, "iPad miniの縦")
+        XCTAssertEqual(NoteListLogic.columnCount(width: 1366, layout: .grid), 5, "13インチの横")
+        XCTAssertEqual(NoteListLogic.columnCount(width: 1366, layout: .stack), 1)
     }
 
     func testDateLabel() {
