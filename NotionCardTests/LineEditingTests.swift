@@ -133,25 +133,29 @@ final class LineEditingTests: XCTestCase {
         XCTAssertFalse(EditLine(id: "e", draft: todo("卵")).isCheckedToDo)
     }
 
-    /// 空の行は種類によらず数えない。日付や太字の入ったToDoは、アプリで書けなくてもToDoと数える（issue #55）。
+    /// 空の行は種類によらず数えない。人へのメンションの入ったToDoは、アプリで書けなくてもToDoと数える（issue #55）。
     func testGroupingItemOfBlankAndDecoratedLines() throws {
         XCTAssertEqual(EditLine(id: "a", draft: EditableBlock(kind: .bulletedListItem, text: "")).groupingItem, .blank)
         XCTAssertEqual(EditLine(id: "b", draft: EditableBlock(kind: .heading2, text: " ")).groupingItem, .blank)
         XCTAssertEqual(EditLine(id: "c", draft: todo("")).groupingItem, .toDo(checked: false))
 
-        var bold = EditLine(stored: try storedToDo(bold: true, checked: true), editable: true)
-        XCTAssertNil(bold.draft, "太字のToDoはアプリでは書けない")
+        let bold = EditLine(stored: try storedToDo(bold: true, checked: true), editable: true)
+        XCTAssertNotNil(bold.draft, "太字のToDoも書ける（issue #18）")
         XCTAssertEqual(bold.groupingItem, .toDo(checked: true))
-        XCTAssertTrue(bold.isCheckedToDo)
-        bold.storedChecked = false
-        XCTAssertFalse(bold.isCheckedToDo, "チェックを押したら、読み直す前から反映する")
+
+        var mention = EditLine(stored: try storedToDo(type: "mention", checked: true), editable: true)
+        XCTAssertNil(mention.draft, "人へのメンションがあるToDoはアプリでは書けない")
+        XCTAssertEqual(mention.groupingItem, .toDo(checked: true))
+        XCTAssertTrue(mention.isCheckedToDo)
+        mention.storedChecked = false
+        XCTAssertFalse(mention.isCheckedToDo, "チェックを押したら、読み直す前から反映する")
     }
 
-    private func storedToDo(bold: Bool, checked: Bool) throws -> StoredBlock {
+    private func storedToDo(type: String = "text", bold: Bool = false, checked: Bool) throws -> StoredBlock {
         let json = """
         {"object":"block","id":"x","type":"to_do","has_children":false,"in_trash":false,
          "created_time":"2026-12-24T11:00:00.000Z","last_edited_time":"2026-12-24T11:00:00.000Z",
-         "to_do":{"checked":\(checked),"color":"default","rich_text":[{"type":"text","plain_text":"卵","href":null,
+         "to_do":{"checked":\(checked),"color":"default","rich_text":[{"type":"\(type)","plain_text":"卵","href":null,
           "text":{"content":"卵","link":null},
           "annotations":{"bold":\(bold),"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}}]}}
         """
@@ -200,7 +204,7 @@ final class LineEditingTests: XCTestCase {
         var lines = try nestedLines()
         lines.insertLine(EditLine(id: "new", draft: p("追加")), after: "b")
         XCTAssertEqual(lines.line("a")?.children.map(\.id), ["b", "new", "d"], "同じ字下げで足す")
-        lines.updateLine("c") { $0.draft?.text = "書いた" }
+        lines.updateLine("c") { $0.draft = $0.draft?.replacingText(with: "書いた") }
         XCTAssertEqual(lines.line("c")?.draft?.text, "書いた")
         lines.removeLine("new")
         lines.removeLine("c")
