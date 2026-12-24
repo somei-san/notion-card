@@ -19,6 +19,7 @@ struct HomeView: View {
     @State private var dismissedNotices: Set<String> = []
     @State private var isShowingReconnect = false
     @State private var isShowingTagList = false
+    @State private var isShowingReorder = false
     /// 一覧の幅。列の数を決めるのに使う
     @State private var listWidth: CGFloat = 0
 
@@ -153,6 +154,11 @@ struct HomeView: View {
                 try? model.setSelectedTag(tag, for: database.dataSourceID)
             }
         }
+        .sheet(isPresented: $isShowingReorder) {
+            NoteReorderView(initial: shown) { ids in
+                try? model.setManualOrder(ids, for: database.dataSourceID)
+            }
+        }
         .overlay(alignment: .bottomTrailing) {
             newNoteButton(database, selectedTag: selectedTag)
         }
@@ -223,6 +229,13 @@ struct HomeView: View {
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
+                    if model.currentDatabase?.noteSort == .manual {
+                        Button {
+                            isShowingReorder = true
+                        } label: {
+                            Label("カードを並べる", systemImage: "line.3.horizontal")
+                        }
+                    }
                     if let url = note.url {
                         Link(destination: url) {
                             Label("Notionで開く", systemImage: "arrow.up.right.square")

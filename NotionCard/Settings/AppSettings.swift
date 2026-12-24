@@ -38,6 +38,8 @@ enum CardLayout: String, Codable, CaseIterable, Identifiable {
 /// 一覧のノートの並び順（issue #39）。
 enum NoteSort: String, Codable, CaseIterable, Identifiable {
     case lastEdited, created, title
+    /// 自分で並べた順。Notionには並びを書く場所が無いので、端末にだけ持つ
+    case manual
 
     var id: String { rawValue }
 
@@ -46,6 +48,7 @@ enum NoteSort: String, Codable, CaseIterable, Identifiable {
         case .lastEdited: return "更新が新しい順"
         case .created: return "作成が新しい順"
         case .title: return "タイトル順"
+        case .manual: return "自分で並べた順"
         }
     }
 }
@@ -78,6 +81,8 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     var cardLayout: CardLayout = .grid
     var noteSort: NoteSort = .lastEdited
     var tagSort: TagSort = .notion
+    /// 自分で並べたノートのID。並べたことが無ければ空
+    var manualOrder: [String] = []
     /// 一覧で選んだタグの名前。新しい順。
     private(set) var recentTags: [String] = []
 
@@ -104,6 +109,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         cardLayout = try container.decodeIfPresent(CardLayout.self, forKey: .cardLayout) ?? .grid
         noteSort = try container.decodeIfPresent(NoteSort.self, forKey: .noteSort) ?? .lastEdited
         tagSort = try container.decodeIfPresent(TagSort.self, forKey: .tagSort) ?? .notion
+        manualOrder = try container.decodeIfPresent([String].self, forKey: .manualOrder) ?? []
         recentTags = try container.decodeIfPresent([String].self, forKey: .recentTags) ?? []
     }
 
