@@ -26,6 +26,8 @@ struct LineTextView: UIViewRepresentable {
     var toolbar: KeyboardToolbar?
     var onReturn: ((_ cursor: Int) -> Void)?
     var onBackspaceAtStart: (() -> Void)?
+    /// この行からカーソルが離れたとき（見えている文字を書き込んだあと）
+    var onEndEditing: (() -> Void)?
     /// `#タグ` の入力（docs/editing.md 2.3）。タグ項目を使わないDBでは nil（`#` はただの文字）。
     var tagInput: TagInputCallbacks?
 
@@ -164,7 +166,9 @@ struct LineTextView: UIViewRepresentable {
             if hasUnwrittenText { writeText(textView) }
             // ほかの行へ移ったときは、そちらが focusedID を書き換える
             DispatchQueue.main.async { [parent] in
-                if parent.focusedID == parent.id, !textView.isFirstResponder { parent.focusedID = nil }
+                guard !textView.isFirstResponder else { return }
+                if parent.focusedID == parent.id { parent.focusedID = nil }
+                parent.onEndEditing?()
             }
         }
 
@@ -259,6 +263,17 @@ final class LineUITextView: UITextView {
     /// 薄い見本の文字は、変換中の文字も含めて何も見えていないときだけ出す。
     func updatePlaceholder() {
         placeholderLabel.isHidden = placeholderLabel.text == nil || !text.isEmpty
+    }
+
+    /// カーソルのある行に変換中の文字があれば、確定して書き込む。
+    static func commitMarkedTextInFocus() {
+        UIApplication.shared.sendAction(#selector(LineUITextView.commitMarkedText), to: nil, from: nil, for: nil)
+    }
+
+    @objc func commitMarkedText() {
+        guard markedTextRange != nil else { return }
+        unmarkText()
+        delegate?.textViewDidChange?(self)
     }
 
     @discardableResult
