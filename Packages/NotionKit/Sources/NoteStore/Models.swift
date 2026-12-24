@@ -110,6 +110,21 @@ public struct SyncStatus: Equatable, Sendable {
 enum BodySummary {
     static let maxPreviewLines = 8
 
+    /// カードの冒頭に使うブロック。段組みは、左の列から順に中身へ開く（全文の並びと同じ）。
+    /// - Parameter rows: 1ページ分のブロック。同じ親の中では並び順になっていること。
+    static func topLevel(pageID: String, rows: [(parentID: String, block: Block)]) -> [Block] {
+        let byParent = Dictionary(grouping: rows, by: \.parentID)
+        func expand(_ parentID: String) -> [Block] {
+            (byParent[parentID] ?? []).flatMap { row -> [Block] in
+                switch row.block.content {
+                case .columnList, .column: return expand(row.block.id)
+                default: return [row.block]
+                }
+            }
+        }
+        return expand(pageID)
+    }
+
     static func preview(of topLevel: [Block]) -> [PreviewLine] {
         var lines: [PreviewLine] = []
         for block in topLevel {
@@ -117,7 +132,7 @@ enum BodySummary {
             switch block.content {
             case let .toDo(toDo):
                 lines.append(.toDo(toDo.richText.plainText, checked: toDo.checked))
-            case .divider, .table, .tableRow, .image, .unsupported:
+            case .divider, .table, .tableRow, .image, .columnList, .column, .unsupported:
                 continue
             default:
                 let text = block.plainText.trimmingCharacters(in: .whitespacesAndNewlines)

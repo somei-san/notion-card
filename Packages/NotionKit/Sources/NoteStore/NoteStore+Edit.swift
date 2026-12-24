@@ -577,16 +577,15 @@ extension NoteStore {
     func recomputeSummary(pageID: String) throws {
         let statement = try db.prepare("SELECT parent_id, json FROM blocks WHERE page_id = ? ORDER BY position")
         try statement.bind(.text(pageID))
-        var topLevel: [Block] = []
-        var all: [Block] = []
+        var rows: [(parentID: String, block: Block)] = []
         while try statement.step() {
             guard let block = try? Block.decode(json: statement.blob(1)) else { continue }
-            all.append(block)
-            if statement.text(0) == pageID { topLevel.append(block) }
+            rows.append((statement.text(0), block))
         }
+        let topLevel = BodySummary.topLevel(pageID: pageID, rows: rows)
         try db.prepare("UPDATE pages SET preview = ?, body_text = ? WHERE id = ?")
             .run(.blob(try encoder.encode(BodySummary.preview(of: topLevel))),
-                 .text(BodySummary.searchText(of: all)), .text(pageID))
+                 .text(BodySummary.searchText(of: rows.map(\.block))), .text(pageID))
         try reindex(pageID: pageID)
     }
 }

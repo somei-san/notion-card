@@ -78,6 +78,23 @@ final class DetailTests: XCTestCase {
         XCTAssertFalse(BlockView.showsChildrenBelow(toggleHeading), "見出しのトグルも開いたときだけ")
     }
 
+    func testColumnsShowOnlyColumnsWithContent() throws {
+        func container(_ id: String, _ type: String) throws -> Block {
+            try Block.decode(json: Data(#"{"id":"\#(id)","type":"\#(type)","has_children":true,"last_edited_time":"2026-12-01T00:00:00.000Z","\#(type)":{}}"#.utf8))
+        }
+        let list = try container("cl", "column_list")
+        XCTAssertEqual(list.content, .columnList)
+        XCTAssertFalse(BlockView.showsChildrenBelow(list), "列は段組みの中に出す（字下げしない）")
+
+        let text = StoredBlock(block: try block("paragraph", "2人分"), children: [])
+        let columns = [
+            StoredBlock(block: try container("c1", "column"), children: [text]),
+            StoredBlock(block: try container("c2", "column"), children: []),
+            StoredBlock(block: try container("c3", "column"), children: [text]),
+        ]
+        XCTAssertEqual(ColumnsBlockView.visibleColumns(columns).map(\.id), ["c1", "c3"], "空の列は線が余るので出さない")
+    }
+
     func testCalloutBackgroundUsesBackgroundColorsOnly() {
         XCTAssertEqual(CalloutBlockView.background(.red), Palette.codeBackground, "文字色の指定は背景にしない")
         XCTAssertEqual(CalloutBlockView.background(nil), Palette.codeBackground)

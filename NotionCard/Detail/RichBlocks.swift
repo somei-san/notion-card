@@ -1,9 +1,35 @@
 import ImageIO
+import NoteStore
 import NotionKit
 import SwiftUI
 import UIKit
 
-// M8で足したブロック：トグル、コールアウト、表、画像。
+// M8で足したブロック：トグル、コールアウト、表、画像。issue #44で足したブロック：段組み。
+
+/// 段組み。iPhoneでは横に並べず、左の列から順に縦に並べ、列の境目に細い線を引く。
+struct ColumnsBlockView: View {
+    let columns: [StoredBlock]
+    let context: BlockContext
+    let depth: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
+                if index > 0 {
+                    Rectangle().fill(Palette.line).frame(height: 1)
+                        .padding(.vertical, 14)
+                        .accessibilityHidden(true)
+                }
+                BlockListView(blocks: column.children, context: context, depth: depth)
+            }
+        }
+    }
+
+    /// 中身のある列だけ。空の列は線が余るので出さない。
+    static func visibleColumns(_ columns: [StoredBlock]) -> [StoredBlock] {
+        columns.filter { !$0.children.isEmpty }
+    }
+}
 
 /// トグル（と、見出しのトグル）。最初は閉じている。行全体がタップ対象。
 struct ToggleBlockView<Label: View>: View {
