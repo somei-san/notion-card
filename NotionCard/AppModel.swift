@@ -230,6 +230,11 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    func setSinksCheckedInNotion(_ enabled: Bool) throws {
+        settings.sinksCheckedInNotion = enabled
+        try settingsStore.save(settings)
+    }
+
     func setSkipsMoveWarning(_ skips: Bool) throws {
         settings.skipsMoveWarning = skips
         try settingsStore.save(settings)
@@ -238,7 +243,24 @@ final class AppModel {
     /// 一覧で選んでいるタグ（nil は「すべて」）。DBごとに覚える（仕様4.2）。
     func setSelectedTag(_ tag: String?, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
-        settings.databases[index].selectedTag = tag
+        settings.databases[index].selectTag(tag)
+        try settingsStore.save(settings)
+    }
+
+    /// ノートの並び順（issue #39）。DBごとに覚える。
+    func setNoteSort(_ sort: NoteSort, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].noteSort = sort
+        if dataSourceID == currentDatabase?.dataSourceID {
+            notes = NoteListLogic.sorted(notes, by: sort)
+        }
+        try settingsStore.save(settings)
+    }
+
+    /// タグの並び順（issue #61）。DBごとに覚える。
+    func setTagSort(_ sort: TagSort, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].tagSort = sort
         try settingsStore.save(settings)
     }
 
@@ -489,6 +511,16 @@ final class AppModel {
         sendPendingEdits()
     }
 
+    /// ノートでチェックを変えた項目を、チェック済みのまとまり（外したなら未チェックのまとまり）へ移す（issue #59）。
+    /// 端末で動かして送信待ちに積むだけ。送るのは呼ぶ側か、次の同期。
+    func groupToggled(pageID: String, blockIDs: Set<String>) async {
+        guard settings.groupCheckedToDos, settings.sinksCheckedInNotion, !blockIDs.isEmpty else { return }
+        let moved = (try? await noteStore.groupToggled(pageID: pageID, blockIDs: blockIDs)) ?? 0
+        guard moved > 0 else { return }
+        await editsChanged()
+        pendingRevision += 1
+    }
+
     func setTitle(pageID: String, title: String) async {
         try? await noteStore.setTitle(pageID: pageID, title: title)
         await editsChanged()
@@ -673,10 +705,12 @@ final class AppModel {
         }
         lastNotesReload = Date()
         await pruneKeptEditsOnce()
-        let loaded = (try? await noteStore.notes(dataSourceID: id)) ?? []
+        let stored = (try? await noteStore.notes(dataSourceID: id)) ?? []
         let loadedSnapshot = (try? await noteStore.snapshot(dataSourceID: id)).map(tagCleanup.hidingRemovedTags)
         // 読んでいる間にDBが切り替わっていたら捨てる
         guard id == currentDatabase?.dataSourceID else { return }
+        // 並べ替えは画面を描くたびではなく、読んだときに1回だけする
+        let loaded = NoteListLogic.sorted(stored, by: currentDatabase?.noteSort ?? .lastEdited)
         if notesLoadedFor != id || notes != loaded { notes = loaded }
         if snapshot != loadedSnapshot { snapshot = loadedSnapshot }
         notesLoadedFor = id

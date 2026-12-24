@@ -231,6 +231,74 @@ final class MoveBlockTests: XCTestCase {
         XCTAssertEqual(notion.body(of: "p1").first?.checked, true)
     }
 
+    // MARK: - チェックした項目を下へ移す（issue #59）
+
+    private func openThenChecked() async throws -> [String] {
+        let blocks = try await store.blocks(pageID: "p1")
+        func texts(_ checked: Bool) -> [String] {
+            blocks.compactMap { if case let .toDo(t) = $0.block.content, t.checked == checked { return t.richText.plainText } else { return nil } }
+        }
+        return texts(false) + texts(true)
+    }
+
+    func testCheckedLinesMoveBelowOpenLines() async throws {
+        try await store.toggleCheck(pageID: "p1", blockID: "t1", checked: true)
+        try await store.toggleCheck(pageID: "p1", blockID: "t2", checked: true)
+        try await store.toggleCheck(pageID: "p1", blockID: "t4", checked: true)
+        let shown = try await openThenChecked()
+        let moved = try await store.groupToggled(pageID: "p1", blockIDs: ["t1", "t2", "t4"])
+        XCTAssertEqual(moved, 2, "もう下にある項目は作り直さない")
+        try await checks.flush()
+        try await sender.flush()
+        try await checks.flush()
+        XCTAssertEqual(remote, ["パン", "卵", "牛乳", "トマト"])
+        XCTAssertEqual(remote, shown, "アプリで見えている順番のまま")
+        XCTAssertEqual(notion.body(of: "p1").map(\.checked), [false, true, true, true])
+
+        // 外したら、未チェックの最後へ戻る
+        try await store.toggleCheck(pageID: "p1", blockID: "t2", checked: false)
+        try await store.groupToggled(pageID: "p1", blockIDs: ["t2"])
+        try await checks.flush()
+        try await sender.flush()
+        XCTAssertEqual(remote, ["パン", "牛乳", "卵", "トマト"])
+        XCTAssertEqual(notion.body(of: "p1").map(\.checked), [false, false, true, true])
+    }
+
+    func testOnlyToggledLinesMove() async throws {
+        notion.updateBlock("t1") { $0.checked = true }
+        notion.pages[0].lastEdited = "2026-12-19T10:00:00.000Z"
+        try await engine.sync(dataSourceID: "ds-1")
+        try await store.toggleCheck(pageID: "p1", blockID: "t2", checked: true)
+        try await store.groupToggled(pageID: "p1", blockIDs: ["t2"])
+        let texts = try await local()
+        XCTAssertEqual(texts, ["卵", "パン", "トマト", "牛乳"], "Notionで付けたチェック（卵）は動かさない")
+    }
+
+    func testUncheckedLineAboveAllOpenLinesGoesToTop() {
+        let moves = CheckedOrder.moves(
+            [.init(id: "a", checked: true), .init(id: "b", checked: false), .init(id: "c", checked: false)],
+            toggled: ["b"], previous: { $0 == "a" ? "空の行" : nil }
+        )
+        XCTAssertEqual(moves, [.init(id: "b", after: "空の行")])
+    }
+
+    /// チェックを送っている途中で行が動いても、余計な知らせを出さず、チェックも失わない。
+    func testCheckSentWhileLineMoves() async throws {
+        try await store.toggleCheck(pageID: "p1", blockID: "t1", checked: true)
+        try await store.toggleCheck(pageID: "p1", blockID: "t2", checked: true)
+        try await store.groupToggled(pageID: "p1", blockIDs: ["t1", "t2"])
+        notion.during["PATCH /v1/blocks/t1"] = { [sender] in _ = try await sender!.flush() }
+        try? await checks.flush()
+        try await checks.flush()
+        try await sender.flush()
+        XCTAssertEqual(remote, ["パン", "トマト", "卵", "牛乳"])
+        XCTAssertEqual(notion.body(of: "p1").map(\.checked), [false, false, true, true])
+        let notice = try await store.notice(pageID: "p1")
+        XCTAssertNil(notice)
+        let left = try await store.pendingChecks()
+        XCTAssertTrue(left.isEmpty)
+    }
+
     func testCopyKeepsDecorationsAndMentions() throws {
         let annotations: [String: Any] = [
             "bold": true, "italic": false, "strikethrough": false, "underline": false, "code": false, "color": "red",

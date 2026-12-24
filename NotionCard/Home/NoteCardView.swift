@@ -10,6 +10,8 @@ struct NoteCardView: View {
     var isUnsent = false
     /// Notionの内容に合わせた（競合。issue #25）
     var isMerged = false
+    /// 作成順に並べているときは、並びと合うように作成日を出す
+    var showsCreatedDate = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -51,7 +53,7 @@ struct NoteCardView: View {
             }
 
             HStack(spacing: 6) {
-                Text(NoteListLogic.dateLabel(note.lastEditedTime))
+                Text(NoteListLogic.dateLabel(showsCreatedDate ? note.createdTime : note.lastEditedTime))
                 if isUnsent {
                     // 全文の日付の右と同じアイコン
                     Image(systemName: "icloud.slash")

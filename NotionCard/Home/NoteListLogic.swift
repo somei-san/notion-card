@@ -10,6 +10,48 @@ enum NoteListLogic {
         return notes.filter { $0.tags(propertyID: propertyID).contains { $0.name == tag } }
     }
 
+    /// 並べ替える（issue #39）。同じ値どうしは元の順（更新が新しい順）のまま。
+    static func sorted(_ notes: [NoteSummary], by sort: NoteSort) -> [NoteSummary] {
+        let newestFirst = notes.enumerated().sorted {
+            ($1.element.lastEditedTime, $0.offset) < ($0.element.lastEditedTime, $1.offset)
+        }.map(\.element)
+        switch sort {
+        case .lastEdited:
+            return newestFirst
+        case .created:
+            return newestFirst.enumerated().sorted {
+                ($1.element.createdTime, $0.offset) < ($0.element.createdTime, $1.offset)
+            }.map(\.element)
+        case .title:
+            // 無題は後ろにまとめる
+            let titled = newestFirst.filter { !$0.title.isEmpty }
+            let untitled = newestFirst.filter(\.title.isEmpty)
+            return titled.enumerated().sorted {
+                switch $0.element.title.localizedStandardCompare($1.element.title) {
+                case .orderedAscending: return true
+                case .orderedDescending: return false
+                case .orderedSame: return $0.offset < $1.offset
+                }
+            }.map(\.element) + untitled
+        }
+    }
+
+    /// タグを並べ替える（issue #61）。「最近選んだ順」では、まだ選んでいないタグを元の順で後ろに置く。
+    static func sortedTags(_ options: [SelectOption], by sort: TagSort, recent: [String]) -> [SelectOption] {
+        guard sort == .recent else { return options }
+        let recentOptions = recent.compactMap { name in options.first { $0.name == name } }
+        let recentNames = Set(recent)
+        return recentOptions + options.filter { !recentNames.contains($0.name) }
+    }
+
+    /// タグごとのノートの数。
+    static func tagCounts(_ notes: [NoteSummary], propertyID: String?) -> [String: Int] {
+        guard let propertyID else { return [:] }
+        return notes.reduce(into: [:]) { counts, note in
+            for tag in note.tags(propertyID: propertyID) { counts[tag.name, default: 0] += 1 }
+        }
+    }
+
     /// 上に並べるタグ。Notionの選択肢の順（保存したスキーマ）。スキーマに無いものはノートから拾って後ろに足す。
     static func tagOptions(snapshot: DataSourceSnapshot?, propertyID: String?, notes: [NoteSummary]) -> [SelectOption] {
         guard let propertyID else { return [] }
