@@ -1,7 +1,7 @@
 import NoteStore
 import SwiftUI
 
-/// S2 DB切り替えシート（仕様4.3）。選ぶとそのDBの一覧に切り替わる。いちばん下に「アプリの設定」。
+/// S2 DB切り替えシート（仕様4.3）。選ぶとそのDBの一覧に切り替わる。いちばん下に「データベースを追加」。
 struct DatabaseSwitcherSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -34,9 +34,9 @@ struct DatabaseSwitcherSheet: View {
                 }
                 Section {
                     NavigationLink {
-                        AppSettingsView()
+                        AddDatabaseView()
                     } label: {
-                        Label("アプリの設定", systemImage: "gearshape")
+                        Label("データベースを追加", systemImage: "plus")
                     }
                 }
             }

@@ -10,18 +10,35 @@ struct SearchView: View {
     @Environment(AppModel.self) private var model
     @State private var query = ""
     @State private var results: [SearchResult] = []
-    @State private var searched = false
+    /// `results` を探したときの言葉
+    @State private var searchedQuery = ""
+    /// 開いたらすぐ打てるように、はじめから欄を選んでおく
+    @State private var isFieldActive = true
+    @State private var openedNote: NoteSummary?
 
     var body: some View {
         List {
+            if query.isEmpty {
+                recentSearches
+            } else if !results.isEmpty {
+                Text("\(results.count.formatted())件")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Palette.sub)
+                    .listRowSeparator(.hidden)
+            }
             ForEach(results) { result in
-                NavigationLink(value: result.note) {
+                Button {
+                    model.rememberSearch(searchedQuery)
+                    openedNote = result.note
+                } label: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(result.note.title.isEmpty ? "無題" : result.note.title)
+                        Text(result.note.title.isEmpty
+                            ? AttributedString("無題")
+                            : SearchHighlight.attributed(result.note.title, query: searchedQuery))
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(Palette.text)
                         if let snippet = result.snippet {
-                            Text(snippet)
+                            Text(SearchHighlight.attributed(snippet, query: searchedQuery))
                                 .font(.system(size: 13))
                                 .foregroundStyle(Palette.sub)
                                 .lineLimit(2)
@@ -35,27 +52,63 @@ struct SearchView: View {
                         }
                     }
                     .padding(.vertical, 4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
             }
         }
         .listStyle(.plain)
         .overlay {
-            if searched && results.isEmpty && !query.isEmpty {
+            if results.isEmpty && !query.isEmpty && searchedQuery == query {
                 ContentUnavailableView.search(text: query)
             }
         }
         .navigationTitle("検索")
         .navigationBarTitleDisplayMode(.inline)
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "タイトルと本文を検索")
+        .searchable(text: $query, isPresented: $isFieldActive, placement: .navigationBarDrawer(displayMode: .always), prompt: "タイトルと本文を検索")
         .task(id: query) {
             // 打つたびに探す（少し待って、打ち終わってから）
             try? await Task.sleep(for: .milliseconds(200))
             guard !Task.isCancelled else { return }
-            results = await model.search(query, in: dataSourceID)
-            searched = true
+            let found = await model.search(query, in: dataSourceID)
+            guard !Task.isCancelled else { return }
+            results = found
+            searchedQuery = query
         }
-        .navigationDestination(for: NoteSummary.self) { note in
+        .navigationDestination(item: $openedNote) { note in
             NoteDetailView(note: note, tagPropertyID: tagPropertyID)
+        }
+    }
+
+    /// 何も打っていないときは、最近の検索を出す（issue #42）。
+    @ViewBuilder
+    private var recentSearches: some View {
+        let recent = model.settings.recentSearches
+        if !recent.isEmpty {
+            HStack {
+                Text("最近の検索")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Palette.sub)
+                Spacer()
+                Button("消す") { model.clearRecentSearches() }
+                    .font(.system(size: 13))
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("最近の検索を消す")
+            }
+            .listRowSeparator(.hidden)
+            ForEach(recent, id: \.self) { text in
+                Button {
+                    query = text
+                } label: {
+                    Label(text, systemImage: "clock")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Palette.text)
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 }

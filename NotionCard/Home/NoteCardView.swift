@@ -119,6 +119,28 @@ struct SmallTagChip: View {
     }
 }
 
+/// 中身の幅に合わせ、`maxWidth` を超えるときだけそこで止める。
+/// `frame(maxWidth:)` は、短い文字でも上限まで広がってしまうので使わない。
+struct LimitedWidthLayout: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(.unspecified)
+        return CGSize(width: min(ideal.width, maxWidth), height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+extension View {
+    func limitedWidth(_ maxWidth: CGFloat) -> some View {
+        LimitedWidthLayout(maxWidth: maxWidth) { self }
+    }
+}
+
 /// 横に並べて、入りきらなければ折り返す。
 struct FlowLayout: Layout {
     var spacing: CGFloat = 4
