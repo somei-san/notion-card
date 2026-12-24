@@ -50,6 +50,9 @@ struct NoteDetailView: View {
     /// キーボードを出さずに、日付のカレンダーだけを開いている（docs/editing.md 2.5）
     @State private var isCalendarOnly = false
 
+    /// 書けない所を押したときの案内（docs/editing.md 2.7）
+    @State private var guide: EditGuide?
+
     private static let titleID = "title"
 
     /// 同期で更新されていれば新しい方。
@@ -108,6 +111,13 @@ struct NoteDetailView: View {
             .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
+        .overlay(alignment: .bottom) {
+            if let guide {
+                EditGuideBar(guide: guide, pageURL: current.url) { self.guide = nil }
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: guide)
         .overlay {
             // カレンダーの外を押すか、下へスワイプで閉じる。押した先のチェックや行には触らない
             if isCalendarOnly {
@@ -432,6 +442,11 @@ struct NoteDetailView: View {
             // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
             BlockView(stored: line.children.isEmpty ? stored : StoredBlock(block: stored.block, children: []),
                       number: number, context: context, depth: depth)
+                .contentShape(Rectangle())
+                // 中のボタンやリンク（チェック、トグルの開閉など）は、そちらが先に受け取る
+                .onTapGesture {
+                    if canEdit, let message = EditGuide.message(for: stored.block) { guide = EditGuide(message) }
+                }
         }
         if !line.children.isEmpty {
             childRows(line.children, context: context, depth: depth + 1)
@@ -693,7 +708,7 @@ struct NoteDetailView: View {
         guard let line = lines.line(id), let draft = line.draft else { return }
         switch LineEditing.onReturn(draft, cursor: cursor) {
         case let .convert(block):
-            if line.canChangeKind { save(block, to: id) }
+            if line.canChangeKind { save(block, to: id) } else { guide = EditGuide(EditGuide.kindOfParent) }
         case let .split(current, next):
             save(current, to: id)
             insertLine(next, after: id)
@@ -713,9 +728,11 @@ struct NoteDetailView: View {
             return
         }
         // 子ブロックのある行は、つなげたり、消したり、種類を変えたりしない（子ごと消えてしまうため）
-        guard let line = lines.line(id), let draft = line.draft, line.children.isEmpty,
-              let place = lines.place(of: id)
-        else { return }
+        guard let line = lines.line(id), let draft = line.draft, let place = lines.place(of: id) else { return }
+        guard line.canChangeKind else {
+            guide = EditGuide(draft.kind == .paragraph ? EditGuide.removingParent : EditGuide.kindOfParent)
+            return
+        }
         let previous: EditLine?
         let previousEditable: EditableBlock?
         if let parentID = place.parentID, let parent = lines.line(parentID) {
@@ -799,9 +816,11 @@ struct NoteDetailView: View {
     }
 
     private func changeKind(to kind: EditableBlock.Kind) {
-        guard let id = focusedID, let line = lines.line(id), line.canChangeKind,
-              let draft = line.draft, draft.kind != kind
-        else { return }
+        guard let id = focusedID, let line = lines.line(id), let draft = line.draft, draft.kind != kind else { return }
+        guard line.canChangeKind else {
+            guide = EditGuide(EditGuide.kindOfParent)
+            return
+        }
         save(draft.converted(to: kind), to: id)
     }
 
