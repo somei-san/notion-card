@@ -1,0 +1,14 @@
+name: 実行機の待ち時間を測る（一時的）
+on:
+  push:
+    branches: [ci/probe-runners]
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-14, macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 3
+    steps:
+      - run: sw_vers; xcodebuild -version; ls /Applications | grep -i xcode
