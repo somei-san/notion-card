@@ -285,6 +285,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(transport.requests.filter { $0.httpMethod == "PATCH" }.count, 1, "続けて書いた分は1回にまとめる")
     }
 
+    func testSendFailureIsKnownUntilNextSuccessfulSync() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        transport.stub("GET", "/v1/pages/p1", status: 500, json: #"{"object":"error","status":500,"code":"internal_server_error","message":"x"}"#)
+        transport.stub("GET", "/v1/blocks/b1", json: Samples.paragraph(id: "b1", text: "スパイスから"))
+        transport.stub("PATCH", "/v1/blocks/b1", json: Samples.paragraph(id: "b1", text: "スパイスから作る"))
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        await model.editBlock(pageID: "p1", blockID: "b1", to: EditableBlock(kind: .paragraph, text: "スパイスから作る"))
+        XCTAssertFalse(model.isSendFailing, "送る前は失敗ではない")
+        await model.waitForPendingSend()
+        XCTAssertTrue(model.isSendFailing)
+        XCTAssertTrue(model.pendingEditPageIDs.contains("p1"))
+
+        transport.stub("GET", "/v1/pages/p1", json: Samples.page(id: "p1", title: "カレー"))
+        await model.syncNow(dataSourceID: "ds-1")
+        XCTAssertFalse(model.isSendFailing)
+        XCTAssertFalse(model.pendingEditPageIDs.contains("p1"))
+    }
+
     // MARK: - 検索・バックグラウンド更新
 
     func testSearchFindsStoredNotesOffline() async throws {

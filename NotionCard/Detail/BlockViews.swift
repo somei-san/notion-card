@@ -219,7 +219,7 @@ struct ToDoRow: View {
                     .foregroundStyle(checked ? Palette.faint : Palette.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if isPending {
-                    Text("送信待ち")
+                    Text("未送信")
                         .font(.system(size: 11))
                         .foregroundStyle(Palette.sub)
                 }
@@ -231,7 +231,7 @@ struct ToDoRow: View {
         .disabled(onToggle == nil)
         .sensoryFeedback(.selection, trigger: checked)
         .accessibilityValue(checked ? "完了" : "未完了")
-        .accessibilityHint(isPending ? "Notionへの送信待ちです" : "")
+        .accessibilityHint(isPending ? "まだNotionへ送れていません" : "")
     }
 }
 
