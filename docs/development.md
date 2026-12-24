@@ -95,7 +95,7 @@ xcodebuild test -project NotionCard.xcodeproj -scheme NotionCard \
   -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
 
-`NotionCard` の scheme には NotionKit のテストも入っている（下のコマンドだけで両方走る）。CI（GitHub Actions）はPRごとに両方を実行する。`docs/`・`design/`・一番上の `.md` だけのPRでは、Macでのテストは飛ばす。
+`NotionCard` の scheme には NotionKit のテストも入っている（上の2つ目のコマンドだけで両方走る）。CI（GitHub Actions）はPRごとに両方を実行する。`docs/`・`design/`・一番上の `.md` だけのPRでは、Macでのテストは飛ばす。
 
 - Keychainを使うテストがあるので、`CODE_SIGNING_ALLOWED=NO` にはしない（署名がないとKeychainが -34018 で失敗する）。CIはチームなしのローカル署名でビルドしている。
 
