@@ -92,12 +92,33 @@ scripts/install-device.sh                               # 今すぐ入れる（N
 ```sh
 swift test --package-path Packages/NotionKit   # NotionKit だけ（速い）
 xcodebuild test -project NotionCard.xcodeproj -scheme NotionCard \
-  -destination 'platform=iOS Simulator,name=iPhone 16'
+  -destination 'platform=iOS Simulator,name=iPhone 17'
 ```
 
-CI（GitHub Actions）はPRごとに両方を、1台のMacで続けて実行する。`docs/`・`design/`・一番上の `.md` だけのPRでは、Macでのテストは飛ばす。
+| テスト | 確かめること | いつ回るか |
+|---|---|---|
+| NotionKit | 通信、同期、保存、送信 | PRごと |
+| NotionCardTests | 画面の裏の処理、入力欄の動き | PRごと |
+| NotionCardUITests の CoreFlowTests | よく使う動線3本（読む・書く・チェックする）を、画面を操作して最後まで | PRごと |
+| NotionCardUITests の ScreenTests | 各画面の見た目（基準の画像と比べる） | PRごと |
+| NotionCardUITests の MoreFlowTests | 残りの動線（接続、本文の編集、タグ、日付、検索、切り替え、オフライン、競合） | 夜に1回（mainが変わった日だけ） |
+
+CI（GitHub Actions）は、1台のMacで続けて実行する。`docs/`・`design/`・一番上の `.md` だけのPRでは、Macでのテストは飛ばす。夜の実行が落ちたら「夜の画面のテストが落ちた」というissueができる。
 
 - Keychainを使うテストがあるので、`CODE_SIGNING_ALLOWED=NO` にはしない（署名がないとKeychainが -34018 で失敗する）。CIはチームなしのローカル署名でビルドしている。
+
+### 画面を操作するテスト
+
+- 起動引数 `-uiTesting` で、見本のデータを持つ偽のNotion（`NotionCard/Testing/`、Debugビルドだけ）につなぐ。本物のNotion、Keychain、保存済みのノートには触らない。見本のデータに本人のノートを入れない（リポジトリは公開）。
+- 新しい動線は MoreFlowTests に足す。CoreFlowTests はPRの待ち時間に直結するので、増やさない。
+- 通らない経路：本物のNotion API、Keychain、Face ID、Notionアプリを開くこと、バックグラウンド更新。
+
+### 画面の画像
+
+- 基準の画像は `NotionCardUITests/__Snapshots__/`。CIのMac（iPhone 17、iOS 26.2）で撮ったものだけを使う。手元のMacで撮ると画素がずれて合わない。
+- 見た目を変えたPRでは、CIが「基準の画像と違う」で落ちる。`scripts/accept-snapshots.sh <CIの実行の番号>` でCIが撮った画像に入れ替え、**画像を見て、意図した変更だけかを確かめてから**コミットする。違いを赤くした画像（`*.diff.png`）も、CIの成果物 `snapshots` にある。
+- 時刻の表示、キーボードのキー、今日の日付など、撮るたびに変わる場所は塗りつぶして比べない。
+- 画面を足したら、ScreenTests にも足す。
 
 ## Notion APIのバージョン
 

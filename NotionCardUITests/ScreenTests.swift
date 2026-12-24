@@ -1,0 +1,175 @@
+import XCTest
+
+/// 各画面の見た目を、基準の画像と比べる（PRごと）。画面を足したら、ここにも足す。
+final class ScreenTests: UITestCase {
+    /// 読む画面と設定（ライト）
+    func testReading() {
+        launch()
+        wait(card("朝のトースト"))
+        assertScreen("list")
+
+        tap(app.buttons["#料理"])
+        waitToDisappear(card("週末の買い物"))
+        assertScreen("list-filtered")
+        tap(app.buttons["すべて"])
+
+        openNote("基本のカレー")
+        assertScreen("note")
+        backToList()
+        openNote("週末の買い物")
+        assertScreen("checklist")
+        backToList()
+
+        // 書けない形式（太字・コールアウト・表・コード・画像など）
+        openNote("定例の準備")
+        assertScreen("blocks")
+        app.swipeUp()
+        assertScreen("blocks-bottom")
+        backToList()
+
+        tap(app.buttons["検索"])
+        let field = app.searchFields.firstMatch
+        tap(field)
+        field.typeText("玉ねぎ")
+        wait(button(containing: "基本のカレー"))
+        assertScreen("search")
+    }
+
+    func testSettings() {
+        launch()
+        wait(card("朝のトースト"))
+        tap(app.buttons["データベースを切り替え：ノート"])
+        wait(app.buttons["アプリの設定"])
+        assertScreen("database-switcher")
+        tap(app.buttons["アプリの設定"])
+        wait(app.buttons["データベースを追加"])
+        assertScreen("app-settings")
+        app.terminate()
+
+        launch()
+        tap(app.buttons["このデータベースの設定"])
+        let synced = app.staticTexts["最終同期"]
+        wait(synced)
+        wait(button(containing: "タグ"))
+        assertScreen("database-settings", masking: [row(synced)])
+    }
+
+    /// 初回の接続からデータベースの追加まで
+    func testSetup() {
+        launch(.fresh)
+        let token = app.secureTextFields.firstMatch
+        wait(token)
+        assertScreen("connect")
+        tap(token)
+        token.typeText("demo-token")
+        tap(app.buttons["接続する"])
+        wait(button(containing: "仕事メモ"))
+        assertScreen("add-database")
+    }
+
+    /// 書いているとき：キーボードの上のバー、タグと日付の候補、カレンダー
+    func testWriting() {
+        launch()
+        openNote("旅行の計画")
+        startNewLine()
+        type("持ち物")
+        wait(textLine("持ち物"))
+        assertScreen("writing", masking: [editedAt()])
+
+        type(" #")
+        wait(app.buttons["タグ 買い物 を付ける"])
+        assertScreen("writing-tag", masking: [editedAt()])
+        type(XCUIKeyboardKey.delete.rawValue)
+
+        type("@")
+        let today = button(containing: "今日")
+        wait(today)
+        // 右側の日付は毎日変わる
+        assertScreen("writing-date", masking: [editedAt(), detail(of: today), detail(of: button(containing: "明日"))])
+        type(XCUIKeyboardKey.delete.rawValue)
+        closeKeyboard()
+        backToList()
+
+        openNote("定例の準備")
+        let line = textLine("までに資料を出す")
+        wait(line)
+        line.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 30, dy: 10)).tap()
+        let time = app.switches["時刻も入れる"]
+        wait(time)
+        assertScreen("calendar")
+        // 行の右端にあるつまみを押す
+        time.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -20, dy: 0)).tap()
+        wait(app.buttons["9時"])
+        assertScreen("calendar-time", masking: [editedAt()])
+    }
+
+    func testTagPicker() {
+        launch()
+        openNote("基本のカレー")
+        tap(app.buttons["タグ：料理"])
+        wait(app.buttons["#買い物"])
+        assertScreen("tag-picker")
+    }
+
+    /// 同期できないときと、Notionの内容に合わせたとき
+    func testSyncProblems() throws {
+        launch()
+        wait(card("朝のトースト"))
+        waitForLocalCopy()
+
+        launch(offline: true)
+        let synced = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label BEGINSWITH %@", "同期できていません")).firstMatch
+        wait(synced)
+        assertScreen("list-offline", masking: [row(synced)])
+        app.terminate()
+
+        try makeConflict()
+        assertScreen("list-merged")
+        openNote("旅行の計画")
+        let banner = button(containing: "合わせる前の自分の文章を見る")
+        wait(banner)
+        assertScreen("note-merged")
+        banner.tap()
+        let label = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "本文を書き換えた")).firstMatch
+        wait(label)
+        assertScreen("kept-text", masking: [row(label)])
+    }
+
+    func testDark() {
+        launch(dark: true)
+        wait(card("朝のトースト"))
+        assertScreen("list-dark")
+        openNote("基本のカレー")
+        assertScreen("note-dark")
+        backToList()
+        openNote("週末の買い物")
+        assertScreen("checklist-dark")
+    }
+
+    // MARK: -
+
+    /// 本文を端末に取り込み終わるまで待つ。最後に取り込むのは、いちばん古いノート。
+    private func waitForLocalCopy() {
+        openNote("朝のトースト")
+        wait(textLine("バターは焼く前にぬる"))
+        backToList()
+    }
+
+    /// タイトルの下の編集日時。書くと今の時刻に変わる。
+    private func editedAt() -> CGRect {
+        row(app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "編集日時")).firstMatch)
+    }
+
+    /// その場所の、画面の幅いっぱいの行。
+    private func row(_ element: XCUIElement) -> CGRect {
+        let frame = element.frame
+        return CGRect(x: 0, y: frame.minY - 2, width: app.frame.width, height: frame.height + 4)
+    }
+
+    /// 候補の行の右側。
+    private func detail(of element: XCUIElement) -> CGRect {
+        let frame = element.frame
+        return CGRect(x: frame.midX, y: frame.minY + 2, width: frame.width / 2, height: frame.height - 4)
+    }
+}

@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  # 夜（日本時間の3時17分）に、画面を操作するテストを全部回す
+  schedule:
+    - cron: '17 18 * * *'
+  workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # 夜の実行は、mainへのpushで止められないように分ける
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -25,9 +30,16 @@ jobs:
         id: diff
         env:
           EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           code=true
+          if [ "$EVENT" = schedule ]; then
+            # 前の夜からmainが変わっていなければ、結果も同じなので回さない
+            since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+            count=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=main&since=$since&per_page=1" -q length)
+            [ "$count" -gt 0 ] || code=false
+          fi
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
             echo "$files"
@@ -46,7 +58,11 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: macos-15-intel
-    timeout-minutes: 40
+    timeout-minutes: 60
+    env:
+      # 画面を、本人のiPhoneと同じiOS 26の見た目で作る（既定のXcode 16で作ると古い見た目になる）
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+      DESTINATION: platform=iOS Simulator,OS=26.2,name=iPhone 17
     steps:
       - uses: actions/checkout@v4
       # brew install だと Intel 版ではソースからビルドされて6〜9分かかるので、公式の配布物を使う。
@@ -68,37 +84,86 @@ jobs:
       - name: NotionKit のテスト
         id: notionkit
         run: swift test --package-path Packages/NotionKit
-      - name: テストに使うシミュレーターを選ぶ
-        id: sim
+      # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
+      # チームなしのローカル署名（Sign to Run Locally）でビルドする。
+      # ビルドは1回だけにして、あとの2つのテストで使い回す。
+      - name: アプリのビルド
+        id: build
         # NotionKit が失敗しても、アプリの結果も1回で分かるようにする
         if: ${{ !cancelled() && steps.notionkit.outcome != 'skipped' }}
         run: |
-          UDID=$(xcrun simctl list devices available --json \
-            | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k,v in sorted(d.items(), reverse=True) if "iOS" in k for x in v if x["name"].startswith("iPhone")))')
-          echo "udid=$UDID" >> "$GITHUB_OUTPUT"
-      # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
-      # チームなしのローカル署名（Sign to Run Locally）でビルドする。
-      - name: アプリのビルドとテスト
-        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
-        run: |
-          xcodebuild test \
+          xcodebuild build-for-testing \
             -project NotionCard.xcodeproj \
             -scheme NotionCard \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -destination "$DESTINATION" \
+            -derivedDataPath build \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
             COMPILER_INDEX_STORE_ENABLE=NO \
-            > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+            > "$RUNNER_TEMP/build.log" 2>&1
+          # 画面のテストの録画を止める（落ちたときも、撮った画像とログで分かる）
+          plutil -replace NotionCardUITests.SystemAttachmentLifetime -string keepNever build/Build/Products/*.xctestrun
+      - name: シミュレーターを起動する
+        id: sim
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          udid=$(scripts/ui-test-simulator.sh)
+          echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: アプリのテスト
+        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
+        run: |
+          xcodebuild test-without-building \
+            -xctestrun build/Build/Products/*.xctestrun \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:NotionCardTests \
+            > "$RUNNER_TEMP/unit.log" 2>&1
+      # PRとmainでは、よく使う動線（CoreFlowTests）と画面の画像（ScreenTests）だけ。夜は全部。
+      # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。
+      - name: 画面のテスト
+        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
+        timeout-minutes: 30
+        env:
+          TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
+          ONLY: >-
+            ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
+            && '-only-testing:NotionCardUITests'
+            || '-only-testing:NotionCardUITests/CoreFlowTests -only-testing:NotionCardUITests/ScreenTests' }}
+        run: |
+          xcodebuild test-without-building \
+            -xctestrun build/Build/Products/*.xctestrun \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            $ONLY \
+            -retry-tests-on-failure -test-iterations 2 \
+            > "$RUNNER_TEMP/ui.log" 2>&1
       - name: 結果のまとめ
         if: ${{ !cancelled() }}
         run: |
-          LOG="$RUNNER_TEMP/xcodebuild.log"
-          [ -f "$LOG" ] || exit 0
-          grep -E "^[^ ]+: error:|^error:|' failed|Test Suite '.*\.xctest' (passed|failed)|Executed [0-9]+ tests|\*\* TEST" "$LOG" || true
-          echo "::group::ログの最後の200行"
-          tail -n 200 "$LOG"
-          echo "::endgroup::"
+          for name in build unit ui; do
+            LOG="$RUNNER_TEMP/$name.log"
+            [ -f "$LOG" ] || continue
+            echo "== $name"
+            grep -E "^[^ ]+: error:|^error:|' (passed|failed) \([0-9]{2,}|' failed|Test Suite '.*\.xctest' (passed|failed)|Executed [0-9]+ tests|\*\* (TEST|BUILD)" "$LOG" || true
+            echo "::group::$name のログの最後の150行"
+            tail -n 150 "$LOG"
+            echo "::endgroup::"
+          done
+          if ls "$RUNNER_TEMP"/snapshots/*.png >/dev/null 2>&1; then
+            {
+              echo '### 基準の画像と違う画面'
+              ls "$RUNNER_TEMP/snapshots" | grep -v '\.diff\.png$' | sed 's/^/- /'
+              echo
+              echo '画像は成果物の `snapshots` にあります。意図した変更なら `scripts/accept-snapshots.sh '"$GITHUB_RUN_ID"'` で基準の画像を入れ替えます。'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: 違った画面の画像を残す
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: snapshots
+          path: ${{ runner.temp }}/snapshots/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # mainの必須のチェックはこのジョブだけにする。ジョブを足したら needs にも足す。
   # always() を外すと、前のジョブが失敗したときにこのジョブが飛ばされ、GitHubが成功として扱うのでマージできてしまう。
@@ -121,4 +186,28 @@ jobs:
             [ "$APP" = skipped ]
           else
             [ "$APP" = success ]
+          fi
+
+  # 夜の実行は誰も見ていないので、落ちたらissueに残す
+  report:
+    name: 夜のテストの知らせ
+    needs: [result]
+    if: ${{ failure() && github.event_name == 'schedule' }}
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: issueを作る（もうあれば、書き足す）
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: 夜の画面のテストが落ちた
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          body="落ちた実行：$RUN_URL"
+          number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --limit 200 --json number,title \
+            -q "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ -n "$number" ]; then
+            gh issue comment "$number" -R "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create -R "$GITHUB_REPOSITORY" --title "$TITLE" --body "$body"
           fi

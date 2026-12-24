@@ -8,7 +8,11 @@ struct NotionCardApp: App {
     @State private var lock: AppLock
 
     init() {
+        #if DEBUG
+        let model = UITestMode.makeModel() ?? AppModel()
+        #else
         let model = AppModel()
+        #endif
         _model = State(initialValue: model)
         _lock = State(initialValue: AppLock(lockedAtLaunch: model.settings.lockEnabled && model.phase != .needsToken))
     }

@@ -1,0 +1,188 @@
+import XCTest
+
+/// 夜に1回だけ確かめる動線。CoreFlowTests と ScreenTests はPRごとに回る。
+final class MoreFlowTests: UITestCase {
+    /// 初回：トークンを入れる → データベースを選ぶ → 絞り込みの項目を選ぶ → 一覧
+    func testConnectAndAddDatabase() {
+        launch(.fresh)
+        let token = app.secureTextFields.firstMatch
+        tap(token)
+        token.typeText("wrong-token")
+        tap(app.buttons["接続する"])
+        wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "トークンが無効です")).firstMatch)
+
+        // 伏せ字の欄は、押し直してから打つと前の文字が消える
+        app.navigationBars.firstMatch.tap()
+        token.tap()
+        token.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "demo-token")
+        tap(app.buttons["接続する"])
+
+        // マルチセレクトが2つあるので、選ぶまで終われない
+        tap(button(containing: "仕事メモ"))
+        let done = app.buttons["完了"]
+        wait(done)
+        XCTAssertFalse(done.isEnabled)
+        tap(button(containing: "種類"))
+        done.tap()
+        wait(app.buttons["データベースを切り替え：仕事メモ"])
+        wait(card("打ち合わせのメモ"))
+    }
+
+    /// 本文：書き換える、行を足す、行頭の記法とAaで種類を変える、消す
+    func testEditBody() {
+        launch()
+        openNote("読みたい本")
+        startNewLine()
+        type("- ")
+        type("宇宙の話")
+        wait(textLine("宇宙の話"))
+        waitForNotion("足した箇条書き") {
+            notionLines(of: "books").last.map { $0.type == "bulleted_list_item" && $0.text == "宇宙の話" } ?? false
+        }
+
+        tap(app.buttons["行の種類"])
+        tap(button(containing: "見出し"))
+        waitForNotion("見出しに変えた行") {
+            notionLines(of: "books").last.map { $0.type == "heading_2" && $0.text == "宇宙の話" } ?? false
+        }
+
+        // 全部消してから、もう一度消すと行ごと消える
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 4))
+        type(XCUIKeyboardKey.delete.rawValue)
+        type(XCUIKeyboardKey.delete.rawValue)
+        closeKeyboard()
+        waitForNotion("消した行") { notionLines(of: "books").count == 2 }
+        XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
+    }
+
+    /// `#` でタグを付ける → タグの画面で外す
+    func testTags() {
+        launch()
+        openNote("旅行の計画")
+        startNewLine()
+        type("#買")
+        tap(app.buttons["タグ 買い物 を付ける"])
+        wait(app.buttons["タグ：買い物"])
+        closeKeyboard()
+        waitForNotion("付けたタグ") { notionPages().first { $0.id == "trip" }?.tags == ["買い物"] }
+
+        tap(app.buttons["タグ：買い物"])
+        let row = app.buttons["#買い物"]
+        wait(row)
+        XCTAssertEqual(row.value as? String, "付いている")
+        row.tap()
+        goBack()
+        wait(app.buttons["タグ：なし"])
+        waitForNotion("外したタグ") { notionPages().first { $0.id == "trip" }?.tags == [] }
+        XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
+    }
+
+    /// `@` で今日の日付を入れる
+    func testDateMention() {
+        launch()
+        openNote("旅行の計画")
+        startNewLine()
+        type("@")
+        tap(button(containing: "今日"))
+        type("予約")
+        closeKeyboard()
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(identifier: "Asia/Tokyo")
+        formatter.dateFormat = "yyyy-MM-dd"
+        let today = formatter.string(from: Date())
+        waitForNotion("今日の日付") { notionLines(of: "trip").last?.text == "\(today) 予約" }
+    }
+
+    /// 検索 → 結果を開く
+    func testSearch() {
+        launch()
+        wait(card("基本のカレー"))
+        tap(app.buttons["検索"])
+        let field = app.searchFields.firstMatch
+        tap(field)
+        field.typeText("にんじん")
+        tap(button(containing: "基本のカレー"))
+        wait(titleField)
+        XCTAssertEqual(titleField.value as? String, "基本のカレー")
+    }
+
+    /// データベースを切り替える → 起動し直しても同じデータベース
+    func testSwitchDatabase() {
+        launch()
+        wait(card("基本のカレー"))
+        tap(app.buttons["データベースを切り替え：ノート"])
+        tap(button(containing: "仕事メモ"))
+        wait(app.buttons["データベースを切り替え：仕事メモ"])
+        wait(card("打ち合わせのメモ"))
+        XCTAssertFalse(card("基本のカレー").exists)
+
+        launch()
+        wait(app.buttons["データベースを切り替え：仕事メモ"])
+        wait(card("打ち合わせのメモ"))
+    }
+
+    /// オフラインで書く → 送れていない印が出る → つながったら送る
+    func testWriteOfflineThenSend() {
+        launch()
+        openNote("読みたい本")
+        wait(textLine("星の図鑑"))
+
+        launch(offline: true)
+        openNote("読みたい本")
+        startNewLine()
+        type("山の写真集")
+        closeKeyboard()
+        backToList()
+        wait(app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND label CONTAINS %@", "読みたい本", "まだNotionへ送れていません"
+        )).firstMatch)
+        XCTAssertEqual(notionLines(of: "books").count, 2)
+
+        launch()
+        waitForNotion("オフラインで書いた行") { notionLines(of: "books").last?.text == "山の写真集" }
+        waitToDisappear(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "まだNotionへ送れていません")).firstMatch)
+    }
+
+    /// 同じ行をNotionでも書き換えていた → Notionに合わせる → 自分の文章を本文の末尾に足す
+    func testNotionWinsAndKeptTextIsAppended() throws {
+        try makeConflict()
+        openNote("旅行の計画")
+        wait(textLine("山へ行く"))
+        tap(button(containing: "合わせる前の自分の文章を見る"))
+        wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "帰りに寄る場所")).firstMatch)
+        tap(app.buttons["本文の末尾に足す"])
+        tap(app.buttons["完了"])
+        waitForNotion("末尾に足した自分の文章") {
+            let lines = notionLines(of: "trip").map(\.text)
+            return lines.count == 2 && lines[0] == "山へ行くことにした。" && lines[1].contains("帰りに寄る場所")
+        }
+    }
+}
+
+extension UITestCase {
+    /// オフラインで「旅行の計画」を書き換え、その間にNotionでも同じ行を書き換えて、つないでからノートを開く。
+    func makeConflict() throws {
+        launch()
+        openNote("旅行の計画")
+        let line = textLine("海の近く")
+        wait(line)
+
+        launch(offline: true)
+        openNote("旅行の計画")
+        tap(line)
+        waitForKeyboard()
+        type("帰りに寄る場所")
+        closeKeyboard()
+        backToList()
+        wait(app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "まだNotionへ送れていません")).firstMatch)
+        app.terminate()
+
+        try rewriteInNotion(pageID: "trip", lineID: "trip-1", to: "山へ行くことにした。")
+        launch()
+        wait(app.buttons.matching(NSPredicate(
+            format: "label BEGINSWITH %@ AND label CONTAINS %@", "旅行の計画", "Notionに合わせました"
+        )).firstMatch)
+    }
+}
