@@ -230,6 +230,11 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    func setSkipsMoveWarning(_ skips: Bool) throws {
+        settings.skipsMoveWarning = skips
+        try settingsStore.save(settings)
+    }
+
     /// 一覧で選んでいるタグ（nil は「すべて」）。DBごとに覚える（仕様4.2）。
     func setSelectedTag(_ tag: String?, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
@@ -473,6 +478,13 @@ final class AppModel {
 
     func deleteBlock(pageID: String, blockID: String) async {
         try? await noteStore.deleteBlock(pageID: pageID, blockID: blockID)
+        await editsChanged()
+        sendPendingEdits()
+    }
+
+    /// 行を並び替える（issue #58）。
+    func moveBlock(pageID: String, blockID: String, after afterBlockID: String?) async {
+        try? await noteStore.moveBlock(pageID: pageID, blockID: blockID, after: afterBlockID)
         await editsChanged()
         sendPendingEdits()
     }

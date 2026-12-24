@@ -11,6 +11,8 @@ public enum PendingEdit: Codable, Equatable, Sendable {
     case setTitle(SetTitle)
     case changeTags(ChangeTags)
     case trashPage(TrashPage)
+    case moveBlock(MoveBlock)
+    case removeMoved(RemoveMoved)
 
     public struct CreatePage: Codable, Equatable, Sendable {
         public var pageID: String
@@ -64,6 +66,25 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         public var pageID: String
     }
 
+    /// ページのすぐ下のブロックを、別の場所へ動かす（並び替え：issue #58）。
+    public struct MoveBlock: Codable, Equatable, Sendable {
+        public var blockID: String
+        public var pageID: String
+        /// このブロックの後ろへ動かす。nil ならページの先頭。
+        public var afterBlockID: String?
+        /// 動かす前に、すぐ前にあったブロック。nil ならページの先頭にあった。
+        public var fromAfterBlockID: String?
+    }
+
+    /// 動かした先に同じ中身のブロックを作れたあとで、元のブロックを消す。
+    public struct RemoveMoved: Codable, Equatable, Sendable {
+        /// 元のブロック（端末にはもう無い）。
+        public var blockID: String
+        public var pageID: String
+        /// 写した中身。消す前に、Notionで変わっていないかを比べる。
+        public var copied: Data
+    }
+
     public var pageID: String {
         switch self {
         case let .createPage(edit): return edit.pageID
@@ -73,6 +94,8 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case let .setTitle(edit): return edit.pageID
         case let .changeTags(edit): return edit.pageID
         case let .trashPage(edit): return edit.pageID
+        case let .moveBlock(edit): return edit.pageID
+        case let .removeMoved(edit): return edit.pageID
         }
     }
 
@@ -82,6 +105,8 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case let .insertBlock(edit): return edit.blockID
         case let .updateBlock(edit): return edit.blockID
         case let .deleteBlock(edit): return edit.blockID
+        case let .moveBlock(edit): return edit.blockID
+        case let .removeMoved(edit): return edit.blockID
         case .createPage, .setTitle, .changeTags, .trashPage: return nil
         }
     }
@@ -116,6 +141,16 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case var .trashPage(edit):
             edit.pageID = swap(edit.pageID)
             return .trashPage(edit)
+        case var .moveBlock(edit):
+            edit.blockID = swap(edit.blockID)
+            edit.pageID = swap(edit.pageID)
+            edit.afterBlockID = edit.afterBlockID.map(swap)
+            edit.fromAfterBlockID = edit.fromAfterBlockID.map(swap)
+            return .moveBlock(edit)
+        case var .removeMoved(edit):
+            edit.blockID = swap(edit.blockID)
+            edit.pageID = swap(edit.pageID)
+            return .removeMoved(edit)
         }
     }
 
@@ -149,8 +184,11 @@ struct EditQueue: Equatable {
 
     mutating func enqueue(_ edit: PendingEdit) {
         switch edit {
-        case .createPage, .insertBlock, .trashPage:
+        case .createPage, .insertBlock, .trashPage, .removeMoved:
             append(edit)
+
+        case let .moveBlock(move):
+            enqueueMove(move)
 
         case let .updateBlock(update):
             // 送り直しなどで「足す」と「書き換え」が両方並んでいることがあるので、いちばん後ろのものにまとめる
@@ -194,7 +232,12 @@ struct EditQueue: Equatable {
             }
             // 足してまだ送っていないブロックを消したら、両方捨てる。
             // そのブロックの後ろに足すはずだった操作は、消したブロックの位置（その前）に付け替える。
-            if let index = index(where: { if case let .insertBlock(e) = $0 { return e.blockID == delete.blockID }; return false }),
+            // 動かしていたら位置が決まらないので、まとめずに順番どおり送る。
+            let hasMoves = entries.contains { entry in
+                guard case let .moveBlock(e) = entry.edit else { return false }
+                return e.blockID == delete.blockID || e.afterBlockID == delete.blockID
+            }
+            if !hasMoves, let index = index(where: { if case let .insertBlock(e) = $0 { return e.blockID == delete.blockID }; return false }),
                case let .insertBlock(insert) = entries[index].edit {
                 entries.remove(at: index)
                 entries = entries.map { entry in
@@ -253,6 +296,40 @@ struct EditQueue: Equatable {
             }
             if !change.add.isEmpty || !change.remove.isEmpty { append(.changeTags(change)) }
         }
+    }
+
+    /// 並び替え。動かすたびにNotionのブロックを作り直すので、続けて動かした分はできるだけ1回にまとめる。
+    private mutating func enqueueMove(_ move: PendingEdit.MoveBlock) {
+        var move = move
+        let last = lastIndex { if case let .moveBlock(e) = $0 { return e.blockID == move.blockID }; return false }
+        if let last, case let .moveBlock(existing) = entries[last].edit {
+            let later = entries[(last + 1)...].map(\.edit)
+            // 動かしたあとで、このブロックの後ろに置いたものがあれば、前の移動も要る
+            let isAnchor = later.contains { edit in
+                switch edit {
+                case let .insertBlock(e): return e.afterBlockID == move.blockID
+                case let .moveBlock(e): return e.afterBlockID == move.blockID
+                default: return false
+                }
+            }
+            if !isAnchor {
+                entries.remove(at: last)
+                // ほかの行の並びが変わっていないときだけ、「元の場所」を引き継げる
+                let reordered = later.contains { edit in
+                    guard edit.pageID == move.pageID else { return false }
+                    switch edit {
+                    case .insertBlock, .deleteBlock, .moveBlock: return true
+                    default: return false
+                    }
+                }
+                if !reordered {
+                    move.fromAfterBlockID = existing.fromAfterBlockID
+                    // 元の場所に戻した：作り直さない
+                    if move.afterBlockID == move.fromAfterBlockID { return }
+                }
+            }
+        }
+        append(.moveBlock(move))
     }
 
     /// 仮のIDを本当のIDに付け替える（Notionに作れたとき）。
