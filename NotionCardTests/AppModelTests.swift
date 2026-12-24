@@ -236,6 +236,9 @@ final class AppModelTests: XCTestCase {
         await model.toggleToDo(pageID: "p1", blockID: "t1", checked: true)
         let pendingBefore = await model.pendingBlockIDs(pageID: "p1")
         XCTAssertEqual(pendingBefore, ["t1"], "送るまでは送信待ち")
+        XCTAssertEqual(model.unsentPageIDs, ["p1"], "チェックだけの変更も数える")
+        XCTAssertFalse(model.showsUnsent(isOnline: true), "送っている途中は印を出さない")
+        XCTAssertTrue(model.showsUnsent(isOnline: false))
         await model.waitForNotesReload()
         XCTAssertEqual(model.notes.first?.preview.first, .toDo("卵", checked: true), "送り終わる前にカードにも出る")
 
@@ -246,6 +249,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(patch?.httpBody.map { String(decoding: $0, as: UTF8.self) }, #"{"to_do":{"checked":true}}"#)
         let pendingAfter = await model.pendingBlockIDs(pageID: "p1")
         XCTAssertTrue(pendingAfter.isEmpty)
+        XCTAssertTrue(model.unsentPageIDs.isEmpty)
     }
 
     func testKeptTextIsAppendedAsNewParagraphs() async throws {
@@ -299,6 +303,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertFalse(model.isSendFailing, "送る前は失敗ではない")
         await model.waitForPendingSend()
         XCTAssertTrue(model.isSendFailing)
+        XCTAssertTrue(model.showsUnsent(isOnline: true))
         XCTAssertTrue(model.pendingEditPageIDs.contains("p1"))
 
         transport.stub("GET", "/v1/pages/p1", json: Samples.page(id: "p1", title: "カレー"))

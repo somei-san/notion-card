@@ -184,12 +184,14 @@ struct HomeView: View {
     }
 
     private func column(_ notes: [NoteSummary]) -> some View {
-        LazyVStack(spacing: 10) {
+        let showsUnsent = model.showsUnsent(isOnline: network.isOnline)
+        return LazyVStack(spacing: 10) {
             ForEach(notes) { note in
                 Button {
                     openedNote = note
                 } label: {
-                    NoteCardView(note: note, tagPropertyID: tagPropertyID, isPending: model.pendingEditPageIDs.contains(note.id),
+                    NoteCardView(note: note, tagPropertyID: tagPropertyID,
+                        isUnsent: showsUnsent && model.unsentPageIDs.contains(note.id),
                         isMerged: model.mergedPageIDs.contains(note.id))
                 }
                 .buttonStyle(.plain)

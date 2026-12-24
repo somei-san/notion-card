@@ -287,7 +287,7 @@ struct NoteDetailView: View {
     /// 同期できていない（オフライン・最後の同期の失敗・接続切れ）。一覧の「最終同期」と同じ条件に、接続切れを足したもの。
     /// 接続切れは一覧では説明カードが出るが、全文には無いのでここで見せる。
     private var cannotSync: Bool {
-        !network.isOnline || model.syncErrorMessage != nil || model.isDisconnected
+        model.cannotSync(isOnline: network.isOnline)
     }
 
     private var dateLine: NoteDateLine {
@@ -302,7 +302,7 @@ struct NoteDetailView: View {
 
     /// 行の「未送信」の印を出すToDo。送っている途中の数秒は出さない（issue #30）。
     private var unsentIDs: Set<String> {
-        cannotSync || model.isSendFailing || model.editFailure != nil ? pendingIDs : []
+        model.showsUnsent(isOnline: network.isOnline) ? pendingIDs : []
     }
 
     // MARK: - 本文

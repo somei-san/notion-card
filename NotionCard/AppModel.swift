@@ -51,8 +51,10 @@ final class AppModel {
     private var editTimer: Task<Void, Never>?
     /// 送っている間に、また送るように頼まれた。
     @ObservationIgnored private var sendsAgain = false
-    /// 送信待ちの編集があるページ（カードの「送信待ち」の印）。
+    /// 送信待ちの編集があるページ。
     private(set) var pendingEditPageIDs: Set<String> = []
+    /// まだNotionへ送っていない変更（編集とToDoのチェック）があるページ。
+    private(set) var unsentPageIDs: Set<String> = []
     /// Notionの内容に合わせたページ（カードの「Notionに合わせました」の印、issue #25）。
     private(set) var mergedPageIDs: Set<String> = []
     /// 送れずに止まっている編集の理由（権限が無いなど）。
@@ -550,8 +552,21 @@ final class AppModel {
         (try? await noteStore.resolvedID(id)) ?? id
     }
 
+    /// 同期できていない（オフライン・最後の同期の失敗・接続切れ）。
+    func cannotSync(isOnline: Bool) -> Bool {
+        !isOnline || syncErrorMessage != nil || isDisconnected
+    }
+
+    /// 「未送信」の印を出すか。送っている途中の数秒は出さず、送れていないときだけ出す（issue #30）。
+    /// 一覧のカードと全文のToDoの行で同じ条件を使う。
+    func showsUnsent(isOnline: Bool) -> Bool {
+        cannotSync(isOnline: isOnline) || isSendFailing || editFailure != nil
+    }
+
     private func editsChanged() async {
         pendingEditPageIDs = (try? await noteStore.pageIDsWithPendingEdits()) ?? []
+        let checks = (try? await noteStore.pendingChecks()) ?? []
+        unsentPageIDs = pendingEditPageIDs.union(checks.map(\.pageID))
         mergedPageIDs = (try? await noteStore.pageIDsWithNotices()) ?? []
         editFailure = try? await noteStore.editFailure()
         failedEditPageCount = (try? await noteStore.failedEditPageCount()) ?? 0
