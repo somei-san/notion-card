@@ -108,6 +108,7 @@ struct NoteDetailView: View {
             .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
+        .modifier(KeyboardInset())
         .overlay {
             // カレンダーの外を押すか、下へスワイプで閉じる。押した先のチェックや行には触らない
             if isCalendarOnly {
@@ -121,7 +122,7 @@ struct NoteDetailView: View {
                     .accessibilityAction { focusedID = nil }
             }
         }
-        // キーボードの後ろまで塗る（塗らないと、バーとの境目に黒い帯が見える）
+        // キーボードの後ろまで塗る（角の丸いキーボードの隅に黒い下地が見えないように）
         .background { Palette.page.ignoresSafeArea() }
         .foregroundStyle(Palette.text)
         .toolbar {
