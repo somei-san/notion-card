@@ -13,6 +13,7 @@ struct DatabaseSettingsView: View {
     @State private var dataSource: DataSource?
     @State private var errorMessage: String?
     @State private var isConfirmingRemove = false
+    @State private var isShowingReorder = false
 
     private var database: RegisteredDatabase? {
         model.database(id: dataSourceID)
@@ -62,6 +63,11 @@ struct DatabaseSettingsView: View {
             await model.refreshSyncStatus(dataSourceID: dataSourceID)
             await loadSchema()
         }
+        .sheet(isPresented: $isShowingReorder) {
+            NoteReorderView(initial: model.notes) { ids in
+                try? model.setManualOrder(ids, for: dataSourceID)
+            }
+        }
         .confirmationDialog(
             "このデータベースをアプリから外しますか？",
             isPresented: $isConfirmingRemove,
@@ -86,6 +92,14 @@ struct DatabaseSettingsView: View {
                 set: { try? model.setNoteSort($0, for: dataSourceID) }
             )) {
                 ForEach(NoteSort.allCases) { Text($0.label).tag($0) }
+            }
+            // 並べられるのは、端末から読んである今のDBだけ
+            if database.noteSort == .manual, dataSourceID == model.currentDatabase?.dataSourceID {
+                Button {
+                    isShowingReorder = true
+                } label: {
+                    Label("カードを並べる", systemImage: "line.3.horizontal")
+                }
             }
             if case .property = database.tagProperty {
                 Picker("タグ", selection: Binding(
