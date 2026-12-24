@@ -53,8 +53,10 @@ struct NoteCardView: View {
             HStack(spacing: 6) {
                 Text(NoteListLogic.dateLabel(note.lastEditedTime))
                 if isUnsent {
-                    Label("未送信あり", systemImage: "clock")
-                        .labelStyle(.titleAndIcon)
+                    // 全文の日付の右と同じアイコン
+                    Image(systemName: "icloud.slash")
+                        .font(.system(size: 12))
+                        .accessibilityLabel("まだNotionへ送れていません")
                 }
             }
             .font(.system(size: 11))
