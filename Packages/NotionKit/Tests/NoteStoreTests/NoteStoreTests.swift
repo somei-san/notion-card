@@ -136,6 +136,62 @@ final class NoteStoreTests: XCTestCase {
         XCTAssertTrue(blocks.isEmpty)
     }
 
+    private func seedColumns() {
+        notion.pages = [.init(id: "p1", title: "カレー", lastEdited: "2026-12-18T10:00:00.000Z")]
+        notion.setBody("p1", [
+            .init(id: "a", type: "paragraph", text: "はじめに"),
+            .init(id: "cl", type: "column_list", children: [
+                .init(id: "c1", type: "column", children: [
+                    .init(id: "l1", type: "paragraph", text: "2人分"),
+                    .init(id: "l2", type: "to_do", text: "玉ねぎ 1個", children: [
+                        .init(id: "l3", type: "paragraph", text: "字下げ"),
+                    ]),
+                ]),
+                .init(id: "c2", type: "column", children: [.init(id: "r1", type: "paragraph", text: "4人分")]),
+            ]),
+            .init(id: "z", type: "paragraph", text: "おわりに"),
+        ])
+    }
+
+    private let columnsPreview: [PreviewLine] = [
+        .text("はじめに"), .text("2人分"), .toDo("玉ねぎ 1個", checked: false), .text("4人分"), .text("おわりに"),
+    ]
+
+    func testColumnsAreOpenedLeftToRightInPreview() async throws {
+        seedColumns()
+        try await engine.sync(dataSourceID: "ds-1")
+
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes[0].preview, columnsPreview, "字下げした行は今までどおり冒頭に出さない")
+        let blocks = try await store.blocks(pageID: "p1")
+        XCTAssertEqual(blocks.map(\.id), ["a", "cl", "z"])
+        XCTAssertEqual(blocks[1].children.map(\.id), ["c1", "c2"])
+        XCTAssertEqual(blocks[1].children[0].children.map(\.id), ["l1", "l2"])
+
+        // チェックや編集で冒頭を作り直しても、段組みの中身が残る
+        try await store.recomputePreview(pageID: "p1")
+        let afterCheck = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(afterCheck[0].preview, columnsPreview)
+        try await store.recomputeSummary(pageID: "p1")
+        let afterEdit = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(afterEdit[0].preview, columnsPreview)
+    }
+
+    func testOldStoreGetsColumnsInPreviewWithoutResync() async throws {
+        seedColumns()
+        try await engine.sync(dataSourceID: "ds-1")
+        let url = directory.appendingPathComponent("notes.sqlite")
+        do {
+            // 段組みを読めなかった版（V6）の保存データに戻す
+            let db = try SQLiteConnection(path: url.path)
+            try db.execute("UPDATE pages SET preview = NULL; PRAGMA user_version = 6;")
+        }
+
+        let reopened = try NoteStore(url: url)
+        let notes = try await reopened.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes[0].preview, columnsPreview, "Notionから取り直さずに出る")
+    }
+
     func testStoreSurvivesReopen() async throws {
         seed()
         try await engine.sync(dataSourceID: "ds-1")

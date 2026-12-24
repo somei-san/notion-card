@@ -27,6 +27,9 @@ public struct Block: Decodable, Equatable, Sendable {
         case table(Table)
         case tableRow(TableRow)
         case image(Image)
+        /// 段組み。列は子ブロック（`column`）、列の中身はその子ブロックとして入っている（issue #44）。
+        case columnList
+        case column
         case unsupported
     }
 
@@ -218,7 +221,7 @@ public struct Block: Decodable, Equatable, Sendable {
             return row.cells.map(\.plainText).joined(separator: " ")
         case let .image(image):
             return image.caption.plainText
-        case .divider, .table, .unsupported:
+        case .divider, .table, .columnList, .column, .unsupported:
             return ""
         }
     }
@@ -250,6 +253,8 @@ public struct Block: Decodable, Equatable, Sendable {
         case "table": content = (try? c.decode(Table.self, forKey: .table)).map(Content.table) ?? .unsupported
         case "table_row": content = (try? c.decode(TableRow.self, forKey: .tableRow)).map(Content.tableRow) ?? .unsupported
         case "image": content = (try? c.decode(Image.self, forKey: .image)).map(Content.image) ?? .unsupported
+        case "column_list": content = .columnList
+        case "column": content = .column
         default: content = .unsupported
         }
     }

@@ -7,7 +7,7 @@ import NotionKit
 /// - blocks：本文のブロックを、Notionが返したJSONのまま保存（親と順番つき）
 /// - data_sources：タグのチップと色を出すためのスキーマ
 public actor NoteStore {
-    static let schemaVersion = 6
+    static let schemaVersion = 7
 
     let db: SQLiteConnection
     let encoder = JSONEncoder()
@@ -38,9 +38,10 @@ public actor NoteStore {
         if version < 1 { try migrateToV1(db) }
         if version < 2 { try migrateToV2(db) }
         if version < 3 { try migrateToV3(db) }
-        if version < 4 { try migrateToV4(db) }
         if version < 5 { try migrateToV5(db) }
         if version < 6 { try migrateToV6(db) }
+        // V4（M8のブロック）とV7（段組み）は、どちらも冒頭と検索用の文字列の作り直し
+        if version < 7 { try rebuildSummaries(db) }
         try db.execute("PRAGMA user_version = \(schemaVersion)")
     }
 
@@ -77,9 +78,9 @@ public actor NoteStore {
         """)
     }
 
-    /// M8でトグル・コールアウト・表・画像を読めるようにした。
+    /// 読めるブロックを増やしたとき（M8のトグル・コールアウト・表・画像、issue #44の段組み）に使う。
     /// 本文はJSONのまま保存してあるので、取り直さずにカードの冒頭と検索用の文字列だけ作り直す。
-    private static func migrateToV4(_ db: SQLiteConnection) throws {
+    private static func rebuildSummaries(_ db: SQLiteConnection) throws {
         let pages = try db.prepare("SELECT id FROM pages WHERE body_edited_time IS NOT NULL")
         var ids: [String] = []
         while try pages.step() { ids.append(pages.text(0)) }
@@ -91,16 +92,15 @@ public actor NoteStore {
         try db.transaction {
             for id in ids {
                 try blocks.bind(.text(id))
-                var topLevel: [Block] = []
-                var all: [Block] = []
+                var rows: [(parentID: String, block: Block)] = []
                 while try blocks.step() {
                     guard let block = try? Block.decode(json: blocks.blob(1)) else { continue }
-                    all.append(block)
-                    if blocks.text(0) == id { topLevel.append(block) }
+                    rows.append((blocks.text(0), block))
                 }
+                let topLevel = BodySummary.topLevel(pageID: id, rows: rows)
                 try update.run(
                     .blob(try encoder.encode(BodySummary.preview(of: topLevel))),
-                    .text(BodySummary.searchText(of: all)),
+                    .text(BodySummary.searchText(of: rows.map(\.block))),
                     .text(id)
                 )
             }
@@ -308,10 +308,10 @@ public actor NoteStore {
         try current.bind(.text(pageID))
         if try current.step(), abs(current.double(0) - editedTime.timeIntervalSince1970) > 0.001 { return }
 
-        let topLevel = blocks
-            .filter { $0.parentID == pageID }
+        let rows = blocks
             .sorted { $0.position < $1.position }
-            .compactMap { try? Block.decode(json: $0.json) }
+            .compactMap { row in (try? Block.decode(json: row.json)).map { (parentID: row.parentID, block: $0) } }
+        let topLevel = BodySummary.topLevel(pageID: pageID, rows: rows)
         let all = blocks.compactMap { try? Block.decode(json: $0.json) }
         let preview = BodySummary.preview(of: topLevel)
         let searchText = BodySummary.searchText(of: all)
@@ -568,12 +568,13 @@ public actor NoteStore {
 
     /// カードの冒頭を作り直す（チェックの状態が変わったとき）。
     func recomputePreview(pageID: String) throws {
-        let statement = try db.prepare("SELECT json FROM blocks WHERE page_id = ? AND parent_id = ? ORDER BY position")
-        try statement.bind(.text(pageID), .text(pageID))
-        var topLevel: [Block] = []
+        let statement = try db.prepare("SELECT parent_id, json FROM blocks WHERE page_id = ? ORDER BY position")
+        try statement.bind(.text(pageID))
+        var rows: [(parentID: String, block: Block)] = []
         while try statement.step() {
-            if let block = try? Block.decode(json: statement.blob(0)) { topLevel.append(block) }
+            if let block = try? Block.decode(json: statement.blob(1)) { rows.append((statement.text(0), block)) }
         }
+        let topLevel = BodySummary.topLevel(pageID: pageID, rows: rows)
         try db.prepare("UPDATE pages SET preview = ? WHERE id = ?")
             .run(.blob(try encoder.encode(BodySummary.preview(of: topLevel))), .text(pageID))
     }
