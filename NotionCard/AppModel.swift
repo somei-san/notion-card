@@ -230,6 +230,11 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    func setSinksCheckedInNotion(_ enabled: Bool) throws {
+        settings.sinksCheckedInNotion = enabled
+        try settingsStore.save(settings)
+    }
+
     func setSkipsMoveWarning(_ skips: Bool) throws {
         settings.skipsMoveWarning = skips
         try settingsStore.save(settings)
@@ -504,6 +509,16 @@ final class AppModel {
         try? await noteStore.moveBlock(pageID: pageID, blockID: blockID, after: afterBlockID)
         await editsChanged()
         sendPendingEdits()
+    }
+
+    /// ノートでチェックを変えた項目を、チェック済みのまとまり（外したなら未チェックのまとまり）へ移す（issue #59）。
+    /// 端末で動かして送信待ちに積むだけ。送るのは呼ぶ側か、次の同期。
+    func groupToggled(pageID: String, blockIDs: Set<String>) async {
+        guard settings.groupCheckedToDos, settings.sinksCheckedInNotion, !blockIDs.isEmpty else { return }
+        let moved = (try? await noteStore.groupToggled(pageID: pageID, blockIDs: blockIDs)) ?? 0
+        guard moved > 0 else { return }
+        await editsChanged()
+        pendingRevision += 1
     }
 
     func setTitle(pageID: String, title: String) async {

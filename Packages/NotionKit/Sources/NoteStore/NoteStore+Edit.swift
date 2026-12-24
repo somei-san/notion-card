@@ -208,6 +208,25 @@ extension NoteStore {
         try recomputeSummary(pageID: pageID)
     }
 
+    /// チェックを変えた項目を、チェック済みと未チェックのまとまりに合わせて動かす（issue #59）。
+    /// - Parameter blockIDs: チェックを変えた項目。ほかの項目は動かさない。
+    /// - Returns: 動かした数
+    @discardableResult
+    public func groupToggled(pageID rawPageID: String, blockIDs: Set<String>, at now: Date = Date()) throws -> Int {
+        let pageID = try resolvedID(rawPageID)
+        let toggled = Set(try blockIDs.map(resolvedID))
+        let items = try blocks(pageID: pageID).compactMap { stored -> CheckedOrder.Item? in
+            guard case let .toDo(toDo) = stored.block.content else { return nil }
+            return .init(id: stored.block.id, checked: toDo.checked)
+        }
+        let order = try childIDs(pageID: pageID, of: pageID)
+        let moves = CheckedOrder.moves(items, toggled: toggled) { id in
+            order.firstIndex(of: id).flatMap { $0 > 0 ? order[$0 - 1] : nil }
+        }
+        for move in moves { try moveBlock(pageID: pageID, blockID: move.id, after: move.after, at: now) }
+        return moves.count
+    }
+
     /// 端末の本文での子ブロック（並び順）。
     func childIDs(pageID: String, of parentID: String) throws -> [String] {
         let statement = try db.prepare("SELECT id FROM blocks WHERE page_id = ? AND parent_id = ? ORDER BY position")

@@ -15,6 +15,7 @@ struct NoteDetailView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(NetworkMonitor.self) private var network
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blocks: [StoredBlock]?
     @State private var lines: [EditLine] = []
@@ -46,6 +47,8 @@ struct NoteDetailView: View {
     @State private var blankID = NoteStore.newLocalID()
     /// 押したばかりのチェック（書けない行のToDo用）。端末から読み直すまで、押した後の値を見せる
     @State private var justToggled: [String: Bool] = [:]
+    /// 開いてからチェックを変えた項目。閉じるときにNotionの本文でも移す（issue #59）。元に戻したら外す
+    @State private var toggledIDs: Set<String> = []
     @State private var isCheckedExpanded = true
     /// つまんで動かしている途中（issue #58）
     @State private var reorder: LineReorder?
@@ -204,8 +207,13 @@ struct NoteDetailView: View {
                 }
             )
         }
+        // 閉じずに離れて、そのまま終わることもあるので、端末の送信待ちにだけ積んでおく（送るのは戻ってきたとき）
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { groupToggled() }
+        }
         .onDisappear {
             chain.enqueue { [model] in await model.endEditing() }
+            if !isShowingTagPicker { groupToggled() }
             // タグ画面へ移っただけのときは、まだ書いている途中
             if startsWriting, !isShowingTagPicker {
                 // 何も書いていなければ作らない。タイトルが空なら本文の1行目をタイトルにする
@@ -1004,10 +1012,21 @@ struct NoteDetailView: View {
         }
         if groupsChecked, checked, !isCheckedExpanded, let focusedID,
            lines.outermost(containing: focusedID)?.id == blockID { self.focusedID = nil }
+        if lines.contains(where: { $0.id == blockID }) {
+            toggledIDs.formSymmetricDifference([blockID])
+        }
         // 端末に書き込み終わると pendingRevision が変わり、.task で本文を読み直す
         chain.enqueue { [model, pageID = pageID] in
             await model.toggleToDo(pageID: pageID, blockID: blockID, checked: checked)
         }
+    }
+
+    /// チェックを変えた項目を、Notionの本文でも移す。ToDoだけのノートで、設定がオンのときだけ（issue #59）。
+    private func groupToggled() {
+        let ids = toggledIDs
+        toggledIDs = []
+        guard isChecklist, !ids.isEmpty else { return }
+        chain.enqueue { [model, pageID = pageID] in await model.groupToggled(pageID: pageID, blockIDs: ids) }
     }
 }
 
