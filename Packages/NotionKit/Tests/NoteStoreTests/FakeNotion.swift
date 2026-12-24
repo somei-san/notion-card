@@ -20,6 +20,12 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         var text: String = ""
         var checked = false
         var children: [FakeBlock] = []
+        /// 装飾のあるリッチテキスト（APIが返す形のJSON）。無ければ `text` から作る
+        var decorated: Data?
+
+        var richText: [[String: Any]] {
+            decorated.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? FakeNotion.richText(text)
+        }
     }
 
     private let lock = NSLock()
@@ -58,6 +64,34 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             return (item["text"] as? [String: Any])?["content"] as? String
         }.joined()
     }
+
+    /// 送られたリッチテキストを、APIが返す形にする。ドメインだけのリンクには、Notionと同じく末尾に `/` を足す。
+    private static func decorated(_ content: Any?) -> Data? {
+        guard let items = (content as? [String: Any])?["rich_text"] as? [[String: Any]],
+              items.contains(where: { $0["annotations"] != nil }) else { return nil }
+        let result = items.map { item in
+            var item = item
+            if item["annotations"] == nil { item["annotations"] = plainAnnotations }
+            if var text = item["text"] as? [String: Any] {
+                var link = (text["link"] as? [String: Any])?["url"] as? String
+                if let url = link, url.filter({ $0 == "/" }).count == 2 { link = url + "/" }
+                text["link"] = link.map { ["url": $0] as Any } ?? NSNull()
+                item["text"] = text
+                item["plain_text"] = text["content"]
+                item["href"] = link.map { $0 as Any } ?? NSNull()
+            } else {
+                item["plain_text"] = ""
+                item["href"] = NSNull()
+            }
+            return item
+        }
+        return try? JSONSerialization.data(withJSONObject: result)
+    }
+
+    private static let plainAnnotations: [String: Any] = [
+        "bold": false, "italic": false, "strikethrough": false,
+        "underline": false, "code": false, "color": "default",
+    ]
 
     var pages: [Page] {
         get { lock.withLock { _pages } }
@@ -173,7 +207,8 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             let children = (json?["children"] as? [[String: Any]] ?? []).map { child -> FakeBlock in
                 let type = child["type"] as? String ?? "paragraph"
                 let content = child[type] as? [String: Any]
-                return FakeBlock(id: newID("nb"), type: type, text: Self.text(of: content), checked: content?["checked"] as? Bool ?? false)
+                return FakeBlock(id: newID("nb"), type: type, text: Self.text(of: content), checked: content?["checked"] as? Bool ?? false,
+                                 decorated: Self.decorated(content))
             }
             let position = json?["position"] as? [String: Any]
             let afterID = (position?["after_block"] as? [String: Any])?["id"] as? String
@@ -208,7 +243,10 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             if method == "PATCH", let type = findBlock(id)?.type, let content = json?[type] as? [String: Any] {
                 updateBlock(id) { block in
                     if let checked = content["checked"] as? Bool { block.checked = checked }
-                    if content["rich_text"] != nil { block.text = Self.text(of: content) }
+                    if content["rich_text"] != nil {
+                        block.text = Self.text(of: content)
+                        block.decorated = Self.decorated(content)
+                    }
                 }
             }
             guard let block = findBlock(id) else {
@@ -231,10 +269,6 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
 
     /// 文字列の中の日付の印（`DateMention.token`）は、日付のメンションにして返す。
     static func richText(_ text: String) -> [[String: Any]] {
-        let annotations: [String: Any] = [
-            "bold": false, "italic": false, "strikethrough": false,
-            "underline": false, "code": false, "color": "default",
-        ]
         return DateMention.segments(of: text).map { segment in
             var item: [String: Any]
             switch segment {
@@ -245,7 +279,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
                 item["plain_text"] = date.notionPlainText
             }
             item["href"] = NSNull()
-            item["annotations"] = annotations
+            item["annotations"] = plainAnnotations
             return item
         }
     }
@@ -324,13 +358,13 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         ]
         switch block.type {
         case "to_do":
-            json["to_do"] = ["rich_text": Self.richText(block.text), "checked": block.checked, "color": "default"] as [String: Any]
+            json["to_do"] = ["rich_text": block.richText, "checked": block.checked, "color": "default"] as [String: Any]
         case "divider":
             json["divider"] = [:] as [String: Any]
         case "child_page":
             json["child_page"] = ["title": block.text]
         default:
-            json[block.type] = ["rich_text": Self.richText(block.text), "color": "default"] as [String: Any]
+            json[block.type] = ["rich_text": block.richText, "color": "default"] as [String: Any]
         }
         return json
     }

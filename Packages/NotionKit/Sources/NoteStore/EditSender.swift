@@ -178,11 +178,11 @@ public struct EditSender: Sendable {
         }
         let remoteState = EditableBlock(remote.block)
 
-        if remoteState == update.after {
+        if remoteState?.isSameContent(as: update.after) == true {
             // Notionでも同じ内容にしていた
             try await store.removePendingEdit(seq: seq)
             try await store.replaceLocalBlock(pageID: update.pageID, blockID: update.blockID, json: remote.json)
-        } else if remoteState == update.before,
+        } else if remoteState?.isSameContent(as: update.before) == true,
                   // 種類を変えると古いブロックを消すことになる。Notionで子ブロックが足されていたら、変えずにNotionを優先する
                   remote.block.type == update.after.kind.rawValue || !remote.block.hasChildren {
             // 送れてから列を外す（通信に失敗しても、書いたものが送信待ちに残るように）
@@ -216,7 +216,7 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
             return
         }
-        if EditableBlock(remote.block) == delete.before, !remote.block.hasChildren {
+        if EditableBlock(remote.block)?.isSameContent(as: delete.before) == true, !remote.block.hasChildren {
             try await client.deleteBlock(id: delete.blockID)
             try await store.removePendingEdit(seq: seq)
         } else {

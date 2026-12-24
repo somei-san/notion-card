@@ -1,3 +1,4 @@
+import NoteStore
 import NotionKit
 import SwiftUI
 import UIKit
@@ -50,19 +51,21 @@ final class DateAttachment: NSTextAttachment {
 
     // MARK: - 文字列との行き来
 
-    /// 日付の印（`DateMention.token`）が入った文字列を、入力欄に出す形にする。
+    /// 行の中身（日付と文字の装飾）を、入力欄に出す形にする。
     static func attributed(
-        _ text: String, attributes: [NSAttributedString.Key: Any], struck: Bool, dark: Bool, selectedOffset: Int?
+        _ block: EditableBlock, attributes: (TextStyle) -> [NSAttributedString.Key: Any], dark: Bool, selectedOffset: Int?
     ) -> NSAttributedString {
-        let font = attributes[.font] as? UIFont ?? .systemFont(ofSize: 16)
         let result = NSMutableAttributedString()
         var offset = 0
-        for segment in DateMention.segments(of: text) {
+        for (segment, style) in block.pieces() {
+            let attributes = attributes(style)
             switch segment {
             case let .text(text):
                 result.append(NSAttributedString(string: text, attributes: attributes))
                 offset += text.count
             case let .date(date):
+                let font = attributes[.font] as? UIFont ?? .systemFont(ofSize: 16)
+                let struck = attributes[.strikethroughStyle] != nil
                 let style = Style(font: font, struck: struck, selected: offset == selectedOffset, dark: dark)
                 let piece = NSMutableAttributedString(attachment: DateAttachment(date, style: style))
                 piece.addAttributes(attributes, range: NSRange(location: 0, length: piece.length))
