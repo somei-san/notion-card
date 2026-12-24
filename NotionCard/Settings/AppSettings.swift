@@ -21,6 +21,35 @@ enum TagProperty: Codable, Equatable, Hashable {
     }
 }
 
+/// 一覧のノートの並び順（issue #39）。
+enum NoteSort: String, Codable, CaseIterable, Identifiable {
+    case lastEdited, created, title
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .lastEdited: return "更新が新しい順"
+        case .created: return "作成が新しい順"
+        case .title: return "タイトル順"
+        }
+    }
+}
+
+/// 一覧の上のタグの並び順（issue #61）。
+enum TagSort: String, Codable, CaseIterable, Identifiable {
+    case notion, recent
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .notion: return "Notionの並び"
+        case .recent: return "最近選んだ順"
+        }
+    }
+}
+
 /// アプリに登録したDB（正確にはNotionのデータソース）。
 struct RegisteredDatabase: Codable, Equatable, Identifiable {
     var id: String { dataSourceID }
@@ -31,7 +60,13 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     var notionURL: URL?
     private(set) var tagProperty: TagProperty
     /// 一覧で選んでいるタグ。nil は「すべて」。
-    var selectedTag: String?
+    private(set) var selectedTag: String?
+    var noteSort: NoteSort = .lastEdited
+    var tagSort: TagSort = .notion
+    /// 一覧で選んだタグの名前。新しい順。
+    private(set) var recentTags: [String] = []
+
+    static let recentTagsLimit = 50
 
     init(dataSource: DataSource) {
         dataSourceID = dataSource.id
@@ -40,6 +75,29 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         notionURL = dataSource.notionURL
         tagProperty = .initial(for: dataSource)
         selectedTag = nil
+    }
+
+    // 古い設定ファイル（項目が足りない）も読めるようにする
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        dataSourceID = try container.decode(String.self, forKey: .dataSourceID)
+        databaseID = try container.decodeIfPresent(String.self, forKey: .databaseID)
+        title = try container.decode(String.self, forKey: .title)
+        notionURL = try container.decodeIfPresent(URL.self, forKey: .notionURL)
+        tagProperty = try container.decode(TagProperty.self, forKey: .tagProperty)
+        selectedTag = try container.decodeIfPresent(String.self, forKey: .selectedTag)
+        noteSort = try container.decodeIfPresent(NoteSort.self, forKey: .noteSort) ?? .lastEdited
+        tagSort = try container.decodeIfPresent(TagSort.self, forKey: .tagSort) ?? .notion
+        recentTags = try container.decodeIfPresent([String].self, forKey: .recentTags) ?? []
+    }
+
+    /// 一覧でタグを選ぶ（nil は「すべて」）。並び順の設定によらず、選んだ順は覚えておく。
+    mutating func selectTag(_ tag: String?) {
+        selectedTag = tag
+        guard let tag else { return }
+        recentTags.removeAll { $0 == tag }
+        recentTags.insert(tag, at: 0)
+        recentTags = Array(recentTags.prefix(Self.recentTagsLimit))
     }
 
     /// 項目を変えたら、選んでいたタグは「すべて」に戻す（仕様4.5）。
@@ -52,6 +110,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         guard newValue != tagProperty else { return }
         tagProperty = newValue
         selectedTag = nil
+        recentTags = []
     }
 }
 
@@ -79,6 +138,10 @@ struct AppSettings: Codable, Equatable {
     var lockEnabled = false
     /// ToDoだけのページで、チェック済みを下にまとめる（issue #32）。
     var groupCheckedToDos = true
+    /// チェックした項目を、Notionの本文でも下へ移す（issue #59）。行を作り直すので、はじめはオフ。
+    var sinksCheckedInNotion = false
+    /// 並び替えるときの確認を出さない（「動かして、今後は表示しない」を選んだ。issue #58）。
+    var skipsMoveWarning = false
 
     init() {}
 
@@ -90,6 +153,8 @@ struct AppSettings: Codable, Equatable {
         appearance = try container.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
         lockEnabled = try container.decodeIfPresent(Bool.self, forKey: .lockEnabled) ?? false
         groupCheckedToDos = try container.decodeIfPresent(Bool.self, forKey: .groupCheckedToDos) ?? true
+        sinksCheckedInNotion = try container.decodeIfPresent(Bool.self, forKey: .sinksCheckedInNotion) ?? false
+        skipsMoveWarning = try container.decodeIfPresent(Bool.self, forKey: .skipsMoveWarning) ?? false
     }
 }
 

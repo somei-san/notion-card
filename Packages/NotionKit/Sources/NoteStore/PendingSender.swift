@@ -28,7 +28,12 @@ public struct PendingSender: Sendable {
         var resolved = 0
         for check in try await store.pendingChecks() {
             try Task.checkCancellation()
-            try await send(check)
+            do {
+                try await send(check)
+            } catch let error as NotionError {
+                // 送っている間に行が動いて、別のIDに付け替わったのなら、次の回に新しいIDで送る
+                guard case .api(400...404, _, _) = error, try await wasMoved(check) else { throw error }
+            }
             resolved += 1
         }
         return resolved
@@ -39,10 +44,12 @@ public struct PendingSender: Sendable {
         do {
             remote = try await client.blockRaw(id: check.blockID)
         } catch NotionError.api(let status, _, _) where status == 404 {
+            if try await wasMoved(check) { return }
             try await store.resolvePending(check, remoteJSON: nil, notice: Self.notionWinsNotice, refetchPage: true)
             return
         }
         if remote.block.inTrash {
+            if try await wasMoved(check) { return }
             try await store.resolvePending(check, remoteJSON: nil, notice: Self.notionWinsNotice, refetchPage: true)
             return
         }
@@ -59,6 +66,11 @@ public struct PendingSender: Sendable {
         } else {
             try await store.resolvePending(check, remoteJSON: remote.json, notice: Self.notionWinsNotice, refetchPage: false)
         }
+    }
+
+    /// 並び替えで作り直されて、IDが付け替わったか（送信待ちには新しいIDで残っている）。
+    private func wasMoved(_ check: PendingCheck) async throws -> Bool {
+        try await store.resolvedID(check.blockID) != check.blockID
     }
 
     struct ToDoState: Equatable {

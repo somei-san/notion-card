@@ -15,6 +15,7 @@ struct NoteDetailView: View {
 
     @Environment(AppModel.self) private var model
     @Environment(NetworkMonitor.self) private var network
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var blocks: [StoredBlock]?
     @State private var lines: [EditLine] = []
@@ -46,11 +47,26 @@ struct NoteDetailView: View {
     @State private var blankID = NoteStore.newLocalID()
     /// 押したばかりのチェック（書けない行のToDo用）。端末から読み直すまで、押した後の値を見せる
     @State private var justToggled: [String: Bool] = [:]
+    /// 開いてからチェックを変えた項目。閉じるときにNotionの本文でも移す（issue #59）。元に戻したら外す
+    @State private var toggledIDs: Set<String> = []
     @State private var isCheckedExpanded = true
+    /// つまんで動かしている途中（issue #58）
+    @State private var reorder: LineReorder?
+    @State private var rowHeights = RowHeights()
+    /// 動かしてよいか確認している並び替え。画面ではもう動かしてある
+    @State private var moveToConfirm: LineMove?
     /// キーボードを出さずに、日付のカレンダーだけを開いている（docs/editing.md 2.5）
     @State private var isCalendarOnly = false
 
     private static let titleID = "title"
+
+    /// 並び替え1回分。
+    private struct LineMove: Equatable {
+        let id: String
+        let after: String?
+        /// 動かす前に、すぐ前にあった行（やめたときに戻す）
+        let from: String?
+    }
 
     /// 同期で更新されていれば新しい方。
     private var current: NoteSummary {
@@ -103,7 +119,7 @@ struct NoteDetailView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.horizontal, 24)
+            .padding(.horizontal, ToDoLayout.pageMargin)
             .padding(.top, 8)
             .padding(.bottom, 40)
         }
@@ -164,13 +180,26 @@ struct NoteDetailView: View {
                     await model.endEditing()
                     model.sendPendingEdits(after: .seconds(1))
                 }
-                if reloadWhenDone {
+                if isReordering {
+                    // 動かし終わってから読み直す
+                    reloadWhenDone = true
+                } else if reloadWhenDone {
                     reloadWhenDone = false
                     Task { await reload() }
                 } else {
                     updateLines(lines)
                 }
             }
+        }
+        .alert("この行を動かしますか？", isPresented: isConfirmingMove, presenting: moveToConfirm) { move in
+            Button("動かす") { commitMove(move) }
+            Button("動かして、今後は表示しない") {
+                try? model.setSkipsMoveWarning(true)
+                commitMove(move)
+            }
+            Button("キャンセル", role: .cancel) { cancelMove(move) }
+        } message: { _ in
+            Text("動かした行の期限、リマインド、コメントは消えます。その行へのリンクは、ページ全体へのリンクになります。元には戻せません。")
         }
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
@@ -180,8 +209,13 @@ struct NoteDetailView: View {
                 }
             )
         }
+        // 閉じずに離れて、そのまま終わることもあるので、端末の送信待ちにだけ積んでおく（送るのは戻ってきたとき）
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { groupToggled() }
+        }
         .onDisappear {
             chain.enqueue { [model] in await model.endEditing() }
+            if !isShowingTagPicker { groupToggled() }
             // タグ画面へ移っただけのときは、まだ書いている途中
             if startsWriting, !isShowingTagPicker {
                 // 何も書いていなければ作らない。タイトルが空なら本文の1行目をタイトルにする
@@ -202,7 +236,7 @@ struct NoteDetailView: View {
         if sent != pageID { resolvedPageID = sent }
         // 書いている間も「送信待ち」の印だけは新しくする（送り終えたのに残って見えないように）
         pendingIDs = await model.pendingBlockIDs(pageID: pageID)
-        guard focusedID == nil else {
+        guard focusedID == nil, !isReordering else {
             reloadWhenDone = true
             return
         }
@@ -219,7 +253,7 @@ struct NoteDetailView: View {
             loaded = await model.blocks(pageID: pageID)
             loadedTitle = await model.title(pageID: pageID)
         } while chain.revision != readRevision
-        guard focusedID == nil else {
+        guard focusedID == nil, !isReordering else {
             reloadWhenDone = true
             return
         }
@@ -392,15 +426,19 @@ struct NoteDetailView: View {
             addAt: showsAddItem ? addPosition + (isAddingItem ? 1 : 0) : nil,
             hidden: hiddenIDs
         )
+        let movable = movableIDs(rows)
         // 1つの ForEach に並べる。上下のまとまりを別の ForEach に分けると、チェックで移るたびに
         // 入力欄が作り直されて、反応が遅れ、キーボードも閉じる
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 switch row {
                 case let .line(index, _):
-                    lineRow(shown[index], number: numbers[index], context: context)
+                    reorderable(shown[index]) {
+                        lineRow(shown[index], number: numbers[index], context: context,
+                                handle: movable.contains(shown[index].id) ? handle(shown[index], movable: movable) : nil)
+                    }
                 case .addItem:
-                    addItemRow
+                    addItemRow.padding(.leading, handleInset)
                 case let .checkedHeader(count):
                     checkedHeader(count: count)
                 }
@@ -408,32 +446,183 @@ struct NoteDetailView: View {
         }
     }
 
-    @ViewBuilder
-    private func lineRow(_ line: EditLine, number: Int?, context: BlockContext, depth: Int = 0) -> some View {
-        if let draft = line.draft {
-            EditableLineRow(
-                id: line.id,
-                block: draft,
-                number: number,
-                depth: depth,
-                text: Binding(get: { lines.line(line.id)?.draft?.text ?? "" },
-                              set: { textChanged(line.id, $0) }),
-                focusedID: $focusedID,
-                cursorRequest: $cursorRequest,
-                toolbar: toolbar,
-                isPending: unsentIDs.contains(line.id),
-                onToggle: { toggle(line.id, !draft.checked) },
-                onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
-                onBackspaceAtStart: { backspaceAtStart(line.id) },
-                onEndEditing: { if line.id == blankID { isAddingItem = false } },
-                tagInput: tagInput(for: line.id),
-                onCalendarOnly: { isCalendarOnly = $0 }
-            )
-        } else if let stored = line.stored {
-            // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
-            BlockView(stored: line.children.isEmpty ? stored : StoredBlock(block: stored.block, children: []),
-                      number: number, context: context, depth: depth)
+    // MARK: - つまんで並び替える（docs/editing.md 2.6、issue #58）
+
+    /// つまみを出す表示のとき、行を右へずらす幅。
+    private var handleInset: CGFloat { showsAddItem ? ToDoLayout.handleInset : 0 }
+
+    private var isReordering: Bool { reorder != nil || moveToConfirm != nil }
+
+    private var isConfirmingMove: Binding<Bool> {
+        Binding(get: { moveToConfirm != nil }, set: { _ in })
+    }
+
+    /// 動かせる行（見えている順）：チェックリスト専用の表示のToDo。チェック済みをまとめているときは、まだの項目だけ。
+    private func movableIDs(_ rows: [CheckedGrouping.Row]) -> [String] {
+        guard showsAddItem else { return [] }
+        return rows.compactMap { row in
+            guard case let .line(_, id) = row, let line = lines.first(where: { $0.id == id }),
+                  !(groupsChecked && line.isCheckedToDo)
+            else { return nil }
+            return id
         }
+    }
+
+    /// 動かしているときの、浮いた見た目とずれを付ける。
+    private func reorderable(_ line: EditLine, @ViewBuilder content: () -> some View) -> some View {
+        let isLifted = reorder?.id == line.id
+        return VStack(alignment: .leading, spacing: 0) { content() }
+            .padding(.leading, handleInset)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background {
+                if isLifted {
+                    RoundedRectangle(cornerRadius: 12)
+                        .fill(Palette.banner)
+                        .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
+                        .padding(.horizontal, -12)
+                }
+            }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [rowHeights] height in
+                rowHeights.values[line.id] = height
+            }
+            .offset(y: reorder?.offset(of: line.id) ?? 0)
+            // つまんだ行は指にぴったりつける。よける行だけ動きをつける
+            .animation(isLifted || reduceMotion ? nil : .easeOut(duration: 0.18), value: reorder?.target)
+            .zIndex(isLifted ? 1 : 0)
+    }
+
+    /// つまみ。行のチェックボックスの左（画面の左の余白まで使う）に重ねる。
+    private func handle(_ line: EditLine, movable: [String]) -> AnyView {
+        AnyView(GripDots(isLifted: reorder?.id == line.id)
+            .frame(height: 48)
+            .overlay(alignment: .leading) {
+                DragHandle(
+                    label: handleLabel(line),
+                    onBegin: { beginReorder(line.id, movable: movable) },
+                    onMove: { moveReorder($0) },
+                    onEnd: { endReorder(commits: $0) },
+                    onStep: { step in
+                        guard let index = movable.firstIndex(of: line.id), !isReordering else { return }
+                        finishMove(line.id, LineReorder.destination(
+                            of: line.id, to: index + step, movable: movable, lineIDs: lines.map(\.id)
+                        ))
+                    }
+                )
+                .frame(width: ToDoLayout.handleWidth, height: 48)
+                .offset(x: -ToDoLayout.pageMargin)
+            }
+            .offset(x: -ToDoLayout.handleInset))
+    }
+
+    /// 読み上げに使う、行の文字（日付の印は日付にする）。
+    private func handleLabel(_ line: EditLine) -> String {
+        let text = line.draft.map { draft in
+            DateMention.segments(of: draft.text).map { segment in
+                switch segment {
+                case let .text(text): return text
+                case let .date(date): return date.notionPlainText
+                }
+            }.joined()
+        } ?? line.stored?.block.plainText ?? ""
+        return text.isEmpty ? "空の項目" : text
+    }
+
+    private func beginReorder(_ id: String, movable: [String]) {
+        guard !isReordering else { return }
+        // 変換中の文字は、ここで確定して本文に入れる
+        LineUITextView.commitMarkedTextInFocus()
+        reorder = LineReorder(id: id, ids: movable, heights: rowHeights.values)
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+    }
+
+    private func moveReorder(_ translation: CGFloat) {
+        guard var next = reorder else { return }
+        let old = next.target
+        next.translation = translation
+        reorder = next
+        if next.target != old { UISelectionFeedbackGenerator().selectionChanged() }
+    }
+
+    private func endReorder(commits: Bool) {
+        guard let finished = reorder else { return }
+        finishMove(finished.id, commits ? finished.destination(in: lines.map(\.id)) : .unchanged)
+    }
+
+    /// 画面の行を動かし、確認が要るなら出す。
+    private func finishMove(_ id: String, _ destination: LineReorder.Destination) {
+        var move: LineMove?
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            reorder = nil
+            if case let .after(after) = destination, let index = lines.firstIndex(where: { $0.id == id }) {
+                move = LineMove(id: id, after: after, from: index > 0 ? lines[index - 1].id : nil)
+                lines.moveLine(id, after: after)
+            }
+        }
+        guard let move else {
+            reloadAfterReorder()
+            return
+        }
+        if model.settings.skipsMoveWarning {
+            commitMove(move)
+        } else {
+            moveToConfirm = move
+        }
+    }
+
+    private func commitMove(_ move: LineMove) {
+        moveToConfirm = nil
+        chain.enqueue { [model, pageID = pageID] in
+            await model.moveBlock(pageID: pageID, blockID: move.id, after: move.after)
+        }
+        reloadAfterReorder()
+    }
+
+    private func cancelMove(_ move: LineMove) {
+        moveToConfirm = nil
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            lines.moveLine(move.id, after: move.from)
+        }
+        reloadAfterReorder()
+    }
+
+    /// 動かしている間に本文が変わっていたら、終わってから読み直す。書いている途中なら、キーボードを閉じてから。
+    private func reloadAfterReorder() {
+        guard reloadWhenDone, focusedID == nil else { return }
+        reloadWhenDone = false
+        Task { await reload() }
+    }
+
+    @ViewBuilder
+    private func lineRow(_ line: EditLine, number: Int?, context: BlockContext, depth: Int = 0, handle: AnyView? = nil) -> some View {
+        Group {
+            if let draft = line.draft {
+                EditableLineRow(
+                    id: line.id,
+                    block: draft,
+                    number: number,
+                    depth: depth,
+                    text: Binding(get: { lines.line(line.id)?.draft?.text ?? "" },
+                                  set: { textChanged(line.id, $0) }),
+                    focusedID: $focusedID,
+                    cursorRequest: $cursorRequest,
+                    toolbar: toolbar,
+                    isPending: unsentIDs.contains(line.id),
+                    tapOutset: depth == 0 && showsAddItem ? ToDoLayout.tapOutsetBesideHandle : ToDoLayout.tapOutset,
+                    onToggle: { toggle(line.id, !draft.checked) },
+                    onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
+                    onBackspaceAtStart: { backspaceAtStart(line.id) },
+                    onEndEditing: { if line.id == blankID { isAddingItem = false } },
+                    tagInput: tagInput(for: line.id),
+                    currentBlock: { lines.line(line.id)?.draft },
+                    onCalendarOnly: { isCalendarOnly = $0 }
+                )
+            } else if let stored = line.stored {
+                // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
+                BlockView(stored: line.children.isEmpty ? stored : StoredBlock(block: stored.block, children: []),
+                          number: number, context: context, depth: depth)
+            }
+        }
+        .overlay(alignment: .leading) { handle }
         if !line.children.isEmpty {
             childRows(line.children, context: context, depth: depth + 1)
         }
@@ -662,7 +851,7 @@ struct NoteDetailView: View {
             return
         }
         guard let line = lines.line(id), var draft = line.draft, draft.text != text else { return }
-        draft.text = text
+        draft = draft.replacingText(with: text)
         if line.canChangeKind, let converted = LineEditing.applyingShortcut(draft) {
             draft = converted
             cursorRequest = .init(id: id, offset: 0)
@@ -803,7 +992,7 @@ struct NoteDetailView: View {
         guard let id = focusedID, let line = lines.line(id), line.canChangeKind,
               let draft = line.draft, draft.kind != kind
         else { return }
-        save(EditableBlock(kind: kind, text: draft.text), to: id)
+        save(draft.converted(to: kind), to: id)
     }
 
     private func toggle(_ blockID: String, _ checked: Bool) {
@@ -825,10 +1014,21 @@ struct NoteDetailView: View {
         }
         if groupsChecked, checked, !isCheckedExpanded, let focusedID,
            lines.outermost(containing: focusedID)?.id == blockID { self.focusedID = nil }
+        if lines.contains(where: { $0.id == blockID }) {
+            toggledIDs.formSymmetricDifference([blockID])
+        }
         // 端末に書き込み終わると pendingRevision が変わり、.task で本文を読み直す
         chain.enqueue { [model, pageID = pageID] in
             await model.toggleToDo(pageID: pageID, blockID: blockID, checked: checked)
         }
+    }
+
+    /// チェックを変えた項目を、Notionの本文でも移す。ToDoだけのノートで、設定がオンのときだけ（issue #59）。
+    private func groupToggled() {
+        let ids = toggledIDs
+        toggledIDs = []
+        guard isChecklist, !ids.isEmpty else { return }
+        chain.enqueue { [model, pageID = pageID] in await model.groupToggled(pageID: pageID, blockIDs: ids) }
     }
 }
 
@@ -844,7 +1044,7 @@ struct EditLine: Identifiable, Equatable {
     /// 字下げした行も一緒に消えるので、字下げした行を持つ行は変えない。
     var canChangeKind: Bool { children.isEmpty }
 
-    /// 書けないToDo（日付・太字・リンクなどを含む）のチェック。ToDoでなければ nil
+    /// 書けないToDo（人へのメンションなどを含む）のチェック。ToDoでなければ nil
     var storedChecked: Bool?
 
     /// チェック済みのToDo（書けない行も含む）
@@ -921,11 +1121,15 @@ struct EditableLineRow: View {
     @Binding var cursorRequest: LineTextView.CursorRequest?
     let toolbar: KeyboardToolbar
     var isPending = false
+    /// チェックを押せる範囲を、行の左端より外へ広げる幅
+    var tapOutset = ToDoLayout.tapOutset
     var onToggle: () -> Void
     var onReturn: (Int) -> Void
     var onBackspaceAtStart: () -> Void
     var onEndEditing: (() -> Void)?
     var tagInput: LineTextView.TagInputCallbacks?
+    /// 書いている行の今の中身（文字の装飾を出すのに使う）
+    var currentBlock: (() -> EditableBlock?)?
     var onCalendarOnly: ((Bool) -> Void)?
 
     var body: some View {
@@ -957,12 +1161,12 @@ struct EditableLineRow: View {
                     Image(systemName: block.checked ? "checkmark.square.fill" : "square")
                         .font(.system(size: 22))
                         .foregroundStyle(block.checked ? Palette.faint : Palette.sub)
-                        .padding(.leading, ToDoLayout.tapOutset)
-                        .frame(width: ToDoLayout.tapWidth, height: 48, alignment: .leading)
+                        .padding(.leading, tapOutset)
+                        .frame(width: tapOutset + ToDoLayout.textOffset, height: 48, alignment: .leading)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, -ToDoLayout.tapOutset)
+                .padding(.leading, -tapOutset)
                 .sensoryFeedback(.selection, trigger: block.checked)
                 .accessibilityLabel(block.text.isEmpty ? "空の項目" : DateLabel.display(block.text))
                 .accessibilityValue(block.checked ? "完了" : "未完了")
@@ -1000,6 +1204,7 @@ struct EditableLineRow: View {
             onBackspaceAtStart: onBackspaceAtStart,
             onEndEditing: onEndEditing,
             tagInput: tagInput,
+            currentBlock: currentBlock,
             allowsDates: true,
             onCalendarOnly: onCalendarOnly
         )
@@ -1013,6 +1218,16 @@ enum ToDoLayout {
     static let tapOutset: CGFloat = 20
     /// 行の左端から文字までの幅
     static let textOffset = tapWidth - tapOutset
+
+    // 並び替えのつまみがある表示（チェックリスト専用の表示。issue #58）
+    /// 本文の左右の余白
+    static let pageMargin: CGFloat = 24
+    /// つまみの分だけ、チェックボックスを右へずらす幅
+    static let handleInset: CGFloat = 25
+    /// つまめる幅：画面の左端から、チェックボックスの押せる範囲の手前まで
+    static let handleWidth = pageMargin + handleInset - tapOutsetBesideHandle
+    /// つまみの隣では、チェックを押せる幅は43pt
+    static let tapOutsetBesideHandle: CGFloat = 7
 }
 
 /// チェック済みのToDoを下にまとめるか（issue #32）。画面から切り離してテストできるようにしている。
