@@ -247,6 +247,13 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    /// カードの並べ方（issue #43）。DBごとに覚える。
+    func setCardLayout(_ layout: CardLayout, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].cardLayout = layout
+        try settingsStore.save(settings)
+    }
+
     /// ノートの並び順（issue #39）。DBごとに覚える。
     func setNoteSort(_ sort: NoteSort, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
