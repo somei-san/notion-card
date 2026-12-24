@@ -16,6 +16,7 @@ struct HomeView: View {
     /// 閉じた同期の知らせ（issue #25）。中身が変わったらまた出す。
     @State private var dismissedNotices: Set<String> = []
     @State private var isShowingReconnect = false
+    @State private var isShowingTagList = false
 
     var body: some View {
         NavigationStack {
@@ -82,6 +83,10 @@ struct HomeView: View {
     private func content(_ database: RegisteredDatabase) -> some View {
         let selectedTag = tagPropertyID == nil ? nil : database.selectedTag
         let shown = NoteListLogic.filter(model.notes, propertyID: tagPropertyID, tag: selectedTag)
+        let tags = NoteListLogic.sortedTags(
+            NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes),
+            by: database.tagSort, recent: database.recentTags
+        )
         let columns = NoteListLogic.columns(shown, tagPropertyID: tagPropertyID)
 
         ScrollView {
@@ -98,11 +103,10 @@ struct HomeView: View {
                     }
                 }
                 if tagPropertyID != nil {
-                    TagChipsBar(
-                        options: NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes),
-                        selected: selectedTag
-                    ) { tag in
+                    TagChipsBar(options: tags, selected: selectedTag) { tag in
                         try? model.setSelectedTag(tag, for: database.dataSourceID)
+                    } onShowAll: {
+                        isShowingTagList = true
                     }
                     .padding(.bottom, 6)
                 }
@@ -127,6 +131,16 @@ struct HomeView: View {
         }
         .refreshable {
             await model.syncNow()
+        }
+        .sheet(isPresented: $isShowingTagList) {
+            TagListSheet(
+                options: tags,
+                counts: NoteListLogic.tagCounts(model.notes, propertyID: tagPropertyID),
+                totalCount: model.notes.count,
+                selected: selectedTag
+            ) { tag in
+                try? model.setSelectedTag(tag, for: database.dataSourceID)
+            }
         }
         .overlay(alignment: .bottomTrailing) {
             newNoteButton(database, selectedTag: selectedTag)
@@ -193,7 +207,8 @@ struct HomeView: View {
                 } label: {
                     NoteCardView(note: note, tagPropertyID: tagPropertyID,
                         isUnsent: showsUnsent && model.unsentPageIDs.contains(note.id),
-                        isMerged: model.mergedPageIDs.contains(note.id))
+                        isMerged: model.mergedPageIDs.contains(note.id),
+                        showsCreatedDate: model.currentDatabase?.noteSort == .created)
                 }
                 .buttonStyle(.plain)
                 .contextMenu {

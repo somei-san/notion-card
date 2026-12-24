@@ -61,6 +61,14 @@ extension Array where Element == EditLine {
         }
     }
 
+    /// いちばん外側の行を、`afterID` の行のすぐ後ろへ動かす。nil ならいちばん上。
+    mutating func moveLine(_ id: String, after afterID: String?) {
+        guard id != afterID, let from = firstIndex(where: { $0.id == id }) else { return }
+        if let afterID, !contains(where: { $0.id == afterID }) { return }
+        let line = remove(at: from)
+        insert(line, at: afterID.flatMap { target in firstIndex { $0.id == target } }.map { $0 + 1 } ?? 0)
+    }
+
     mutating func removeLine(_ id: String) {
         guard let place = place(of: id) else { return }
         if let parentID = place.parentID {

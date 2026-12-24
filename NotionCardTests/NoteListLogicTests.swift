@@ -4,13 +4,14 @@ import XCTest
 @testable import NotionCard
 
 final class NoteListLogicTests: XCTestCase {
-    private func note(_ id: String, tags: [String] = [], preview: [PreviewLine] = [], title: String = "t") -> NoteSummary {
+    private func note(_ id: String, tags: [String] = [], preview: [PreviewLine] = [], title: String = "t",
+        created: Date = Date(), edited: Date = Date()) -> NoteSummary {
         NoteSummary(
             id: id,
             title: title,
             url: nil,
-            createdTime: Date(),
-            lastEditedTime: Date(),
+            createdTime: created,
+            lastEditedTime: edited,
             multiSelects: ["tag": tags.map { SelectOption(id: nil, name: $0, color: .green) }],
             preview: preview,
             isBodyStored: true
@@ -36,6 +37,36 @@ final class NoteListLogicTests: XCTestCase {
 
         XCTAssertEqual(options.map(\.name), ["料理", "筋トレ", "新しいタグ"])
         XCTAssertTrue(NoteListLogic.tagOptions(snapshot: snapshot, propertyID: nil, notes: notes).isEmpty)
+    }
+
+    func testSortNotes() {
+        func day(_ n: Double) -> Date { Date(timeIntervalSince1970: n * 86400) }
+        let notes = [
+            note("a", title: "メモ10", created: day(1), edited: day(9)),
+            note("b", title: "", created: day(3), edited: day(8)),
+            note("c", title: "メモ2", created: day(2), edited: day(7)),
+            note("d", title: "メモ2", created: day(2), edited: day(6)),
+        ]
+
+        XCTAssertEqual(NoteListLogic.sorted(notes.reversed(), by: .lastEdited).map(\.id), ["a", "b", "c", "d"])
+        XCTAssertEqual(NoteListLogic.sorted(notes, by: .created).map(\.id), ["b", "c", "d", "a"], "同じ日時なら更新が新しい順")
+        XCTAssertEqual(NoteListLogic.sorted(notes, by: .title).map(\.id), ["c", "d", "a", "b"], "数字は大きさで比べ、無題は最後")
+    }
+
+    func testSortTagsByRecentSelection() {
+        let options = ["料理", "筋トレ", "旅行"].map { SelectOption(id: nil, name: $0, color: .green) }
+
+        XCTAssertEqual(NoteListLogic.sortedTags(options, by: .notion, recent: ["旅行"]).map(\.name), ["料理", "筋トレ", "旅行"])
+        XCTAssertEqual(
+            NoteListLogic.sortedTags(options, by: .recent, recent: ["旅行", "消えたタグ", "料理"]).map(\.name),
+            ["旅行", "料理", "筋トレ"], "まだ選んでいないタグは後ろ。無くなったタグは出さない"
+        )
+    }
+
+    func testTagCounts() {
+        let notes = [note("a", tags: ["料理"]), note("b", tags: ["買い物", "料理"])]
+        XCTAssertEqual(NoteListLogic.tagCounts(notes, propertyID: "tag"), ["料理": 2, "買い物": 1])
+        XCTAssertTrue(NoteListLogic.tagCounts(notes, propertyID: nil).isEmpty)
     }
 
     func testColumnsBalanceByEstimatedHeight() {
