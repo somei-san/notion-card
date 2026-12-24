@@ -66,24 +66,27 @@ enum NoteListLogic {
         return options
     }
 
-    /// 2列のメイソンリーに分ける。高さは中身から見積もり、低い方の列に足していく。
-    /// 実際の高さを測らないので、どちらの列も遅延読み込み（LazyVStack）にできる。
-    static func columns(_ notes: [NoteSummary], tagPropertyID: String?) -> (left: [NoteSummary], right: [NoteSummary]) {
-        var left: [NoteSummary] = []
-        var right: [NoteSummary] = []
-        var leftHeight = 0.0
-        var rightHeight = 0.0
-        for note in notes {
-            let height = estimatedHeight(note, tagPropertyID: tagPropertyID)
-            if leftHeight <= rightHeight {
-                left.append(note)
-                leftHeight += height
-            } else {
-                right.append(note)
-                rightHeight += height
-            }
+    /// 列の数。iPhoneでは2列、iPadでは幅に合わせて増やす（issue #34）。
+    static func columnCount(width: Double, layout: CardLayout) -> Int {
+        switch layout {
+        case .stack: return 1
+        case .grid: return max(2, Int(width / 240))
         }
-        return (left, right)
+    }
+
+    /// メイソンリーの列に分ける。高さは中身から見積もり、いちばん低い列に足していく。
+    /// 実際の高さを測らないので、どの列も遅延読み込み（LazyVStack）にできる。
+    static func columns(_ notes: [NoteSummary], count: Int, tagPropertyID: String?) -> [[NoteSummary]] {
+        guard count > 1 else { return [notes] }
+        var columns = Array(repeating: [NoteSummary](), count: count)
+        var heights = Array(repeating: 0.0, count: count)
+        for note in notes {
+            // 同じ高さなら左の列から埋める
+            let shortest = heights.indices.min { heights[$0] < heights[$1] } ?? 0
+            columns[shortest].append(note)
+            heights[shortest] += estimatedHeight(note, tagPropertyID: tagPropertyID)
+        }
+        return columns
     }
 
     /// カードの高さの見積もり（pt）。列の幅は全角11文字くらいとして数える。
