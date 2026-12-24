@@ -12,6 +12,10 @@ final class ScreenTests: UITestCase {
         waitToDisappear(card("週末の買い物"))
         assertScreen("list-filtered")
         tap(app.buttons["すべて"])
+        tap(app.buttons["タグの一覧"])
+        wait(app.buttons["閉じる"])
+        assertScreen("tag-list")
+        tap(app.buttons["閉じる"])
 
         openNote("基本のカレー")
         assertScreen("note")
