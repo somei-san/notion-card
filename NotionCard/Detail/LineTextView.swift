@@ -30,6 +30,8 @@ struct LineTextView: UIViewRepresentable {
     var onEndEditing: (() -> Void)?
     /// `#タグ` の入力（docs/editing.md 2.3）。タグ項目を使わないDBでは nil（`#` はただの文字）。
     var tagInput: TagInputCallbacks?
+    /// 書いている行の今の中身。文字の装飾（太字、リンクなど）を出すのに使う。タイトルでは nil
+    var currentBlock: (() -> EditableBlock?)?
     /// `@` で日付を入れられるか（docs/editing.md 2.5）。タイトルでは使わない
     var allowsDates = false
     /// キーボードを出さずにカレンダーだけを開いた・閉じた
@@ -67,19 +69,25 @@ struct LineTextView: UIViewRepresentable {
         view.onDateTap = { [weak view] location in
             if let view { context.coordinator.openCalendar(at: location, in: view) }
         }
+        view.onLinkTap = { url in
+            if let openURL = context.coordinator.openURL { openURL(url) }
+        }
         return view
     }
 
     func updateUIView(_ view: LineUITextView, context: Context) {
         context.coordinator.parent = self
         context.coordinator.isDark = context.environment.colorScheme == .dark
+        context.coordinator.openURL = context.environment.openURL
         let attributes = textAttributes
-        if view.markedTextRange == nil { view.typingAttributes = attributes }
         // 変換中に入れ直すと、変換中の文字が消える（書いている間も送信が終わるたびに画面が更新される）
         if view.markedTextRange != nil {
             // 確定したら textViewDidChange で書き込まれる
-        } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey {
+        } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey
+            || context.coordinator.shownRuns != context.coordinator.block(for: text).runs {
             context.coordinator.show(text, in: view)
+        } else {
+            context.coordinator.updateTypingAttributes(view)
         }
         view.placeholderLabel.text = placeholder
         view.placeholderLabel.font = attributes[.font] as? UIFont
@@ -123,6 +131,30 @@ struct LineTextView: UIViewRepresentable {
         return attributes
     }
 
+    /// 文字の装飾を付けた見た目。読むだけの行（`RichTextRenderer`）と同じにする。
+    fileprivate func styledAttributes(_ style: TextStyle) -> [NSAttributedString.Key: Any] {
+        var attributes = textAttributes
+        guard !style.isPlain else { return attributes }
+        let weight: UIFont.Weight = bold || style.bold ? .bold : .regular
+        var font = style.code
+            ? UIFont.monospacedSystemFont(ofSize: fontSize * 0.88, weight: weight)
+            : UIFont.systemFont(ofSize: fontSize, weight: weight)
+        if style.italic, let italic = font.fontDescriptor.withSymbolicTraits(font.fontDescriptor.symbolicTraits.union(.traitItalic)) {
+            font = UIFont(descriptor: italic, size: font.pointSize)
+        }
+        attributes[.font] = UIFontMetrics.default.scaledFont(for: font)
+        if style.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
+        if style.underline || style.link != nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+        if style.code { attributes[.backgroundColor] = UIColor(Palette.codeBackground) }
+        if let background = RichTextRenderer.backgroundColor(style.color) { attributes[.backgroundColor] = UIColor(background) }
+        if let link = style.link {
+            attributes[.foregroundColor] = UIColor(Color.accentColor)
+            attributes[.noteLink] = link
+        }
+        if let color = RichTextRenderer.textColor(style.color) { attributes[.foregroundColor] = UIColor(color) }
+        return attributes
+    }
+
     /// 見た目が変わったときだけ文字を入れ直す（打っている途中にカーソルが動かないように）。
     struct AttributesKey: Equatable {
         let fontSize: CGFloat
@@ -154,6 +186,9 @@ struct LineTextView: UIViewRepresentable {
         /// 変換中の文字があって、まだ `text` に書き込んでいない
         private var hasUnwrittenText = false
         var isDark = false
+        var openURL: OpenURLAction?
+        /// 入力欄に出している文字の装飾
+        private(set) var shownRuns: [StyleRun] = []
         /// 打っている途中の `@` と、その候補
         private var dateQuery: DateQuery?
         private(set) var dateCandidates: [DateInput.Candidate] = []
@@ -211,14 +246,63 @@ struct LineTextView: UIViewRepresentable {
         /// 入力欄の文字を入れ直す。カーソルは同じ位置に置く。
         func show(_ text: String, in view: LineUITextView) {
             let selection = view.selectedRange
-            let attributes = parent.textAttributes
+            let block = block(for: text)
             view.attributedText = DateAttachment.attributed(
-                text, attributes: attributes, struck: parent.struck, dark: isDark, selectedOffset: calendar?.offset
+                block, attributes: { parent.styledAttributes($0) }, dark: isDark, selectedOffset: calendar?.offset
             )
             let length = view.attributedText.length
             view.selectedRange = NSRange(location: min(selection.location, length), length: 0)
-            view.typingAttributes = attributes
+            shownRuns = block.runs
+            updateTypingAttributes(view)
             lastAttributes = attributesKey
+        }
+
+        // MARK: 文字の装飾（issue #18）
+
+        /// 入力欄の文字に、行の装飾を付けたもの。まだ書き込んでいない文字は、書き込んだときと同じ付け方をする。
+        func block(for text: String) -> EditableBlock {
+            guard let block = parent.currentBlock?() else { return EditableBlock(kind: .paragraph, text: text) }
+            return block.text == text ? block : block.replacingText(with: text)
+        }
+
+        /// これから打つ文字の見た目を、カーソルの前の文字に合わせる（リンクのすぐ後ろでは、リンクにしない）。
+        func updateTypingAttributes(_ view: UITextView) {
+            guard view.markedTextRange == nil else { return }
+            guard !shownRuns.isEmpty, let view = view as? LineUITextView else {
+                view.typingAttributes = parent.textAttributes
+                return
+            }
+            let selection = view.selectedRange
+            // 選んだ文字を打ち直すときは、選んだ先頭の文字に合わせる
+            let position = view.characterOffset(selection.location) + (selection.length > 0 ? 1 : 0)
+            view.typingAttributes = parent.styledAttributes(block(for: view.textWithDates).insertionStyle(at: position))
+        }
+
+        /// 打ったあとの装飾を、入力欄の文字を入れ直さずに付け直す（カーソルや取り消しの記録をそのままにする）。
+        private func restyle(_ textView: UITextView) {
+            guard let view = textView as? LineUITextView, let block = parent.currentBlock?(),
+                  !(block.runs.isEmpty && shownRuns.isEmpty), block.text == view.textWithDates
+            else { return }
+            let storage = view.textStorage
+            let characters = Array(view.text)
+            let runs = block.runs.isEmpty ? [StyleRun(length: characters.count, style: .plain)] : block.runs
+            var rest = characters[...]
+            var location = 0
+            storage.beginEditing()
+            for run in runs {
+                let length = String(rest.prefix(run.length)).utf16.count
+                rest = rest.dropFirst(run.length)
+                let attributes = parent.styledAttributes(run.style)
+                storage.enumerateAttribute(.attachment, in: NSRange(location: location, length: length)) { value, range, _ in
+                    var attributes = attributes
+                    if let value { attributes[.attachment] = value }
+                    storage.setAttributes(attributes, range: range)
+                }
+                location += length
+            }
+            storage.endEditing()
+            shownRuns = block.runs
+            updateTypingAttributes(view)
         }
 
         // MARK: `@` で日付を入れる（docs/editing.md 2.5）
@@ -403,10 +487,12 @@ struct LineTextView: UIViewRepresentable {
             hasUnwrittenText = false
             let newText = DateAttachment.text(of: textView.attributedText).replacingOccurrences(of: "\n", with: " ")
             if parent.text != newText { parent.text = newText }
+            restyle(textView)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
+            if !hasUnwrittenText { updateTypingAttributes(textView) }
             updateQuery(textView)
             updateDateQuery(textView)
             // カレンダーを開いたまま、同じ行のほかの文字を押した
@@ -455,12 +541,22 @@ final class InputBarView: UIView {
     }
 }
 
-/// 先頭での削除と、日付のタップを受け取れる UITextView。
+extension NSAttributedString.Key {
+    /// 書ける行の中のリンクの開く先。`.link` は、書ける入力欄では押しても開かず、見た目も変わるので使わない。
+    static let noteLink = NSAttributedString.Key("NotionCardLink")
+}
+
+/// 先頭での削除と、日付・リンクのタップを受け取れる UITextView。
 final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     /// 日付を押した（UTF-16 での位置）
     var onDateTap: ((Int) -> Void)?
+    /// リンクを押した
+    var onLinkTap: ((URL) -> Void)?
     let bar = InputBarView(frame: CGRect(x: 0, y: 0, width: 0, height: 44))
     private lazy var dateTap = UITapGestureRecognizer(target: self, action: #selector(dateTapped))
+    private lazy var linkTap = UITapGestureRecognizer(target: self, action: #selector(linkTapped))
+    /// リンクの長押し：開かずに、押した所へカーソルを入れる
+    private lazy var linkPress = UILongPressGestureRecognizer(target: self, action: #selector(linkPressed))
     private var calendarHost: UIHostingController<AnyView>?
     var onBackspaceAtStart: (() -> Void)?
     /// キーボードが出る直前
@@ -482,6 +578,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         bar.clipsToBounds = true
         dateTap.delegate = self
         addGestureRecognizer(dateTap)
+        linkTap.delegate = self
+        addGestureRecognizer(linkTap)
+        linkPress.delegate = self
+        linkPress.minimumPressDuration = 0.4
+        addGestureRecognizer(linkPress)
     }
 
     // MARK: - 日付
@@ -516,11 +617,34 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         return found
     }
 
-    /// 日付の上のタップは、カーソルを入れずに日付の操作にする。
+    /// その場所にあるリンクの開く先。文字の右の余白は含めない（そこを押すとカーソルが入る）。
+    func link(at point: CGPoint) -> URL? {
+        var found: URL?
+        attributedText.enumerateAttribute(.noteLink, in: NSRange(location: 0, length: attributedText.length)) { value, range, stop in
+            guard let link = value as? String, let url = URL(string: link),
+                  let start = position(from: beginningOfDocument, offset: range.location),
+                  let end = position(from: start, offset: range.length),
+                  let textRange = textRange(from: start, to: end)
+            else { return }
+            if selectionRects(for: textRange).contains(where: { $0.rect.width > 0 && $0.rect.contains(point) }) {
+                found = url
+                stop.pointee = true
+            }
+        }
+        return found
+    }
+
+    /// 日付やリンクの上のタップは、カーソルを入れずに、日付の操作・リンクを開く操作にする。
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        let isOnDate = dateLocation(at: gestureRecognizer.location(in: self)) != nil
+        let point = gestureRecognizer.location(in: self)
+        let isOnDate = dateLocation(at: point) != nil
         if gestureRecognizer === dateTap { return isOnDate }
-        if isOnDate, gestureRecognizer is UITapGestureRecognizer { return false }
+        let isOnLink = !isOnDate && link(at: point) != nil
+        if gestureRecognizer === linkTap { return isOnLink }
+        // 書いている途中の長押しは、いつもの長押し（カーソルを動かす）に任せる
+        if gestureRecognizer === linkPress { return isOnLink && !isFirstResponder }
+        if isOnDate || isOnLink, gestureRecognizer is UITapGestureRecognizer { return false }
+        if isOnLink, !isFirstResponder, gestureRecognizer is UILongPressGestureRecognizer { return false }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
@@ -528,7 +652,22 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         if let location = dateLocation(at: dateTap.location(in: self)) { onDateTap?(location) }
     }
 
-    /// 読み上げでも日付を変えられるように、行の操作に足す。
+    @objc private func linkTapped() {
+        if let url = link(at: linkTap.location(in: self)) { onLinkTap?(url) }
+    }
+
+    @objc private func linkPressed() {
+        if linkPress.state == .began { placeCursor(at: linkPress.location(in: self)) }
+    }
+
+    /// 押した所にカーソルを入れて、書き始める。
+    func placeCursor(at point: CGPoint) {
+        becomeFirstResponder()
+        guard let position = closestPosition(to: point) else { return }
+        selectedTextRange = textRange(from: position, to: position)
+    }
+
+    /// 読み上げでも日付を変えたりリンクを開いたりできるように、行の操作に足す。
     override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
         get {
             var actions = super.accessibilityCustomActions ?? []
@@ -536,6 +675,14 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
                 guard let date = value as? DateAttachment else { return }
                 actions.append(UIAccessibilityCustomAction(name: "\(DateLabel.text(date.mention))を変える") { [weak self] _ in
                     self?.onDateTap?(range.location)
+                    return true
+                })
+            }
+            attributedText.enumerateAttribute(.noteLink, in: NSRange(location: 0, length: attributedText.length)) { value, range, _ in
+                guard let link = value as? String, let url = URL(string: link) else { return }
+                let name = (text as NSString).substring(with: range)
+                actions.append(UIAccessibilityCustomAction(name: "リンク「\(name)」を開く") { [weak self] _ in
+                    self?.onLinkTap?(url)
                     return true
                 })
             }

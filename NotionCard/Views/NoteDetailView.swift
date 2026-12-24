@@ -603,6 +603,7 @@ struct NoteDetailView: View {
                     onBackspaceAtStart: { backspaceAtStart(line.id) },
                     onEndEditing: { if line.id == blankID { isAddingItem = false } },
                     tagInput: tagInput(for: line.id),
+                    currentBlock: { lines.line(line.id)?.draft },
                     onCalendarOnly: { isCalendarOnly = $0 }
                 )
             } else if let stored = line.stored {
@@ -840,7 +841,7 @@ struct NoteDetailView: View {
             return
         }
         guard let line = lines.line(id), var draft = line.draft, draft.text != text else { return }
-        draft.text = text
+        draft = draft.replacingText(with: text)
         if line.canChangeKind, let converted = LineEditing.applyingShortcut(draft) {
             draft = converted
             cursorRequest = .init(id: id, offset: 0)
@@ -981,7 +982,7 @@ struct NoteDetailView: View {
         guard let id = focusedID, let line = lines.line(id), line.canChangeKind,
               let draft = line.draft, draft.kind != kind
         else { return }
-        save(EditableBlock(kind: kind, text: draft.text), to: id)
+        save(draft.converted(to: kind), to: id)
     }
 
     private func toggle(_ blockID: String, _ checked: Bool) {
@@ -1022,7 +1023,7 @@ struct EditLine: Identifiable, Equatable {
     /// 字下げした行も一緒に消えるので、字下げした行を持つ行は変えない。
     var canChangeKind: Bool { children.isEmpty }
 
-    /// 書けないToDo（日付・太字・リンクなどを含む）のチェック。ToDoでなければ nil
+    /// 書けないToDo（人へのメンションなどを含む）のチェック。ToDoでなければ nil
     var storedChecked: Bool?
 
     /// チェック済みのToDo（書けない行も含む）
@@ -1106,6 +1107,8 @@ struct EditableLineRow: View {
     var onBackspaceAtStart: () -> Void
     var onEndEditing: (() -> Void)?
     var tagInput: LineTextView.TagInputCallbacks?
+    /// 書いている行の今の中身（文字の装飾を出すのに使う）
+    var currentBlock: (() -> EditableBlock?)?
     var onCalendarOnly: ((Bool) -> Void)?
 
     var body: some View {
@@ -1180,6 +1183,7 @@ struct EditableLineRow: View {
             onBackspaceAtStart: onBackspaceAtStart,
             onEndEditing: onEndEditing,
             tagInput: tagInput,
+            currentBlock: currentBlock,
             allowsDates: true,
             onCalendarOnly: onCalendarOnly
         )
