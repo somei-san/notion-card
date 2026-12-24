@@ -83,9 +83,10 @@ struct LineTextView: UIViewRepresentable {
         // 変換中に入れ直すと、変換中の文字が消える（書いている間も送信が終わるたびに画面が更新される）
         if view.markedTextRange != nil {
             // 確定したら textViewDidChange で書き込まれる
-        } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey
-            || context.coordinator.shownRuns != context.coordinator.block(for: text).runs {
+        } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey {
             context.coordinator.show(text, in: view)
+        } else if context.coordinator.shownRuns != context.coordinator.block(for: text).runs {
+            context.coordinator.restyle(view)
         } else {
             context.coordinator.updateTypingAttributes(view)
         }
@@ -279,8 +280,9 @@ struct LineTextView: UIViewRepresentable {
         }
 
         /// 打ったあとの装飾を、入力欄の文字を入れ直さずに付け直す（カーソルや取り消しの記録をそのままにする）。
-        private func restyle(_ textView: UITextView) {
-            guard let view = textView as? LineUITextView, let block = parent.currentBlock?(),
+        fileprivate func restyle(_ textView: UITextView) {
+            guard textView.markedTextRange == nil,
+                  let view = textView as? LineUITextView, let block = parent.currentBlock?(),
                   !(block.runs.isEmpty && shownRuns.isEmpty), block.text == view.textWithDates
             else { return }
             let storage = view.textStorage
@@ -487,7 +489,10 @@ struct LineTextView: UIViewRepresentable {
             hasUnwrittenText = false
             let newText = DateAttachment.text(of: textView.attributedText).replacingOccurrences(of: "\n", with: " ")
             if parent.text != newText { parent.text = newText }
-            restyle(textView)
+            // 確定の途中に見た目を触らないよう、入力が済む次の回で付け直す
+            DispatchQueue.main.async { [weak self, weak textView] in
+                if let textView { self?.restyle(textView) }
+            }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
