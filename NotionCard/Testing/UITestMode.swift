@@ -2,6 +2,7 @@
 import Foundation
 import NoteStore
 import NotionKit
+import UIKit
 
 /// 画面のテスト（NotionCardUITests）用の起動。
 ///
@@ -19,6 +20,8 @@ enum UITestMode {
     @MainActor
     static func makeModel() -> AppModel? {
         guard isEnabled, let path = environment["UITEST_DIRECTORY"] else { return nil }
+        // 画面が動き終わるのを待つ時間を減らす
+        UIView.setAnimationsEnabled(false)
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 

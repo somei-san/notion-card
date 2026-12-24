@@ -92,8 +92,6 @@ jobs:
         # NotionKit が失敗しても、アプリの結果も1回で分かるようにする
         if: ${{ !cancelled() && steps.notionkit.outcome != 'skipped' }}
         run: |
-          # 起動に5分ほどかかるので、ビルドの裏で始めておく
-          scripts/ui-test-simulator.sh > /dev/null 2>&1 &
           xcodebuild build-for-testing \
             -project NotionCard.xcodeproj \
             -scheme NotionCard \
