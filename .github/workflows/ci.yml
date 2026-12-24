@@ -10,25 +10,57 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # 文書だけのPRでは、混みやすいMacの実行機を使わない。mainへのpushではいつも全部走らせる
+  # （文書だけのpushが、その前のpushのテストを打ち切ることがあるため）。
+  changes:
+    name: 変更の種類
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: アプリに関わる変更があるか
+        id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          code=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            echo "$files"
+            # 1つでも文書以外があれば（または差分が空なら）テストする
+            if [ -n "$files" ] && ! grep -qvE '^(docs|design)/|^[^/]+\.md$' <<< "$files"; then
+              code=false
+            fi
+          fi
+          echo "code=$code" | tee -a "$GITHUB_OUTPUT"
+
   # Macの実行機は Intel 版(macos-15-intel)を使う。macos-15(arm64)は混んでいて、
   # 20分ほど待ったあと始まらないまま打ち切られることが続いた(12/22)。OSとXcodeの版は同じ。
-  notionkit:
-    name: NotionKit（swift test）
-    runs-on: macos-15-intel
-    steps:
-      - uses: actions/checkout@v4
-      - name: Swiftのバージョン
-        run: swift --version
-      - name: テスト
-        run: swift test --package-path Packages/NotionKit
-
+  # Macの実行機は不足気味で、1台ごとに順番待ちになる。Macのジョブはこの1つにまとめる。
   app:
-    name: アプリ（ビルドとテスト）
+    name: アプリとNotionKit（ビルドとテスト）
+    needs: changes
+    if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: macos-15-intel
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      # brew install だと Intel 版ではソースからビルドされて6〜9分かかるので、公式の配布物を使う。
+      # 版を上げるときは SHA256 も書きかえる。
       - name: XcodeGen を入れる
-        run: brew install xcodegen
+        env:
+          VERSION: 2.49.1
+          SHA256: 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b
+        run: |
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/xcodegen.zip" \
+            "https://github.com/yonaskolb/XcodeGen/releases/download/$VERSION/xcodegen.zip"
+          echo "$SHA256  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c -
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
       - name: Xcodeプロジェクトを作る
         run: xcodegen generate
       - name: テストに使うシミュレーターを選ぶ
@@ -41,29 +73,45 @@ jobs:
       # チームなしのローカル署名（Sign to Run Locally）でビルドする。
       - name: ビルドとテスト
         run: |
-          set -o pipefail
           xcodebuild test \
             -project NotionCard.xcodeproj \
             -scheme NotionCard \
             -destination "id=${{ steps.sim.outputs.udid }}" \
+            -showBuildTimingSummary \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
-            | tail -n 80
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            > "$RUNNER_TEMP/xcodebuild.log" 2>&1
+      - name: 結果のまとめ
+        if: ${{ !cancelled() }}
+        run: |
+          LOG="$RUNNER_TEMP/xcodebuild.log"
+          [ -f "$LOG" ] || exit 0
+          grep -E "error:|' failed|Test Suite '.*\.xctest' (passed|failed)|Executed [0-9]+ tests|\*\* TEST" "$LOG" || true
+          echo "::group::ログの最後の200行"
+          tail -n 200 "$LOG"
+          echo "::endgroup::"
 
   # mainの必須のチェックはこのジョブだけにする。ジョブを足したら needs にも足す。
   # always() を外すと、前のジョブが失敗したときにこのジョブが飛ばされ、GitHubが成功として扱うのでマージできてしまう。
   result:
     name: CI の結果
-    needs: [notionkit, app]
+    needs: [changes, app]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: すべてのジョブが成功したか確かめる
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES: ${{ needs.changes.result }}
+          CODE: ${{ needs.changes.outputs.code }}
+          APP: ${{ needs.app.result }}
         run: |
-          echo "$RESULTS"
-          for result in $RESULTS; do
-            [ "$result" = success ] || exit 1
-          done
+          echo "変更の種類=$CHANGES code=$CODE アプリ=$APP"
+          [ "$CHANGES" = success ] || exit 1
+          # アプリのテストを飛ばしてよいのは、文書だけの変更と分かったときだけ
+          if [ "$CODE" = false ]; then
+            [ "$APP" = skipped ]
+          else
+            [ "$APP" = success ]
+          fi
