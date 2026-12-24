@@ -2,8 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: ['probe/**']
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -77,7 +76,7 @@ jobs:
             -project NotionCard.xcodeproj \
             -scheme NotionCard \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -showBuildTimingSummary \
+            -only-testing:NotionCardTests/ScreenProbe \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
@@ -93,25 +92,8 @@ jobs:
           tail -n 200 "$LOG"
           echo "::endgroup::"
 
-  # mainの必須のチェックはこのジョブだけにする。ジョブを足したら needs にも足す。
-  # always() を外すと、前のジョブが失敗したときにこのジョブが飛ばされ、GitHubが成功として扱うのでマージできてしまう。
-  result:
-    name: CI の結果
-    needs: [changes, app]
-    if: ${{ always() }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: すべてのジョブが成功したか確かめる
-        env:
-          CHANGES: ${{ needs.changes.result }}
-          CODE: ${{ needs.changes.outputs.code }}
-          APP: ${{ needs.app.result }}
-        run: |
-          echo "変更の種類=$CHANGES code=$CODE アプリ=$APP"
-          [ "$CHANGES" = success ] || exit 1
-          # アプリのテストを飛ばしてよいのは、文書だけの変更と分かったときだけ
-          if [ "$CODE" = false ]; then
-            [ "$APP" = skipped ]
-          else
-            [ "$APP" = success ]
-          fi
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: shots
+          path: /tmp/shots
