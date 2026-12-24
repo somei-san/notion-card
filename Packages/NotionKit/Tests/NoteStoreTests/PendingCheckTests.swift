@@ -137,7 +137,7 @@ final class PendingCheckTests: XCTestCase {
         notion.pages[0].lastEdited = "2026-12-19T10:00:00.000Z"
         notion.updateBlock("t2") { $0.text = "牛乳 2本" }
         let rows = try await engine.fetchBlocks(under: "p1", pageID: "p1")
-        try await store.saveBody(pageID: "p1", editedTime: Date(), blocks: rows)
+        try await store.saveBody(pageID: "p1", editedTime: Date(), fetchedAt: Date(), blocks: rows)
 
         let isChecked = try await checked("t1")
         XCTAssertEqual(isChecked, true, "送れていないチェックは消えない")
