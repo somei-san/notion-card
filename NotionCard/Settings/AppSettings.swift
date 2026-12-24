@@ -160,6 +160,8 @@ struct AppSettings: Codable, Equatable {
     var lockEnabled = false
     /// ToDoだけのページで、チェック済みを下にまとめる（issue #32）。
     var groupCheckedToDos = true
+    /// チェックした項目を、Notionの本文でも下へ移す（issue #59）。行を作り直すので、はじめはオフ。
+    var sinksCheckedInNotion = false
     /// 並び替えるときの確認を出さない（「動かして、今後は表示しない」を選んだ。issue #58）。
     var skipsMoveWarning = false
     /// 検索した言葉。新しい順（issue #42）。
@@ -177,6 +179,7 @@ struct AppSettings: Codable, Equatable {
         appearance = try container.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
         lockEnabled = try container.decodeIfPresent(Bool.self, forKey: .lockEnabled) ?? false
         groupCheckedToDos = try container.decodeIfPresent(Bool.self, forKey: .groupCheckedToDos) ?? true
+        sinksCheckedInNotion = try container.decodeIfPresent(Bool.self, forKey: .sinksCheckedInNotion) ?? false
         skipsMoveWarning = try container.decodeIfPresent(Bool.self, forKey: .skipsMoveWarning) ?? false
         recentSearches = try container.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
     }
