@@ -138,7 +138,7 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
             if !NoteStore.isBlank(insert.block.text) {
                 try await store.keep(pageID: insert.pageID, label: Self.label(insert.block.kind, "足した"),
-                                     mine: insert.block.text, notion: "（Notionで消されていました）", at: now())
+                                     mine: insert.block.plainText, notion: "（Notionで消されていました）", at: now())
                 try await store.setNotice(pageID: insert.pageID, message: Self.notionWinsNotice)
             }
             try await store.markNeedsRefetch(pageID: insert.pageID)
@@ -171,7 +171,7 @@ public struct EditSender: Sendable {
             try await deferIfEditing(pageID: update.pageID)
             try await store.removePendingEdit(seq: seq)
             try await store.keep(pageID: update.pageID, label: Self.label(update.after.kind, "書き換えた"),
-                                 mine: update.after.text, notion: "（Notionで消されていました）", at: now())
+                                 mine: update.after.plainText, notion: "（Notionで消されていました）", at: now())
             try await store.markNeedsRefetch(pageID: update.pageID)
             try await store.setNotice(pageID: update.pageID, message: Self.notionWinsNotice)
             return
@@ -205,7 +205,7 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
             try await store.replaceLocalBlock(pageID: update.pageID, blockID: update.blockID, json: remote.json)
             try await store.keep(pageID: update.pageID, label: Self.label(update.after.kind, "書き換えた"),
-                                 mine: update.after.text, notion: remote.block.plainText, at: now())
+                                 mine: update.after.plainText, notion: remote.block.plainText, at: now())
             try await store.setNotice(pageID: update.pageID, message: Self.notionWinsNotice)
         }
     }
@@ -298,10 +298,10 @@ public struct EditSender: Sendable {
             switch edit {
             case let .insertBlock(insert) where !insert.block.text.isEmpty:
                 try await store.keep(pageID: pageID, label: Self.label(insert.block.kind, "足した"),
-                                     mine: insert.block.text, notion: "（ページが消されていました）", at: now())
+                                     mine: insert.block.plainText, notion: "（ページが消されていました）", at: now())
             case let .updateBlock(update):
                 try await store.keep(pageID: pageID, label: Self.label(update.after.kind, "書き換えた"),
-                                     mine: update.after.text, notion: "（ページが消されていました）", at: now())
+                                     mine: update.after.plainText, notion: "（ページが消されていました）", at: now())
             default:
                 break
             }
