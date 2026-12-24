@@ -183,12 +183,12 @@ final class KeyboardBarTests: XCTestCase {
             view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
         }
         let width = Int(view.bounds.width), height = Int(view.bounds.height)
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let context = try XCTUnwrap(CGContext(
-            data: &bytes, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
         context.draw(try XCTUnwrap(image.cgImage), in: CGRect(x: 0, y: 0, width: width, height: height))
+        let bytes = [UInt8](Data(bytes: try XCTUnwrap(context.data), count: width * height * 4))
         let pixel = { (x: Int, y: Int) in Array(bytes[(y * width + x) * 4 ..< (y * width + x) * 4 + 3]) }
         let corner = pixel(Int(rect.minX), Int(rect.minY))
         return (Int(rect.minY) ..< Int(rect.maxY)).flatMap { y in
