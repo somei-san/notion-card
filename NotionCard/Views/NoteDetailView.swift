@@ -363,13 +363,14 @@ struct NoteDetailView: View {
     }
 
     @ViewBuilder
-    private func lineRow(_ line: EditLine, number: Int?, context: BlockContext) -> some View {
+    private func lineRow(_ line: EditLine, number: Int?, context: BlockContext, depth: Int = 0) -> some View {
         if let draft = line.draft {
             EditableLineRow(
                 id: line.id,
                 block: draft,
                 number: number,
-                text: Binding(get: { lines.first { $0.id == line.id }?.draft?.text ?? "" },
+                depth: depth,
+                text: Binding(get: { lines.line(line.id)?.draft?.text ?? "" },
                               set: { textChanged(line.id, $0) }),
                 focusedID: $focusedID,
                 cursorRequest: $cursorRequest,
@@ -381,13 +382,28 @@ struct NoteDetailView: View {
                 onEndEditing: { if line.id == blankID { isAddingItem = false } },
                 tagInput: tagInput(for: line.id)
             )
-            if !line.children.isEmpty {
-                BlockListView(blocks: line.children, context: context, depth: 1)
-                    .padding(.leading, 20)
-            }
         } else if let stored = line.stored {
-            BlockView(stored: stored, number: number, context: context, depth: 0)
+            // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
+            BlockView(stored: line.children.isEmpty ? stored : StoredBlock(block: stored.block, children: []),
+                      number: number, context: context, depth: depth)
         }
+        if !line.children.isEmpty {
+            childRows(line.children, context: context, depth: depth + 1)
+        }
+    }
+
+    /// 字下げした行。外側の行と同じように、文字をタップしてそのまま書ける。
+    private func childRows(_ children: [EditLine], context: BlockContext, depth: Int) -> AnyView {
+        let numbers = BlockNumbering.numbers(kinds: children.map(\.numberingKind))
+        // 行の中に行が入る形なので、型を消さないと書けない
+        return AnyView(
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
+                    lineRow(child, number: numbers[index], context: context, depth: depth)
+                }
+            }
+            .padding(.leading, 20)
+        )
     }
 
     /// 「＋」：未チェックの項目のすぐ下にいつも出し、行のどこを押しても項目を足せる（Google Keepと同じ場所。文字は出さない）。
@@ -410,7 +426,7 @@ struct NoteDetailView: View {
         Button {
             isCheckedExpanded.toggle()
             // 書いている行が畳まれて見えなくなるなら、キーボードも閉じる
-            if !isCheckedExpanded, let id = focusedID, let i = index(of: id), lines[i].isCheckedToDo {
+            if !isCheckedExpanded, let id = focusedID, lines.outermost(containing: id)?.isCheckedToDo == true {
                 focusedID = nil
             }
         } label: {
@@ -450,21 +466,7 @@ struct NoteDetailView: View {
     /// 「3 / 7 完了」（仕様4.7）。ToDoが無ければ出さない。
     @ViewBuilder
     private var progress: some View {
-        let count = lines.reduce(into: (done: 0, total: 0)) { result, line in
-            if let draft = line.draft {
-                if draft.kind == .toDo {
-                    result.total += 1
-                    if draft.checked { result.done += 1 }
-                }
-                let children = ToDoProgress.count(line.children)
-                result.done += children.done
-                result.total += children.total
-            } else if let stored = line.stored {
-                let inner = ToDoProgress.count([stored])
-                result.done += inner.done
-                result.total += inner.total
-            }
-        }
+        let count = lines.toDoCount
         if count.total > 0 {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(count.done) / \(count.total) 完了")
@@ -495,7 +497,7 @@ struct NoteDetailView: View {
     // MARK: - キーボードの上の道具の行
 
     private var toolbar: KeyboardToolbar {
-        let kind = lines.first { $0.id == focusedID }?.draft?.kind
+        let kind = focusedID.flatMap { lines.line($0) }?.draft?.kind
         return KeyboardToolbar(
             current: kind,
             onPick: { changeKind(to: $0) },
@@ -548,7 +550,7 @@ struct NoteDetailView: View {
             let result = TagInput.removing(query, from: titleDraft)
             titleChanged(result.text)
             cursorRequest = .init(id: lineID, offset: result.cursor)
-        } else if let i = index(of: lineID), let text = lines[i].draft?.text {
+        } else if let text = lines.line(lineID)?.draft?.text {
             let result = TagInput.removing(query, from: text)
             textChanged(lineID, result.text)
             cursorRequest = .init(id: lineID, offset: result.cursor)
@@ -591,10 +593,6 @@ struct NoteDetailView: View {
 
     // MARK: - 書く
 
-    private func index(of id: String) -> Int? {
-        lines.firstIndex { $0.id == id }
-    }
-
     private func titleChanged(_ title: String) {
         guard title != titleDraft else { return }
         titleDraft = title
@@ -607,7 +605,7 @@ struct NoteDetailView: View {
             cursorRequest = .init(id: first.id, offset: 0)
             focusedID = first.id
         } else {
-            insertLine(EditableBlock(kind: .paragraph, text: ""), at: 0, after: nil)
+            insertLine(EditableBlock(kind: .paragraph, text: ""), after: nil)
         }
     }
 
@@ -616,13 +614,13 @@ struct NoteDetailView: View {
             writeBlank(text)
             return
         }
-        guard let i = index(of: id), var draft = lines[i].draft, draft.text != text else { return }
+        guard let line = lines.line(id), var draft = line.draft, draft.text != text else { return }
         draft.text = text
-        if let converted = LineEditing.applyingShortcut(draft) {
+        if line.canChangeKind, let converted = LineEditing.applyingShortcut(draft) {
             draft = converted
             cursorRequest = .init(id: id, offset: 0)
         }
-        save(draft, at: i)
+        save(draft, to: id)
     }
 
     /// 空の項目に文字を書いたら、本文の行にする。IDはそのまま使う（入力欄が作り直されず、続けて打てる）。
@@ -640,20 +638,19 @@ struct NoteDetailView: View {
         }
     }
 
-    private func save(_ draft: EditableBlock, at i: Int) {
-        lines[i].draft = draft
-        let id = lines[i].id
+    private func save(_ draft: EditableBlock, to id: String) {
+        lines.updateLine(id) { $0.draft = draft }
         chain.enqueue { [model, pageID = pageID] in await model.editBlock(pageID: pageID, blockID: id, to: draft) }
     }
 
     private func returnPressed(_ id: String, cursor: Int) {
-        guard let i = index(of: id), let draft = lines[i].draft else { return }
+        guard let line = lines.line(id), let draft = line.draft else { return }
         switch LineEditing.onReturn(draft, cursor: cursor) {
         case let .convert(block):
-            save(block, at: i)
+            if line.canChangeKind { save(block, to: id) }
         case let .split(current, next):
-            save(current, at: i)
-            insertLine(next, at: i + 1, after: id)
+            save(current, to: id)
+            insertLine(next, after: id)
         }
     }
 
@@ -669,28 +666,35 @@ struct NoteDetailView: View {
             }
             return
         }
-        guard let i = index(of: id), let draft = lines[i].draft else { return }
-        // チェック済みを下にまとめているときは、見えている並び（同じまとまり）の1つ前
-        let previousIndex = groupsChecked
-            ? lines[..<i].lastIndex { $0.isCheckedToDo == lines[i].isCheckedToDo }
-            : (i > 0 ? i - 1 : nil)
-        let previous = previousIndex.map { lines[$0] }
-        // 子ブロックのある行は、つなげたり消したりしない（子ごと消えてしまうため）
-        let previousEditable = (previous?.children.isEmpty ?? false) ? previous?.draft : nil
-        let result: LineEditing.BackspaceResult = lines[i].children.isEmpty
-            ? LineEditing.onBackspaceAtStart(draft, previous: previousEditable, hasPrevious: previous != nil)
-            : (draft.kind == .paragraph ? .none : .convert(EditableBlock(kind: .paragraph, text: draft.text)))
-        switch result {
+        // 子ブロックのある行は、つなげたり、消したり、種類を変えたりしない（子ごと消えてしまうため）
+        guard let line = lines.line(id), let draft = line.draft, line.children.isEmpty,
+              let place = lines.place(of: id)
+        else { return }
+        let previous: EditLine?
+        let previousEditable: EditableBlock?
+        if let parentID = place.parentID, let parent = lines.line(parentID) {
+            // 字下げした行：同じ字下げの1つ前。先頭の行なら、すぐ上に見えている親の行
+            previous = place.index > 0 ? parent.children[place.index - 1] : parent
+            previousEditable = place.index == 0 || previous?.children.isEmpty == true ? previous?.draft : nil
+        } else {
+            // チェック済みを下にまとめているときは、見えている並び（同じまとまり）の1つ前
+            let previousIndex = groupsChecked
+                ? lines[..<place.index].lastIndex { $0.isCheckedToDo == line.isCheckedToDo }
+                : (place.index > 0 ? place.index - 1 : nil)
+            previous = previousIndex.map { lines[$0] }
+            previousEditable = previous?.children.isEmpty == true ? previous?.draft : nil
+        }
+        switch LineEditing.onBackspaceAtStart(draft, previous: previousEditable, hasPrevious: previous != nil) {
         case let .convert(block):
-            save(block, at: i)
+            save(block, to: id)
         case let .merge(merged, cursor):
-            guard let previous, let previousIndex else { return }
-            save(merged, at: previousIndex)
-            removeLine(at: i)
+            guard let previous else { return }
+            save(merged, to: previous.id)
+            removeLine(id)
             cursorRequest = .init(id: previous.id, offset: cursor)
             focusedID = previous.id
         case .delete:
-            removeLine(at: i)
+            removeLine(id)
             if let previous, previous.draft != nil {
                 cursorRequest = .init(id: previous.id, offset: previous.draft?.text.count ?? 0)
                 focusedID = previous.id
@@ -702,15 +706,15 @@ struct NoteDetailView: View {
         }
     }
 
-    private func removeLine(at i: Int) {
-        let id = lines[i].id
-        lines.remove(at: i)
+    private func removeLine(_ id: String) {
+        lines.removeLine(id)
         chain.enqueue { [model, pageID = pageID] in await model.deleteBlock(pageID: pageID, blockID: id) }
     }
 
-    private func insertLine(_ block: EditableBlock, at position: Int, after afterID: String?) {
+    /// `afterID` の行と同じ字下げで、すぐ後ろに行を足して書き始める。nil ならいちばん上。
+    private func insertLine(_ block: EditableBlock, after afterID: String?) {
         let id = NoteStore.newLocalID()
-        lines.insert(EditLine(id: id, draft: block), at: position)
+        lines.insertLine(EditLine(id: id, draft: block), after: afterID)
         chain.enqueue { [model, pageID = pageID] in
             await model.insertBlock(pageID: pageID, after: afterID, block: block, id: id)
         }
@@ -745,12 +749,14 @@ struct NoteDetailView: View {
             focusedID = last.id
             return
         }
-        insertLine(EditableBlock(kind: .paragraph, text: ""), at: lines.count, after: lines.last?.id)
+        insertLine(EditableBlock(kind: .paragraph, text: ""), after: lines.last?.id)
     }
 
     private func changeKind(to kind: EditableBlock.Kind) {
-        guard let id = focusedID, let i = index(of: id), let draft = lines[i].draft, draft.kind != kind else { return }
-        save(EditableBlock(kind: kind, text: draft.text), at: i)
+        guard let id = focusedID, let line = lines.line(id), line.canChangeKind,
+              let draft = line.draft, draft.kind != kind
+        else { return }
+        save(EditableBlock(kind: kind, text: draft.text), to: id)
     }
 
     private func toggle(_ blockID: String, _ checked: Bool) {
@@ -759,14 +765,14 @@ struct NoteDetailView: View {
             focusedID = blankID
             return
         }
-        if let i = index(of: blockID), var draft = lines[i].draft {
-            draft.checked = checked
-            lines[i].draft = draft
+        if lines.line(blockID)?.draft != nil {
+            lines.updateLine(blockID) { $0.draft?.checked = checked }
             // 新しいノートはキーボードが出たまま使うので、ここでも決め直す
             if model.settings.groupCheckedToDos, CheckedGrouping.applies(lines.map(\.groupingItem)) {
                 groupsChecked = true
             }
-            if groupsChecked, checked, !isCheckedExpanded, focusedID == blockID { focusedID = nil }
+            if groupsChecked, checked, !isCheckedExpanded, let focusedID,
+               lines.outermost(containing: focusedID)?.id == blockID { self.focusedID = nil }
         } else {
             justToggled[blockID] = checked
         }
@@ -782,7 +788,12 @@ struct EditLine: Identifiable, Equatable {
     let id: String
     var draft: EditableBlock?
     var stored: StoredBlock?
-    var children: [StoredBlock] = []
+    /// 字下げした行。トグルや表のように自分の中に子を出すブロックでは空（`stored` の中にある）
+    var children: [EditLine] = []
+
+    /// 種類を変えられるか。Notionでは新しいブロックを足して古い方を消すことになり、
+    /// 字下げした行も一緒に消えるので、字下げした行を持つ行は変えない。
+    var canChangeKind: Bool { children.isEmpty }
 
     /// チェック済みのToDo（書ける行だけ）
     var isCheckedToDo: Bool {
@@ -805,7 +816,9 @@ struct EditLine: Identifiable, Equatable {
         id = stored.block.id
         self.stored = stored
         draft = editable ? EditableBlock(stored.block) : nil
-        children = stored.children
+        if BlockView.showsChildrenBelow(stored.block) {
+            children = stored.children.map { EditLine(stored: $0, editable: editable) }
+        }
     }
 
     /// 番号付きリストの番号を数えるための種類。
@@ -843,6 +856,7 @@ struct EditableLineRow: View {
     let id: String
     let block: EditableBlock
     let number: Int?
+    var depth = 0
     @Binding var text: String
     @Binding var focusedID: String?
     @Binding var cursorRequest: LineTextView.CursorRequest?
@@ -866,7 +880,7 @@ struct EditableLineRow: View {
             field(size: 18, bold: true).padding(.top, 16).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
         case .bulletedListItem:
             HStack(alignment: .top, spacing: 10) {
-                Text("•").font(.system(size: 16)).foregroundStyle(Palette.sub)
+                Text(depth % 2 == 0 ? "•" : "◦").font(.system(size: 16)).foregroundStyle(Palette.sub)
                 field(size: 16)
             }
             .padding(.bottom, 4)
