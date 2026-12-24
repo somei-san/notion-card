@@ -90,16 +90,33 @@ final class LineEditingTests: XCTestCase {
                        ids, "チェック済みが無くなったら件数の行も出さない")
     }
 
-    /// 未チェックが無いときだけ、まだの行の最後に空の項目を出す。
-    func testBlankItemWhenEverythingIsChecked() {
+    /// 「＋」は未チェックの項目のすぐ下、「チェック済み n件」の上。
+    func testAddItemRow() {
+        XCTAssertEqual(CheckedGrouping.rows(ids: ["a", "b", "c"], checked: [true, false, true],
+                                            grouped: true, expanded: false, addAt: 2),
+                       [.line(index: 1, id: "b"), .addItem, .checkedHeader(count: 2)])
+        XCTAssertEqual(CheckedGrouping.rows(ids: ["a", "b"], checked: [true, true],
+                                            grouped: true, expanded: false, addAt: 0),
+                       [.addItem, .checkedHeader(count: 2)], "全部チェック済み")
+        XCTAssertEqual(CheckedGrouping.rows(ids: ["a", "空の段落"], checked: [false, false],
+                                            grouped: false, expanded: true, addAt: 1),
+                       [.line(index: 0, id: "a"), .addItem, .line(index: 1, id: "空の段落")], "チェック済みが無い")
+    }
+
+    func testAddPosition() {
         let done = CheckedGrouping.Item.toDo(checked: true)
         let open = CheckedGrouping.Item.toDo(checked: false)
-        XCTAssertEqual(CheckedGrouping.blankPosition([done, done, done], grouped: true, isWriting: false), 0)
-        XCTAssertEqual(CheckedGrouping.blankPosition([done, .emptyParagraph, done], grouped: true, isWriting: false), 2)
-        XCTAssertNil(CheckedGrouping.blankPosition([done, open], grouped: true, isWriting: false), "未チェックがあれば出さない")
-        XCTAssertNil(CheckedGrouping.blankPosition([done, done], grouped: false, isWriting: false), "まとめていないページには出さない")
-        XCTAssertEqual(CheckedGrouping.blankPosition([done, open, done], grouped: true, isWriting: true), 2,
-                       "書いている途中なら、ほかのチェックを外しても消さない")
+        XCTAssertEqual(CheckedGrouping.addPosition([done, open, done], grouped: true), 2)
+        XCTAssertEqual(CheckedGrouping.addPosition([done, done], grouped: true), 0, "未チェックが無ければ先頭")
+        XCTAssertEqual(CheckedGrouping.addPosition([open, open, .emptyParagraph], grouped: false), 2, "末尾の空の段落より前")
+        XCTAssertEqual(CheckedGrouping.addPosition([open, done], grouped: false), 2, "まとめていないときは最後")
+    }
+
+    func testAddItemOnlyOnChecklists() {
+        XCTAssertTrue(CheckedGrouping.isChecklist([.toDo(checked: false), .emptyParagraph]))
+        XCTAssertFalse(CheckedGrouping.isChecklist([.toDo(checked: false), .other]))
+        XCTAssertFalse(CheckedGrouping.isChecklist([.emptyParagraph]))
+        XCTAssertFalse(CheckedGrouping.isChecklist([]))
     }
 
     func testToDoKeepsTapWidth() {
