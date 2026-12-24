@@ -1,7 +1,7 @@
 import Foundation
 import NotionKit
 
-/// カードに出す本文の冒頭の1行。
+/// カードに出す本文の冒頭の1行。日付は1文字の印（`DateMention.token`）で入っている。
 public enum PreviewLine: Codable, Equatable, Sendable {
     case text(String)
     case toDo(String, checked: Bool)
@@ -131,11 +131,11 @@ enum BodySummary {
             guard lines.count < maxPreviewLines else { break }
             switch block.content {
             case let .toDo(toDo):
-                lines.append(.toDo(toDo.richText.plainText, checked: toDo.checked))
+                lines.append(.toDo(toDo.richText.textWithDates, checked: toDo.checked))
             case .divider, .table, .tableRow, .image, .columnList, .column, .unsupported:
                 continue
             default:
-                let text = block.plainText.trimmingCharacters(in: .whitespacesAndNewlines)
+                let text = block.textWithDates.trimmingCharacters(in: .whitespacesAndNewlines)
                 // 先頭の空行は飛ばす。途中の空行は1つだけ残す。
                 if text.isEmpty {
                     if let last = lines.last, last != .text("") { lines.append(.text("")) }

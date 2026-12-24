@@ -54,8 +54,8 @@ enum NoteListLogic {
         height += lines(note.title, max: 3) * 21
         for line in note.preview {
             switch line {
-            case let .text(text): height += lines(text, max: 3) * 21
-            case let .toDo(text, _): height += lines(text, max: 3) * 21
+            case let .text(text): height += lines(DateLabel.display(text), max: 3) * 21
+            case let .toDo(text, _): height += lines(DateLabel.display(text), max: 3) * 21
             }
         }
         if let tagPropertyID, !note.tags(propertyID: tagPropertyID).isEmpty {

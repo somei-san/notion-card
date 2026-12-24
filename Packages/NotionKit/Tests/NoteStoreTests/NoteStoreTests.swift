@@ -269,6 +269,21 @@ final class NoteStoreTests: XCTestCase {
         XCTAssertEqual(notes[0].preview, columnsPreview, "Notionから取り直さずに出る")
     }
 
+    func testDatesStayMarkedInPreviewAndSearchableAsText() async throws {
+        let date = DateMention(start: "2026-06-21")
+        notion.pages = [.init(id: "p1", title: "図書館", lastEdited: "2026-12-18T10:00:00.000Z")]
+        notion.setBody("p1", [
+            .init(id: "a", type: "paragraph", text: date.token),
+            .init(id: "b", type: "to_do", text: date.token + " までに返す"),
+        ])
+        try await engine.sync(dataSourceID: "ds-1")
+
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes[0].preview, [.text(date.token), .toDo(date.token + " までに返す", checked: false)])
+        let blocks = try await store.blocks(pageID: "p1")
+        XCTAssertEqual(blocks[0].block.plainText, "2026-06-21")
+    }
+
     func testStoreSurvivesReopen() async throws {
         seed()
         try await engine.sync(dataSourceID: "ds-1")

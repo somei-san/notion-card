@@ -28,6 +28,8 @@ enum Palette {
     static let text = Color(light: 0x1F1F1F, dark: 0xECECEC)
     static let sub = Color(light: 0x5C5C5C, dark: 0xB4B4B4)
     static let faint = Color(light: 0x767676, dark: 0x8A8A8A)
+    /// 日付（@6月21日）の `@`
+    static let dateMark = Color(light: 0xA3A29E, dark: 0x6E6E6E)
     static let card = Color(light: 0xFFFFFF, dark: 0x1E1E1E)
     static let cardBorder = Color(UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.08) : UIColor(white: 0, alpha: 0.06)
