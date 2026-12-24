@@ -47,6 +47,18 @@ final class DetailTests: XCTestCase {
         XCTAssertEqual(String(card.characters), "@2001年6月21日まで")
     }
 
+    func testUserMentionIsShownInMentionStyle() throws {
+        let plain = #""href":null,"annotations":{"bold":false,"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}"#
+        let json = """
+        [{"type":"mention","mention":{"type":"user","user":{"object":"user","id":"u1"}},"plain_text":"@山田",\(plain)},
+         {"type":"text","plain_text":"に渡す",\(plain)}]
+        """
+        let attributed = RichTextRenderer.attributed(try JSONDecoder().decode([RichText].self, from: Data(json.utf8)))
+
+        XCTAssertEqual(String(attributed.characters), "@山田に渡す", "@は重ねない")
+        XCTAssertEqual(attributed.runs.map { $0.swiftUI.foregroundColor != nil }, [true, true, false], "人の名前だけ色を変える")
+    }
+
     func testNotionColorsMapToTextOrBackground() {
         XCTAssertNotNil(RichTextRenderer.textColor(.blue))
         XCTAssertNil(RichTextRenderer.backgroundColor(.blue))

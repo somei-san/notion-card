@@ -50,6 +50,11 @@ public struct RichText: Decodable, Equatable, Sendable {
     public var date: DateMention? {
         type == "mention" ? mention?.date : nil
     }
+
+    /// `@` で入れた人か。
+    public var isUserMention: Bool {
+        type == "mention" && mention?.type == "user"
+    }
 }
 
 extension Array where Element == RichText {
