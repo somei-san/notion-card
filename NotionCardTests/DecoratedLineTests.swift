@@ -225,16 +225,65 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertEqual(field.toolbarHost.rootView.formatting?.style.code, true)
         // 文字の後ろに、角丸の囲みを1つ描く
         XCTAssertEqual(field.codeBoxes.count, 1)
-        let text = try rect(of: NSRange(location: 0, length: 4))
-        let box = try XCTUnwrap(field.codeBoxes.first).frame
-        XCTAssertEqual(box.minX, text.minX - CodeBox.padding, accuracy: 1)
-        XCTAssertEqual(box.maxX, text.maxX - CodeBox.spacing + CodeBox.padding, accuracy: 1)
-        XCTAssertGreaterThan(box.height, 12)
+        XCTAssertGreaterThan(try XCTUnwrap(field.codeBoxes.first).frame.height, 12)
 
         field.selectedRange = NSRange(location: 4, length: 0)
         await settle()
         await select(NSRange(location: 1, length: 2))
         XCTAssertEqual(field.toolbarHost.rootView.formatting?.style.code, true)
+    }
+
+    /// 囲みは、行の先頭・途中・最後のどこでも、文字の左右に同じくらいの余白を付ける。
+    func testCodeBoxSurroundsText() async throws {
+        box.block = box.block.replacingText(with: "卵を必ず買う")
+        await settle()
+        await focus()
+        for range in [NSRange(location: 0, length: 2), NSRange(location: 2, length: 2), NSRange(location: 4, length: 2)] {
+            await select(range)
+            try coordinator.toggleStyle(\.code, in: field)
+            await settle()
+            field.selectedRange = NSRange(location: 0, length: 0)
+            await settle()
+            field.layoutIfNeeded()
+
+            XCTAssertEqual(field.codeBoxes.count, 1)
+            let box = try XCTUnwrap(field.codeBoxes.first).frame
+            let text = try XCTUnwrap(redInk(), "赤い文字が見つからない")
+            // 文字そのものの左右にも、1pt前後の空きがある
+            XCTAssertTrue((2 ... 6).contains(text.lowerBound - box.minX), "左の余白 \(text.lowerBound - box.minX) \(range)")
+            XCTAssertTrue((2 ... 6).contains(box.maxX - text.upperBound), "右の余白 \(box.maxX - text.upperBound) \(range)")
+
+            await select(range)
+            try coordinator.toggleStyle(\.code, in: field)
+            await settle()
+        }
+    }
+
+    /// 画面に描かれた赤い文字の、左端と右端。
+    private func redInk() -> ClosedRange<CGFloat>? {
+        let scale: CGFloat = 3
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let bounds = field.bounds
+        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+            field.drawHierarchy(in: bounds, afterScreenUpdates: true)
+        }
+        guard let cgImage = image.cgImage else { return nil }
+        let (width, height) = (cgImage.width, cgImage.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let columns = (0 ..< width).filter { x in
+            (0 ..< height).contains { y in
+                let i = (y * width + x) * 4
+                return Int(pixels[i]) > Int(pixels[i + 1]) + 60 && Int(pixels[i]) > Int(pixels[i + 2]) + 60
+            }
+        }
+        guard let first = columns.first, let last = columns.last else { return nil }
+        return CGFloat(first) / scale ... CGFloat(last + 1) / scale
     }
 
     /// 日本語のフォントには斜体が無いので、傾けて描く。
