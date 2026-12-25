@@ -54,6 +54,7 @@ targets:
     scheme:
       testTargets:
         - NotionCardTests
+        - NotionCardUITests
   NotionCardTests:
     type: bundle.unit-test
     platform: iOS
@@ -64,3 +65,17 @@ targets:
     settings:
       base:
         GENERATE_INFOPLIST_FILE: YES
+  # 画面を実際に操作するテストと、画面の画像の比較
+  NotionCardUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: NotionCardUITests
+        excludes:
+          - __Snapshots__
+    dependencies:
+      - target: NotionCard
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: NotionCard

@@ -10,6 +10,13 @@ final class NetworkMonitor {
     private let monitor = NWPathMonitor()
 
     init() {
+        #if DEBUG
+        // 画面のテストでは、Macの通信の状態に左右されないように決め打ちにする
+        if UITestMode.isEnabled {
+            isOnline = !UITestMode.isOffline
+            return
+        }
+        #endif
         monitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
             Task { @MainActor in self?.isOnline = online }
