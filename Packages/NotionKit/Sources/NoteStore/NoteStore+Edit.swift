@@ -214,17 +214,26 @@ extension NoteStore {
     @discardableResult
     public func groupToggled(pageID rawPageID: String, blockIDs: Set<String>, at now: Date = Date()) throws -> Int {
         let pageID = try resolvedID(rawPageID)
+        let moves = try groupMoves(pageID: pageID, blockIDs: blockIDs)
+        for move in moves { try moveBlock(pageID: pageID, blockID: move.id, after: move.after, at: now) }
+        return moves.count
+    }
+
+    /// `groupToggled` で動かす項目があるか。動かす前に、動かしてよいかを聞くのに使う。
+    public func needsGrouping(pageID: String, blockIDs: Set<String>) throws -> Bool {
+        try !groupMoves(pageID: resolvedID(pageID), blockIDs: blockIDs).isEmpty
+    }
+
+    private func groupMoves(pageID: String, blockIDs: Set<String>) throws -> [CheckedOrder.Move] {
         let toggled = Set(try blockIDs.map(resolvedID))
         let items = try blocks(pageID: pageID).compactMap { stored -> CheckedOrder.Item? in
             guard case let .toDo(toDo) = stored.block.content else { return nil }
             return .init(id: stored.block.id, checked: toDo.checked)
         }
         let order = try childIDs(pageID: pageID, of: pageID)
-        let moves = CheckedOrder.moves(items, toggled: toggled) { id in
+        return CheckedOrder.moves(items, toggled: toggled) { id in
             order.firstIndex(of: id).flatMap { $0 > 0 ? order[$0 - 1] : nil }
         }
-        for move in moves { try moveBlock(pageID: pageID, blockID: move.id, after: move.after, at: now) }
-        return moves.count
     }
 
     /// 端末の本文での子ブロック（並び順）。

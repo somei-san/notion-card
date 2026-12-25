@@ -69,6 +69,8 @@ final class AppModel {
     private(set) var pendingRevision = 0
     /// 付いているノートが0件になったタグを消す途中の状態（AppModel+TagCleanup.swift、issue #19）。
     var tagCleanup = TagCleanupState()
+    /// チェックした項目をNotionの本文でも移してよいか、聞いているところ（docs/editing.md 2.8）。
+    var sinkQuestion: SinkQuestion?
     @ObservationIgnored var tagTasks = TagCleanupTasks()
 
     init(
@@ -232,6 +234,7 @@ final class AppModel {
 
     func setSinksCheckedInNotion(_ enabled: Bool) throws {
         settings.sinksCheckedInNotion = enabled
+        settings.askedSinkChecked = true
         try settingsStore.save(settings)
     }
 
@@ -570,12 +573,29 @@ final class AppModel {
 
     /// ノートでチェックを変えた項目を、チェック済みのまとまり（外したなら未チェックのまとまり）へ移す（issue #59）。
     /// 端末で動かして送信待ちに積むだけ。送るのは呼ぶ側か、次の同期。
+    /// まだ移してよいか聞いていなければ、動かさずに `sinkQuestion` で聞く。
     func groupToggled(pageID: String, blockIDs: Set<String>) async {
-        guard settings.groupCheckedToDos, settings.sinksCheckedInNotion, !blockIDs.isEmpty else { return }
+        guard settings.groupCheckedToDos, !blockIDs.isEmpty else { return }
+        guard settings.sinksCheckedInNotion else {
+            if !settings.askedSinkChecked,
+               (try? await noteStore.needsGrouping(pageID: pageID, blockIDs: blockIDs)) == true {
+                sinkQuestion = SinkQuestion(pageID: pageID, blockIDs: blockIDs)
+            }
+            return
+        }
         let moved = (try? await noteStore.groupToggled(pageID: pageID, blockIDs: blockIDs)) ?? 0
         guard moved > 0 else { return }
         await editsChanged()
         pendingRevision += 1
+    }
+
+    /// 「Notionの本文でも下へ移しますか？」に答えたとき。移すなら、聞くきっかけになった項目も移す。
+    func answerSinkQuestion(_ question: SinkQuestion, moves: Bool) async {
+        sinkQuestion = nil
+        try? setSinksCheckedInNotion(moves)
+        guard moves else { return }
+        await groupToggled(pageID: question.pageID, blockIDs: question.blockIDs)
+        sendPendingEdits(after: .zero)
     }
 
     func setTitle(pageID: String, title: String) async {
@@ -704,6 +724,13 @@ final class AppModel {
         editTimer?.cancel()
         flushPendingEdits()
         while let task = editSendTask { await task.value }
+    }
+
+    /// 送信待ちのチェックと編集をすべて送り、終わるまで待つ。
+    func sendAllNow() async {
+        sendPendingChecks()
+        await sendTask?.value
+        await sendPendingEditsNow()
     }
 
     /// すぐ送る。送っている途中なら、終わったあとでもう一度送る（通信の途中では止めない）。

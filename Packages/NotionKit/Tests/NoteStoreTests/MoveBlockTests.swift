@@ -264,6 +264,17 @@ final class MoveBlockTests: XCTestCase {
         XCTAssertEqual(notion.body(of: "p1").map(\.checked), [false, false, true, true])
     }
 
+    func testNeedsGroupingOnlyWhenSomethingMoves() async throws {
+        try await store.toggleCheck(pageID: "p1", blockID: "t4", checked: true)
+        var needs = try await store.needsGrouping(pageID: "p1", blockIDs: ["t4"])
+        XCTAssertFalse(needs, "もう下にある")
+        try await store.toggleCheck(pageID: "p1", blockID: "t1", checked: true)
+        needs = try await store.needsGrouping(pageID: "p1", blockIDs: ["t1"])
+        XCTAssertTrue(needs)
+        let texts = try await local()
+        XCTAssertEqual(texts.first, "卵", "調べるだけで動かさない")
+    }
+
     func testOnlyToggledLinesMove() async throws {
         notion.updateBlock("t1") { $0.checked = true }
         notion.pages[0].lastEdited = "2026-12-19T10:00:00.000Z"

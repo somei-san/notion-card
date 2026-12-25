@@ -38,6 +38,7 @@ final class DateMentionTests: XCTestCase {
         let texts = try JSONDecoder().decode([RichText].self, from: Data(json.utf8))
         XCTAssertEqual(texts[0].date, DateMention(start: "2026-06-21"))
         XCTAssertNil(texts[1].date)
+        XCTAssertEqual(texts.map(\.isUserMention), [false, true])
         XCTAssertEqual(texts.plainText, "2026-06-21@人")
         XCTAssertEqual(texts.textWithDates, DateMention(start: "2026-06-21").token + "@人")
     }
