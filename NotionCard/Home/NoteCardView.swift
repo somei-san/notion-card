@@ -141,7 +141,7 @@ extension View {
     }
 }
 
-/// 横に並べて、入りきらなければ折り返す。
+/// 横に並べて、入りきらなければ折り返す。1つで幅を超えるものは、その幅で止める（文字は「…」で省略される）。
 struct FlowLayout: Layout {
     var spacing: CGFloat = 4
 
@@ -157,7 +157,7 @@ struct FlowLayout: Layout {
         for row in arrange(width: bounds.width, subviews: subviews) {
             var x = bounds.minX
             for index in row.indices {
-                let size = subviews[index].sizeThatFits(.unspecified)
+                let size = fittedSize(subviews[index], width: bounds.width)
                 subviews[index].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
                 x += size.width + spacing
             }
@@ -171,10 +171,15 @@ struct FlowLayout: Layout {
         var height: CGFloat = 0
     }
 
+    private func fittedSize(_ subview: LayoutSubview, width: CGFloat) -> CGSize {
+        let ideal = subview.sizeThatFits(.unspecified)
+        return CGSize(width: min(ideal.width, width), height: ideal.height)
+    }
+
     private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
         var rows: [Row] = [Row()]
         for index in subviews.indices {
-            let size = subviews[index].sizeThatFits(.unspecified)
+            let size = fittedSize(subviews[index], width: width)
             let needed = rows[rows.count - 1].indices.isEmpty ? size.width : rows[rows.count - 1].width + spacing + size.width
             if needed > width, !rows[rows.count - 1].indices.isEmpty {
                 rows.append(Row())
