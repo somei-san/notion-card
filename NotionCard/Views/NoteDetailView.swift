@@ -922,15 +922,17 @@ struct NoteDetailView: View {
         if let draft = lines.line(edit.lineID)?.draft, draft.text == edit.block.text {
             styleChanged(edit.lineID, draft.restyled(in: edit.range) { $0.link = url })
         }
-        resumeWriting(after: edit)
+        resumeWriting(after: edit, movesCursor: true)
     }
 
-    private func resumeWriting(after edit: LinkEdit) {
+    /// 窓が閉じると、iOSが元の行に戻して文字を選び直すことがある。そのまま打つと選んだ文字が消えるので、付けたあとは後ろへカーソルを動かす。
+    private func resumeWriting(after edit: LinkEdit, movesCursor: Bool = false) {
         Task {
             // 開く先を聞く窓が閉じ終わる前だと、キーボードが出ない
             try? await Task.sleep(for: .milliseconds(400))
             isEditingLink = false
-            if focusedID == nil, lines.line(edit.lineID)?.draft != nil {
+            let isBack = movesCursor && focusedID == edit.lineID
+            if focusedID == nil || isBack, lines.line(edit.lineID)?.draft != nil {
                 cursorRequest = .init(id: edit.lineID, offset: edit.range.upperBound)
                 focusedID = edit.lineID
             } else if focusedID == nil, reloadWhenDone {
