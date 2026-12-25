@@ -35,7 +35,7 @@ final class StubTransport: HTTPTransport, @unchecked Sendable {
 
 enum Samples {
     static func richText(_ text: String) -> String {
-        #"{"type":"text","plain_text":"\#(text)","href":null,"annotations":{"bold":false,"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}}"#
+        #"{"type":"text","text":{"content":"\#(text)","link":null},"plain_text":"\#(text)","href":null,"annotations":{"bold":false,"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}}"#
     }
 
     static func multiSelect(id: String, name: String, options: [String]) -> String {
