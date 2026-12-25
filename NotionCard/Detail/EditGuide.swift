@@ -17,7 +17,7 @@ struct EditGuide: Equatable {
     static let removingParent = "字下げした行が付いているので、消す・つなげるのはNotionでできます"
 
     /// リマインドはAPIから見えず、行を書き換えると消える。付いていそうな、時刻のある日付の行で知らせる（docs/editing.md 2.5）。
-    static let reminder = "日付にリマインドがあると、この行を書き換えたときに消えます"
+    static let reminder = "書き換えても日付は残ります。リマインドが付いている場合は解除されます"
 
     /// 書き始めた行で、リマインドが消えることを知らせるか。アプリで足してまだ送っていない行には、リマインドは無い。
     static func warnsAboutReminder(_ line: EditLine) -> Bool {
