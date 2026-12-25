@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # 夜の実行は、mainへのpushで止められないように分ける
-  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  # 夜の実行と、手で始めた実行は、同じブランチへのpushで止められないように分ける
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: true
 
 jobs:

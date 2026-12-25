@@ -146,10 +146,11 @@ class UITestCase: XCTestCase {
     }
 
     /// 中身がこうなるまで待つ。画面が開いた直後は、まだ空のことがある。
+    /// 遅いMacでは、起動して最初の1回が15秒では足りないことがあった。
     func waitForValue(_ element: XCUIElement, _ value: String, file: StaticString = #filePath, line: UInt = #line) {
         wait(element, file: file, line: line)
         let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
-        let result = XCTWaiter.wait(for: [matches], timeout: 15)
+        let result = XCTWaiter.wait(for: [matches], timeout: 30)
         XCTAssertEqual(result, .completed, "「\(value)」にならない：\(element.value ?? "")", file: file, line: line)
     }
 
