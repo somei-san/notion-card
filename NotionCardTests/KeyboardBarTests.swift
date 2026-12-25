@@ -90,7 +90,8 @@ final class KeyboardBarTests: XCTestCase {
     /// 画面の下の余白が、バーの上端とそろっているか。
     private func assertInsetMatchesBar(_ field: LineUITextView, height: CGFloat, _ message: String, line: UInt = #line) {
         XCTAssertEqual(field.bar.bounds.height, height, accuracy: 0.5, message, line: line)
-        XCTAssertEqual(scroll.adjustedContentInset.bottom, expectedInset, accuracy: 0.5, message, line: line)
+        let measured = Self.all(KeyboardHeightView.self, in: window).first?.measurements ?? "測るビューが無い"
+        XCTAssertEqual(scroll.adjustedContentInset.bottom, expectedInset, accuracy: 0.5, "\(message)（\(measured)、スクロールの枠 \(scroll.convert(scroll.bounds, to: nil))、contentInset \(scroll.contentInset.bottom)、safeArea \(scroll.safeAreaInsets.bottom)）", line: line)
         let guide = Self.all(Guide.Marker.self, in: window).first
         XCTAssertEqual(
             guide.map { window.bounds.height - $0.convert($0.bounds, to: nil).maxY } ?? -1, expectedInset, accuracy: 0.5,

@@ -110,8 +110,15 @@ final class KeyboardHeightView: UIView {
             return isKeyboardHidden ? 0 : max(0, probe.frame.height)
         }
         let top = barWindow.convert(bar.convert(bar.bounds, to: nil), to: window.screen.coordinateSpace).minY
-        let bottom = window.convert(convert(bounds, to: nil), to: window.screen.coordinateSpace).maxY
+        let bottom = window.convert(window.bounds, to: window.screen.coordinateSpace).maxY
         return max(0, bottom - top)
+    }
+
+    /// 余白が合わないときに、どの値がずれているかを見るため（テスト用）
+    var measurements: String {
+        "知らせた値 \(reported)、いまの値 \(height)、guide \(probe.frame)、自分 \(convert(bounds, to: nil))、"
+            + "バー \(bar.map { "\($0.convert($0.bounds, to: nil)) \(type(of: $0.window as Any)) 書いている行 \($0.field?.isFirstResponder == true)" } ?? "なし")、"
+            + "追っている \(link != nil)"
     }
 
     /// 高さを測り直し、止まるまで追う。
