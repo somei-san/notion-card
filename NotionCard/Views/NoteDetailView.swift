@@ -62,6 +62,8 @@ struct NoteDetailView: View {
     @State private var guide: EditGuide?
     /// 選んだ文字に付けるリンクの開く先を聞いている（docs/editing.md 2.10）
     @State private var linkEdit: LinkEdit?
+    /// 窓を出してから、元の行に戻るまで。書いている途中として扱い、行を読み直さない（送り終えて行のIDが替わると、付ける先を見失う）
+    @State private var isEditingLink = false
     /// リマインドが消えることを知らせた行。同じ行では、ノートを開いている間に1回だけ知らせる（docs/editing.md 2.5）
     @State private var remindedIDs: Set<String> = []
 
@@ -203,8 +205,8 @@ struct NoteDetailView: View {
                     await model.endEditing()
                     model.sendPendingEdits(after: .seconds(1))
                 }
-                if isReordering {
-                    // 動かし終わってから読み直す
+                if isReordering || isEditingLink {
+                    // 終わってから読み直す
                     reloadWhenDone = true
                 } else if reloadWhenDone {
                     reloadWhenDone = false
@@ -260,7 +262,7 @@ struct NoteDetailView: View {
         if sent != pageID { resolvedPageID = sent }
         // 書いている間も「送信待ち」の印だけは新しくする（送り終えたのに残って見えないように）
         pendingIDs = await model.pendingBlockIDs(pageID: pageID)
-        guard focusedID == nil, !isReordering else {
+        guard focusedID == nil, !isReordering, !isEditingLink else {
             reloadWhenDone = true
             return
         }
@@ -277,7 +279,7 @@ struct NoteDetailView: View {
             loaded = await model.blocks(pageID: pageID)
             loadedTitle = await model.title(pageID: pageID)
         } while chain.revision != readRevision
-        guard focusedID == nil, !isReordering else {
+        guard focusedID == nil, !isReordering, !isEditingLink else {
             reloadWhenDone = true
             return
         }
@@ -639,7 +641,10 @@ struct NoteDetailView: View {
                     tagInput: tagInput(for: line.id),
                     currentBlock: { lines.line(line.id)?.draft },
                     onStyle: { styleChanged(line.id, $0) },
-                    onLink: { range, url in linkEdit = LinkEdit(lineID: line.id, block: draft, range: range, url: url) },
+                    onLink: { range, url in
+                        isEditingLink = true
+                        linkEdit = LinkEdit(lineID: line.id, block: draft, range: range, url: url)
+                    },
                     onCalendarOnly: { isCalendarOnly = $0 }
                 )
             } else if let stored = line.stored {
@@ -921,13 +926,17 @@ struct NoteDetailView: View {
     }
 
     private func resumeWriting(after edit: LinkEdit) {
-        guard lines.line(edit.lineID)?.draft != nil else { return }
         Task {
             // 開く先を聞く窓が閉じ終わる前だと、キーボードが出ない
             try? await Task.sleep(for: .milliseconds(400))
-            guard focusedID == nil || focusedID == edit.lineID else { return }
-            cursorRequest = .init(id: edit.lineID, offset: edit.range.upperBound)
-            focusedID = edit.lineID
+            isEditingLink = false
+            if focusedID == nil, lines.line(edit.lineID)?.draft != nil {
+                cursorRequest = .init(id: edit.lineID, offset: edit.range.upperBound)
+                focusedID = edit.lineID
+            } else if focusedID == nil, reloadWhenDone {
+                reloadWhenDone = false
+                await reload()
+            }
         }
     }
 

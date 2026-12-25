@@ -228,8 +228,12 @@ class UITestCase: XCTestCase {
 
     /// カーソルのある行の文字を全部選ぶ。書式のボタンが出るまで待つ。
     func selectAllText() {
-        app.typeKey("a", modifierFlags: .command)
-        wait(app.buttons["太字"])
+        // 画面のキーボードが出た直後の1回目は、効かないことがある
+        for _ in 0 ..< 3 {
+            app.typeKey("a", modifierFlags: .command)
+            if app.buttons["太字"].waitForExistence(timeout: 3) { return }
+        }
+        XCTFail("書式のボタンが出てこない")
     }
 
     func closeKeyboard() {
