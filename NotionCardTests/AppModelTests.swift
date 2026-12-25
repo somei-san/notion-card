@@ -290,6 +290,7 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(before, ["t1", "t2"], "はじめはオフなので、行を作り直さない")
 
         try model.setSinksCheckedInNotion(true)
+        transport.stub("GET", "/v1/pages/p1", json: Samples.page(id: "p1", title: "カレー"))
         transport.stub("GET", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
         transport.stub("GET", "/v1/blocks/t2", json: Samples.toDo(id: "t2", text: "牛乳", checked: false))
         transport.stub("PATCH", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.toDo(id: "n1", text: "卵", checked: true))],"next_cursor":null,"has_more":false}"#)
