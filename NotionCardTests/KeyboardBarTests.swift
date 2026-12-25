@@ -123,7 +123,7 @@ final class KeyboardBarTests: XCTestCase {
 
         fields[0].setMarkedText("@", selectedRange: NSRange(location: 1, length: 0))
         await settle(barHeight: row * 3)
-        assertInsetMatchesBar(fields[0], height: row * 3,"日付の候補を出したとき")
+        assertInsetMatchesBar(fields[0], height: row * 3, "日付の候補を出したとき")
         XCTAssertNotNil(fields[0].markedTextRange, "高さが変わっても変換は切れない")
 
         fields[0].setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
@@ -131,6 +131,15 @@ final class KeyboardBarTests: XCTestCase {
         assertInsetMatchesBar(fields[0], height: row, "候補が消えたとき")
         XCTAssertNotNil(fields[0].markedTextRange)
         XCTAssertEqual(fields[0].text, "あ")
+    }
+
+    /// 画面の更新で行を書き始める直前に、ほかの行を押したとき。
+    func testLaterFocusWinsOverPendingFocus() async {
+        box.focusedID = "0"
+        window.layoutIfNeeded()
+        XCTAssertFalse(fields[0].isFirstResponder)
+        await focus(1)
+        XCTAssertEqual(box.focusedID, "1")
     }
 
     func testInsetFollowsCalendar() async throws {
@@ -151,7 +160,7 @@ final class KeyboardBarTests: XCTestCase {
 
         coordinator.openCalendar(at: 0, in: field)
         await settle(barHeight: 0)
-        assertInsetMatchesBar(field, height: 0,"カレンダーだけを開いたとき")
+        assertInsetMatchesBar(field, height: 0, "カレンダーだけを開いたとき")
     }
 
     /// 中身がバーの上下の中央にあるか（上へずれると、上側が切れる）。

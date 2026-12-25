@@ -104,10 +104,17 @@ struct LineTextView: UIViewRepresentable {
                 view.selectedRange = NSRange(location: min(offset, length), length: 0)
                 if cursorRequest == request { cursorRequest = nil }
             }
-        } else if focusedID == id, !view.isFirstResponder, view.window != nil {
-            DispatchQueue.main.async { view.becomeFirstResponder() }
-        } else if focusedID != id, view.isFirstResponder {
-            DispatchQueue.main.async { view.resignFirstResponder() }
+        } else if (focusedID == id) != view.isFirstResponder, view.window != nil {
+            let coordinator = context.coordinator
+            DispatchQueue.main.async {
+                // 待つ間にほかの行へ移っていることがあるので、今の状態で決め直す（前の状態のままだと、移った先から入力を奪う）
+                let shouldFocus = coordinator.parent.focusedID == coordinator.parent.id
+                if shouldFocus, !view.isFirstResponder {
+                    view.becomeFirstResponder()
+                } else if !shouldFocus, view.isFirstResponder {
+                    view.resignFirstResponder()
+                }
+            }
         }
     }
 
