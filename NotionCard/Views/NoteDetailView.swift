@@ -60,6 +60,10 @@ struct NoteDetailView: View {
 
     /// 書けない所を押したときの案内（docs/editing.md 2.9）
     @State private var guide: EditGuide?
+    /// 選んだ文字に付けるリンクの開く先を聞いている（docs/editing.md 2.10）
+    @State private var linkEdit: LinkEdit?
+    /// 窓を出してから、元の行に戻るまで。書いている途中として扱い、行を読み直さない（送り終えて行のIDが替わると、付ける先を見失う）
+    @State private var isEditingLink = false
     /// リマインドが消えることを知らせた行。同じ行では、ノートを開いている間に1回だけ知らせる（docs/editing.md 2.5）
     @State private var remindedIDs: Set<String> = []
 
@@ -201,8 +205,8 @@ struct NoteDetailView: View {
                     await model.endEditing()
                     model.sendPendingEdits(after: .seconds(1))
                 }
-                if isReordering {
-                    // 動かし終わってから読み直す
+                if isReordering || isEditingLink {
+                    // 終わってから読み直す
                     reloadWhenDone = true
                 } else if reloadWhenDone {
                     reloadWhenDone = false
@@ -222,6 +226,7 @@ struct NoteDetailView: View {
         } message: { _ in
             Text("動かした" + MovedLine.explanation)
         }
+        .modifier(LinkAlert(edit: $linkEdit, onSave: { finishLink($0, url: $1) }, onCancel: { resumeWriting(after: $0) }))
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
                 edits: kept,
@@ -257,7 +262,7 @@ struct NoteDetailView: View {
         if sent != pageID { resolvedPageID = sent }
         // 書いている間も「送信待ち」の印だけは新しくする（送り終えたのに残って見えないように）
         pendingIDs = await model.pendingBlockIDs(pageID: pageID)
-        guard focusedID == nil, !isReordering else {
+        guard focusedID == nil, !isReordering, !isEditingLink else {
             reloadWhenDone = true
             return
         }
@@ -274,7 +279,7 @@ struct NoteDetailView: View {
             loaded = await model.blocks(pageID: pageID)
             loadedTitle = await model.title(pageID: pageID)
         } while chain.revision != readRevision
-        guard focusedID == nil, !isReordering else {
+        guard focusedID == nil, !isReordering, !isEditingLink else {
             reloadWhenDone = true
             return
         }
@@ -635,6 +640,11 @@ struct NoteDetailView: View {
                     onEndEditing: { if line.id == blankID { isAddingItem = false } },
                     tagInput: tagInput(for: line.id),
                     currentBlock: { lines.line(line.id)?.draft },
+                    onStyle: { styleChanged(line.id, $0) },
+                    onLink: { range, url in
+                        isEditingLink = true
+                        linkEdit = LinkEdit(lineID: line.id, block: draft, range: range, url: url)
+                    },
                     onCalendarOnly: { isCalendarOnly = $0 }
                 )
             } else if let stored = line.stored {
@@ -897,6 +907,38 @@ struct NoteDetailView: View {
         isAddingItem = false
         chain.enqueue { [model, pageID = pageID] in
             await model.insertBlock(pageID: pageID, after: afterID, block: block, id: id)
+        }
+    }
+
+    /// 選んだ文字の装飾を変えた。文字は変わらない（docs/editing.md 2.10）。
+    private func styleChanged(_ id: String, _ block: EditableBlock) {
+        guard let draft = lines.line(id)?.draft, draft.text == block.text, draft != block else { return }
+        save(block, to: id)
+    }
+
+    /// リンクを付ける・直す・外す（`url` が nil なら外す）。終わったら、選んでいた文字の後ろから書き続けられるようにする。
+    private func finishLink(_ edit: LinkEdit, url: String?) {
+        // 開く先を入れている間に、同期などで文字が変わっていたら付けない（別の文字に付いてしまうため）
+        if let draft = lines.line(edit.lineID)?.draft, draft.text == edit.block.text {
+            styleChanged(edit.lineID, draft.restyled(in: edit.range) { $0.link = url })
+        }
+        resumeWriting(after: edit, movesCursor: true)
+    }
+
+    /// 窓が閉じると、iOSが元の行に戻して文字を選び直すことがある。そのまま打つと選んだ文字が消えるので、付けたあとは後ろへカーソルを動かす。
+    private func resumeWriting(after edit: LinkEdit, movesCursor: Bool = false) {
+        Task {
+            // 開く先を聞く窓が閉じ終わる前だと、キーボードが出ない
+            try? await Task.sleep(for: .milliseconds(400))
+            isEditingLink = false
+            let isBack = movesCursor && focusedID == edit.lineID
+            if focusedID == nil || isBack, lines.line(edit.lineID)?.draft != nil {
+                cursorRequest = .init(id: edit.lineID, offset: edit.range.upperBound)
+                focusedID = edit.lineID
+            } else if focusedID == nil, reloadWhenDone {
+                reloadWhenDone = false
+                await reload()
+            }
         }
     }
 
@@ -1197,6 +1239,8 @@ struct EditableLineRow: View {
     var tagInput: LineTextView.TagInputCallbacks?
     /// 書いている行の今の中身（文字の装飾を出すのに使う）
     var currentBlock: (() -> EditableBlock?)?
+    var onStyle: ((EditableBlock) -> Void)?
+    var onLink: ((Range<Int>, String?) -> Void)?
     var onCalendarOnly: ((Bool) -> Void)?
 
     var body: some View {
@@ -1272,6 +1316,8 @@ struct EditableLineRow: View {
             onEndEditing: onEndEditing,
             tagInput: tagInput,
             currentBlock: currentBlock,
+            onStyle: onStyle,
+            onLink: onLink,
             allowsDates: true,
             onCalendarOnly: onCalendarOnly
         )

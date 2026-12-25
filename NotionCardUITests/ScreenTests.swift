@@ -107,6 +107,24 @@ final class ScreenTests: UITestCase {
         assertScreen("calendar-time", masking: [editedAt()])
     }
 
+    /// 文字を選んでいるとき：書式のボタンと、文字の色
+    func testFormatting() {
+        launch()
+        openNote("旅行の計画")
+        startNewLine()
+        type("持ち物")
+        wait(textLine("持ち物"))
+        selectAllText()
+        tap(app.buttons["太字"])
+        assertScreen("format", masking: [editedAt()])
+        tap(app.buttons["文字の色"])
+        tap(app.buttons["背景の色 黄"])
+        assertScreen("format-color", masking: [editedAt()])
+        tap(app.buttons["リンク"])
+        wait(app.alerts.textFields.firstMatch)
+        assertScreen("format-link", masking: [editedAt()])
+    }
+
     func testTagPicker() {
         launch()
         openNote("基本のカレー")

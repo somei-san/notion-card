@@ -6,8 +6,9 @@ import UIKit
 /// 書いている行の中の日付（「@6月21日」）。1文字の部品として置くので、⌫1回で丸ごと消える（docs/editing.md 2.5）。
 final class DateAttachment: NSTextAttachment {
     let mention: DateMention
+    let style: Style
 
-    struct Style {
+    struct Style: Equatable {
         var font: UIFont
         var struck: Bool
         /// カレンダーを開いている日付
@@ -17,6 +18,7 @@ final class DateAttachment: NSTextAttachment {
 
     init(_ mention: DateMention, style: Style) {
         self.mention = mention
+        self.style = style
         super.init(data: nil, ofType: nil)
         let traits = UITraitCollection(userInterfaceStyle: style.dark ? .dark : .light)
         func color(_ color: Color) -> UIColor { UIColor(color).resolvedColor(with: traits) }
@@ -47,6 +49,14 @@ final class DateAttachment: NSTextAttachment {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not supported")
+    }
+
+    /// 前後の装飾に合わせて描き直したもの。変わらなければ自分をそのまま返す。
+    func restyled(_ attributes: [NSAttributedString.Key: Any]) -> DateAttachment {
+        var style = style
+        style.font = attributes[.font] as? UIFont ?? style.font
+        style.struck = attributes[.strikethroughStyle] != nil
+        return style == self.style ? self : DateAttachment(mention, style: style)
     }
 
     // MARK: - 文字列との行き来

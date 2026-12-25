@@ -13,6 +13,7 @@ final class DecoratedLineTests: XCTestCase {
         @Published var block: EditableBlock
         @Published var focusedID: String?
         var opened: [URL] = []
+        var linkRange: Range<Int>?
 
         init(_ block: EditableBlock) { self.block = block }
     }
@@ -28,6 +29,8 @@ final class DecoratedLineTests: XCTestCase {
                 cursorRequest: .constant(nil),
                 toolbar: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}),
                 currentBlock: { box.block },
+                onStyle: { box.block = $0 },
+                onLink: { range, _ in box.linkRange = range },
                 allowsDates: true
             )
             .environment(\.openURL, OpenURLAction { url in
@@ -125,6 +128,8 @@ final class DecoratedLineTests: XCTestCase {
         field.becomeFirstResponder()
         await settle()
         field.selectedRange = NSRange(location: 4, length: 0)
+        // カーソルを動かした直後に変換を始めると、iOS 27 のキーボードが遅れて変換を取り消す（素の UITextView でも起きる）
+        try? await Task.sleep(for: .milliseconds(1500))
         field.setMarkedText("ぜったい", selectedRange: NSRange(location: 4, length: 0))
         await settle()
         XCTAssertNotNil(field.markedTextRange)
@@ -148,6 +153,84 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertEqual(box.block.text, "卵を必ず買う お店へ")
         XCTAssertEqual(link(8), "https://example.com/shop")
         XCTAssertNil(link(9))
+    }
+
+    // MARK: - 書式のボタン（issue #45）
+
+    private var coordinator: LineTextView.Coordinator {
+        get throws { try XCTUnwrap(field.delegate as? LineTextView.Coordinator) }
+    }
+
+    /// 書き始めて、書式のボタンが使えるようになるまで待つ（遅いMacでは、ウィンドウを出した直後はまだ書き始められないことがある）。
+    private func focus() async {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !field.isFirstResponder, ContinuousClock.now < deadline {
+            field.becomeFirstResponder()
+            await settle()
+        }
+        await settle()
+    }
+
+    private func select(_ range: NSRange) async {
+        field.selectedRange = range
+        let deadline = ContinuousClock.now + .seconds(10)
+        while (field.delegate as? LineTextView.Coordinator)?.selectedStyle == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        await settle()
+    }
+
+    func testFormatButtonsAppearOnlyWhileSelecting() async throws {
+        await focus()
+        XCTAssertNil(field.toolbarHost.rootView.formatting)
+
+        await select(NSRange(location: 2, length: 2))
+        let formatting = try XCTUnwrap(field.toolbarHost.rootView.formatting)
+        XCTAssertTrue(formatting.style.bold)
+        formatting.onLink()
+        XCTAssertEqual(box.linkRange, 2 ..< 4)
+
+        field.selectedRange = NSRange(location: 4, length: 0)
+        await settle()
+        XCTAssertNil(field.toolbarHost.rootView.formatting)
+    }
+
+    func testFormatButtonKeepsSelectionAndToggles() async throws {
+        await focus()
+        await select(NSRange(location: 0, length: 4))
+        XCTAssertEqual(try coordinator.selectedStyle?.style.bold, false, "一部だけ太字なら付いていない")
+
+        try coordinator.toggleStyle(\.bold, in: field)
+        await settle()
+        XCTAssertEqual(box.block.commonStyle(in: 0 ..< 4).bold, true)
+        XCTAssertTrue(isBold(0))
+        XCTAssertFalse(isBold(4))
+        XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 4))
+
+        try coordinator.toggleStyle(\.bold, in: field)
+        await settle()
+        XCTAssertFalse(isBold(2))
+        XCTAssertEqual(box.block.text, "卵を必ず買う お店")
+        XCTAssertEqual(link(7), "https://example.com/shop", "ほかの文字はそのまま")
+    }
+
+    func testColorsReplaceKeyboardUntilSelectionEnds() async throws {
+        await focus()
+        await select(NSRange(location: 0, length: 2))
+        try coordinator.openColors(in: field)
+        await settle()
+        XCTAssertNotNil(field.inputView)
+        XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 2))
+
+        try coordinator.setColor(.redBackground, in: field)
+        await settle()
+        XCTAssertEqual(box.block.commonStyle(in: 0 ..< 2).color, .redBackground)
+        XCTAssertNotNil(field.inputView, "続けて選び直せる")
+
+        field.selectedRange = NSRange(location: 1, length: 0)
+        await settle()
+        XCTAssertNil(field.inputView, "選ぶのをやめたらキーボードに戻る")
+        XCTAssertTrue(field.isFirstResponder)
     }
 
     func testTapOnLinkOpensAndRightMarginDoesNot() async throws {

@@ -32,6 +32,10 @@ struct LineTextView: UIViewRepresentable {
     var tagInput: TagInputCallbacks?
     /// 書いている行の今の中身。文字の装飾（太字、リンクなど）を出すのに使う。タイトルでは nil
     var currentBlock: (() -> EditableBlock?)?
+    /// 選んだ文字の装飾を変えた（docs/editing.md 2.10）。nil なら書式のボタンを出さない
+    var onStyle: ((EditableBlock) -> Void)?
+    /// 選んだ文字にリンクを付ける・直す（範囲は文字数、今の開く先）
+    var onLink: ((Range<Int>, String?) -> Void)?
     /// `@` で日付を入れられるか（docs/editing.md 2.5）。タイトルでは使わない
     var allowsDates = false
     /// キーボードを出さずにカレンダーだけを開いた・閉じた
@@ -84,9 +88,10 @@ struct LineTextView: UIViewRepresentable {
         // 変換中に入れ直すと、変換中の文字が消える（書いている間も送信が終わるたびに画面が更新される）
         if view.markedTextRange != nil {
             // 確定したら textViewDidChange で書き込まれる
-        } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey
-            || context.coordinator.shownRuns != context.coordinator.block(for: text).runs {
+        } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey {
             context.coordinator.show(text, in: view)
+        } else if context.coordinator.shownRuns != context.coordinator.block(for: text).runs {
+            context.coordinator.restyle(view)
         } else {
             context.coordinator.updateTypingAttributes(view)
         }
@@ -204,6 +209,16 @@ struct LineTextView: UIViewRepresentable {
         private(set) var dateCandidates: [DateInput.Candidate] = []
         /// 開いているカレンダー
         private(set) var calendar: OpenCalendar?
+        /// 選んでいる文字と、その装飾。選んでいなければ nil
+        private(set) var selectedStyle: SelectedStyle?
+        /// キーボードの場所に色を出している
+        private(set) var isChoosingColor = false
+
+        struct SelectedStyle: Equatable {
+            /// 選んでいる範囲（文字数）
+            var range: Range<Int>
+            var style: TextStyle
+        }
 
         struct OpenCalendar: Equatable {
             /// 日付の位置（文字数）
@@ -225,6 +240,22 @@ struct LineTextView: UIViewRepresentable {
                 toolbar.onResumeWriting = { [weak self, weak view] in
                     if let view { self?.closeCalendar(in: view) }
                 }
+            } else if let selectedStyle {
+                toolbar.formatting = .init(
+                    style: selectedStyle.style,
+                    isChoosingColor: isChoosingColor,
+                    onToggle: { [weak self, weak view] key in
+                        if let view { self?.toggleStyle(key, in: view) }
+                    },
+                    onLink: { [weak self] in
+                        guard let self, let selected = self.selectedStyle else { return }
+                        parent.onLink?(selected.range, selected.style.link)
+                    },
+                    onColor: { [weak self, weak view] in
+                        guard let self, let view else { return }
+                        isChoosingColor ? closeColors(in: view) : openColors(in: view)
+                    }
+                )
             } else if !dateCandidates.isEmpty {
                 toolbar.dateSuggestions = .init(
                     options: dateCandidates,
@@ -275,6 +306,76 @@ struct LineTextView: UIViewRepresentable {
             return block.text == text ? block : block.replacingText(with: text)
         }
 
+        /// 選んでいる文字を調べて、変わっていればバーを書式のボタンに替える・戻す（docs/editing.md 2.10）。
+        private func updateSelectedStyle(_ textView: UITextView) {
+            guard parent.onStyle != nil, let view = textView as? LineUITextView else { return }
+            var selected: SelectedStyle?
+            let selection = view.selectedRange
+            if view.isFirstResponder, calendar == nil, view.markedTextRange == nil, selection.length > 0 {
+                let range = view.characterOffset(selection.location) ..< view.characterOffset(NSMaxRange(selection))
+                if !range.isEmpty {
+                    selected = SelectedStyle(range: range, style: block(for: view.textWithDates).commonStyle(in: range))
+                }
+            }
+            guard selected != selectedStyle else { return }
+            selectedStyle = selected
+            if selected == nil, isChoosingColor {
+                closeColors(in: view)
+            } else {
+                if isChoosingColor { showColors(in: view) }
+                attachToolbar(to: view)
+            }
+        }
+
+        /// 選んだ文字全部に付いていれば外し、そうでなければ全部に付ける。
+        func toggleStyle(_ key: WritableKeyPath<TextStyle, Bool>, in view: LineUITextView) {
+            guard let isOn = selectedStyle?.style[keyPath: key] else { return }
+            changeStyle(in: view) { $0[keyPath: key] = !isOn }
+        }
+
+        func setColor(_ color: NotionColor, in view: LineUITextView) {
+            changeStyle(in: view) { $0.color = color }
+        }
+
+        private func changeStyle(in view: LineUITextView, _ change: (inout TextStyle) -> Void) {
+            guard let range = selectedStyle?.range, view.markedTextRange == nil else { return }
+            if hasUnwrittenText { writeText(view) }
+            guard let block = parent.currentBlock?(), block.text == view.textWithDates else { return }
+            let changed = block.restyled(in: range, change)
+            if changed != block { parent.onStyle?(changed) }
+            // 文字は入れ直さないので、選んだ範囲はそのまま残る（続けてほかの書式も付けられる）
+            restyle(view)
+            updateSelectedStyle(view)
+        }
+
+        /// キーボードの場所に、文字の色と背景の色を出す。
+        func openColors(in view: LineUITextView) {
+            guard selectedStyle != nil else { return }
+            isChoosingColor = true
+            showColors(in: view, isNew: true)
+            attachToolbar(to: view)
+            view.reloadInputViews()
+        }
+
+        private func showColors(in view: LineUITextView, isNew: Bool = false) {
+            let bottomInset = view.window?.safeAreaInsets.bottom ?? 0
+            view.setInput(
+                TextColorPicker(current: selectedStyle?.style.color ?? .default, bottomInset: bottomInset) { [weak self, weak view] in
+                    if let view { self?.setColor($0, in: view) }
+                },
+                height: TextColorPicker.height + bottomInset,
+                isNew: isNew
+            )
+        }
+
+        func closeColors(in view: LineUITextView) {
+            guard isChoosingColor else { return }
+            isChoosingColor = false
+            view.inputView = nil
+            attachToolbar(to: view)
+            if view.isFirstResponder { view.reloadInputViews() }
+        }
+
         /// これから打つ文字の見た目を、カーソルの前の文字に合わせる（リンクのすぐ後ろでは、リンクにしない）。
         func updateTypingAttributes(_ view: UITextView) {
             guard view.markedTextRange == nil else { return }
@@ -289,8 +390,9 @@ struct LineTextView: UIViewRepresentable {
         }
 
         /// 打ったあとの装飾を、入力欄の文字を入れ直さずに付け直す（カーソルや取り消しの記録をそのままにする）。
-        private func restyle(_ textView: UITextView) {
-            guard let view = textView as? LineUITextView, let block = parent.currentBlock?(),
+        fileprivate func restyle(_ textView: UITextView) {
+            guard textView.markedTextRange == nil,
+                  let view = textView as? LineUITextView, let block = parent.currentBlock?(),
                   !(block.runs.isEmpty && shownRuns.isEmpty), block.text == view.textWithDates
             else { return }
             let storage = view.textStorage
@@ -305,7 +407,7 @@ struct LineTextView: UIViewRepresentable {
                 let attributes = parent.styledAttributes(run.style)
                 storage.enumerateAttribute(.attachment, in: NSRange(location: location, length: length)) { value, range, _ in
                     var attributes = attributes
-                    if let value { attributes[.attachment] = value }
+                    if let value { attributes[.attachment] = (value as? DateAttachment)?.restyled(attributes) ?? value }
                     storage.setAttributes(attributes, range: range)
                 }
                 location += length
@@ -366,6 +468,8 @@ struct LineTextView: UIViewRepresentable {
             let keepsKeyboard = calendar?.returnsToKeyboard ?? (parent.focusedID != nil || view.isFirstResponder)
             dateQuery = nil
             dateCandidates = []
+            selectedStyle = nil
+            closeColors(in: view)
             calendar = OpenCalendar(
                 offset: view.characterOffset(location), returnsToKeyboard: keepsKeyboard, selection: view.selectedRange
             )
@@ -455,6 +559,7 @@ struct LineTextView: UIViewRepresentable {
             if hasUnwrittenText { writeText(textView) }
             if let view = textView as? LineUITextView { finishCalendar(in: view) }
             updateDateQuery(textView)
+            updateSelectedStyle(textView)
             // ほかの行へ移ったときは、そちらが focusedID を書き換える
             DispatchQueue.main.async { [parent] in
                 guard !textView.isFirstResponder else { return }
@@ -488,25 +593,32 @@ struct LineTextView: UIViewRepresentable {
             guard textView.markedTextRange == nil else {
                 hasUnwrittenText = true
                 updateDateQuery(textView)
+                updateSelectedStyle(textView)
                 return
             }
             writeText(textView)
             updateQuery(textView)
             updateDateQuery(textView)
+            updateSelectedStyle(textView)
         }
 
         private func writeText(_ textView: UITextView) {
             hasUnwrittenText = false
             let newText = DateAttachment.text(of: textView.attributedText).replacingOccurrences(of: "\n", with: " ")
             if parent.text != newText { parent.text = newText }
-            restyle(textView)
+            // 確定の途中に見た目を触らないよう、入力が済む次の回で付け直す
+            DispatchQueue.main.async { [weak self, weak textView] in
+                if let textView { self?.restyle(textView) }
+            }
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard textView.markedTextRange == nil else { return }
-            if !hasUnwrittenText { updateTypingAttributes(textView) }
+            // 変換を始める・確定する途中にも、変換中の印が無いまま呼ばれる。そこで見た目を触ると、打った文字が消えることがある
+            if !hasUnwrittenText, (textView as? LineUITextView)?.textWithDates == parent.text { updateTypingAttributes(textView) }
             updateQuery(textView)
             updateDateQuery(textView)
+            updateSelectedStyle(textView)
             // カレンダーを開いたまま、同じ行のほかの文字を押した
             if let calendar, calendar.returnsToKeyboard, textView.isFirstResponder, textView.selectedRange != calendar.selection {
                 DispatchQueue.main.async { [weak self, weak textView] in
@@ -586,7 +698,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     private lazy var linkTap = UITapGestureRecognizer(target: self, action: #selector(linkTapped))
     /// リンクの長押し：開かずに、押した所へカーソルを入れる
     private lazy var linkPress = UILongPressGestureRecognizer(target: self, action: #selector(linkPressed))
-    private var calendarHost: UIHostingController<AnyView>?
+    private var inputHost: UIHostingController<AnyView>?
     var onBackspaceAtStart: (() -> Void)?
     /// どの行の入力欄か
     var lineID: String?
@@ -756,17 +868,21 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
 
     /// キーボードの代わりにカレンダーを出す。
     func setCalendar(_ calendar: DateCalendarView, isNew: Bool) {
-        if isNew || calendarHost == nil {
-            let host = UIHostingController(rootView: AnyView(calendar))
+        setInput(calendar, height: DateCalendarView.height(showsGrabber: calendar.showsGrabber) + calendar.bottomInset, isNew: isNew)
+    }
+
+    /// キーボードの代わりに出すもの（カレンダー、文字の色）。`isNew` でなければ中身だけ替える。
+    func setInput(_ content: some View, height: CGFloat, isNew: Bool) {
+        if isNew || inputHost == nil {
+            let host = UIHostingController(rootView: AnyView(content))
             host.safeAreaRegions = []
             host.view.backgroundColor = UIColor(Palette.page)
-            let height = DateCalendarView.height(showsGrabber: calendar.showsGrabber) + calendar.bottomInset
             host.view.frame = CGRect(x: 0, y: 0, width: window?.bounds.width ?? 390, height: height)
             host.view.autoresizingMask = .flexibleWidth
-            calendarHost = host
+            inputHost = host
             inputView = host.view
         } else {
-            calendarHost?.rootView = AnyView(calendar)
+            inputHost?.rootView = AnyView(content)
         }
     }
 
@@ -840,6 +956,17 @@ struct KeyboardToolbar: View {
     var dateSuggestions: DateSuggestions?
     /// 日付のカレンダーを開いている間は「続きを書く」だけを出す（2.5）
     var onResumeWriting: (() -> Void)?
+    /// 文字を選んでいる間は、書式のボタンを出す（2.10）
+    var formatting: Formatting?
+
+    struct Formatting {
+        /// 選んでいる文字に共通する装飾
+        var style: TextStyle
+        var isChoosingColor: Bool
+        var onToggle: (WritableKeyPath<TextStyle, Bool>) -> Void
+        var onLink: () -> Void
+        var onColor: () -> Void
+    }
 
     struct DateSuggestions {
         var options: [DateInput.Candidate]
@@ -876,6 +1003,8 @@ struct KeyboardToolbar: View {
         Group {
             if let onResumeWriting {
                 resumeRow(onResumeWriting)
+            } else if let formatting {
+                TextFormatBar(formatting: formatting, onDone: onDone)
             } else if let dateSuggestions {
                 dateList(dateSuggestions)
             } else if let tagSuggestions {

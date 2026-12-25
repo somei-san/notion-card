@@ -54,6 +54,28 @@ final class TextStyleTests: XCTestCase {
         XCTAssertEqual(line.converted(to: .heading2).runs, line.runs)
     }
 
+    func testRestyleChangesOnlySelectedText() {
+        let line = block(("卵を必ず買う", .plain)).restyled(in: 2 ..< 4) { $0.bold = true }
+        XCTAssertEqual(line, block(("卵を", .plain), ("必ず", bold), ("買う", .plain)))
+        XCTAssertEqual(line.commonStyle(in: 2 ..< 4), bold)
+        XCTAssertEqual(line.commonStyle(in: 1 ..< 4), .plain, "一部だけなら付いていない")
+        XCTAssertEqual(line.commonStyle(in: 3 ..< 3), .plain)
+        let red = line.restyled(in: 0 ..< 6) { $0.color = .red }
+        XCTAssertEqual(red.commonStyle(in: 0 ..< 6), TextStyle(color: .red))
+        XCTAssertEqual(red.restyled(in: 0 ..< 6) { $0 = .plain }.runs, [])
+        XCTAssertEqual(line.restyled(in: 4 ..< 99) { $0.bold = true }.commonStyle(in: 2 ..< 6), bold)
+    }
+
+    func testLinkURLFromInput() {
+        XCTAssertEqual(LinkText.url(from: " https://example.com/a "), "https://example.com/a")
+        XCTAssertEqual(LinkText.url(from: "example.com"), "https://example.com")
+        XCTAssertNil(LinkText.url(from: ""))
+        XCTAssertNil(LinkText.url(from: "お店"))
+        XCTAssertNil(LinkText.url(from: "https://"))
+        XCTAssertNil(LinkText.url(from: "javascript://example.com"))
+        XCTAssertNil(LinkText.url(from: "お店 example.com"))
+    }
+
     func testDateInsideLinkIsNotLink() {
         let date = DateMention(start: "2026-12-25")
         let line = block(("お店@へ", link(url))).replacingText(with: "お店\(date.token)へ")

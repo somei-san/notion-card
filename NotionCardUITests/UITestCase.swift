@@ -83,6 +83,21 @@ class UITestCase: XCTestCase {
         }
     }
 
+    /// Notionにある行の、文字ごとの装飾（「太字:朝」「リンク(https://…):朝」のように書く）。装飾の無い文字は入れない。
+    func notionStyles(of pageID: String, lineID: String) -> [String] {
+        let blocks = (notion()["children"] as? [String: [JSON]])?[pageID] ?? []
+        guard let block = blocks.first(where: { $0["id"] as? String == lineID }), let type = block["type"] as? String,
+              let items = (block[type] as? JSON)?["rich_text"] as? [JSON] else { return [] }
+        return items.compactMap { item in
+            let annotations = item["annotations"] as? JSON ?? [:]
+            var styles: [String] = []
+            if annotations["bold"] as? Bool == true { styles.append("太字") }
+            if let color = annotations["color"] as? String, color != "default" { styles.append(color) }
+            if let url = ((item["text"] as? JSON)?["link"] as? JSON)?["url"] as? String { styles.append("リンク(\(url))") }
+            return styles.isEmpty ? nil : styles.joined(separator: " ") + ":" + (item["plain_text"] as? String ?? "")
+        }
+    }
+
     /// Notionでのタグの並び。
     func notionTagOrder() -> [String] {
         let source = (notion()["data_sources"] as? [JSON])?.first { $0["id"] as? String == "notes" }
@@ -217,6 +232,16 @@ class UITestCase: XCTestCase {
         // 行の種類が変わった直後などは、カーソルが入り直すまで少しかかる
         wait(app.descendants(matching: .textView).matching(NSPredicate(format: "hasKeyboardFocus == true")).firstMatch)
         app.typeText(text)
+    }
+
+    /// カーソルのある行の文字を全部選ぶ。書式のボタンが出るまで待つ。
+    func selectAllText() {
+        // 画面のキーボードが出た直後の1回目は、効かないことがある
+        for _ in 0 ..< 3 {
+            app.typeKey("a", modifierFlags: .command)
+            if app.buttons["太字"].waitForExistence(timeout: 3) { return }
+        }
+        XCTFail("書式のボタンが出てこない")
     }
 
     func closeKeyboard() {
