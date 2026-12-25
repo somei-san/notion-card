@@ -61,7 +61,9 @@ final class CoreFlowTests: UITestCase {
             notionLines(of: "shopping").first { $0.id == "milk" }?.checked == true
         }
 
-        backToList()
+        goBack()
+        // 初めてチェックを変えたときだけ、Notionの本文でも移すか聞かれる
+        tap(app.alerts.buttons["移さない"])
         openNote("週末の買い物")
         waitForValue(milk, "完了")
     }

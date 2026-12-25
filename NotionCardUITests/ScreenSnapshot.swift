@@ -64,7 +64,10 @@ extension UITestCase {
     }
 
     private static var baselineDirectory: URL {
-        URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("__Snapshots__", isDirectory: true)
+        // iOSの版で見た目が違うので、版ごとに分ける（iOS18、iOS26）
+        let version = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+        return URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("__Snapshots__/iOS\(version)", isDirectory: true)
     }
 
     /// 時刻や電池の表示。
