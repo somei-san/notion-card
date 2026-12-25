@@ -77,6 +77,7 @@ struct LineTextView: UIViewRepresentable {
 
     func updateUIView(_ view: LineUITextView, context: Context) {
         context.coordinator.parent = self
+        view.lineID = id
         context.coordinator.isDark = context.environment.colorScheme == .dark
         context.coordinator.openURL = context.environment.openURL
         let attributes = textAttributes
@@ -104,9 +105,11 @@ struct LineTextView: UIViewRepresentable {
                 view.selectedRange = NSRange(location: min(offset, length), length: 0)
                 if cursorRequest == request { cursorRequest = nil }
             }
-        } else if (focusedID == id) != view.isFirstResponder, view.window != nil {
+        } else if (focusedID == id) != view.isFirstResponder {
             let coordinator = context.coordinator
+            // 作られたばかりの欄は、まだ画面に載っていない。載ってからカーソルを入れる（Aa で行の種類を変えたとき）
             DispatchQueue.main.async {
+                guard view.window != nil else { return }
                 // 待つ間にほかの行へ移っていることがあるので、今の状態で決め直す（前の状態のままだと、移った先から入力を奪う）
                 let shouldFocus = coordinator.parent.focusedID == coordinator.parent.id
                 if shouldFocus, !view.isFirstResponder {
@@ -455,6 +458,8 @@ struct LineTextView: UIViewRepresentable {
             // ほかの行へ移ったときは、そちらが focusedID を書き換える
             DispatchQueue.main.async { [parent] in
                 guard !textView.isFirstResponder else { return }
+                // 行の種類が変わると、同じ行の入力欄が作り直される。新しい欄で書き続けているなら、キーボードを閉じない
+                if LineUITextView.focused?.lineID == parent.id { return }
                 if parent.focusedID == parent.id { parent.focusedID = nil }
                 parent.onEndEditing?()
             }
@@ -583,6 +588,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     private lazy var linkPress = UILongPressGestureRecognizer(target: self, action: #selector(linkPressed))
     private var calendarHost: UIHostingController<AnyView>?
     var onBackspaceAtStart: (() -> Void)?
+    /// どの行の入力欄か
+    var lineID: String?
+    /// いま書いている入力欄
+    static var focused: LineUITextView? { lastFocused.flatMap { $0.isFirstResponder ? $0 : nil } }
+    private static weak var lastFocused: LineUITextView?
     /// キーボードが出る直前
     var onWillFocus: (() -> Void)?
     let placeholderLabel = UILabel()
@@ -804,7 +814,9 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     @discardableResult
     override func becomeFirstResponder() -> Bool {
         if !isFirstResponder { onWillFocus?() }
-        return super.becomeFirstResponder()
+        let isFocused = super.becomeFirstResponder()
+        if isFocused { Self.lastFocused = self }
+        return isFocused
     }
 
     override func deleteBackward() {

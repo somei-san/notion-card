@@ -1022,6 +1022,10 @@ struct NoteDetailView: View {
             guide = EditGuide(EditGuide.kindOfParent)
             return
         }
+        // 入力欄が作り直されるので、カーソルを今の位置に戻す
+        if let field = LineUITextView.focused, field.lineID == id {
+            cursorRequest = .init(id: id, offset: field.characterOffset(field.selectedRange.location))
+        }
         save(draft.converted(to: kind), to: id)
     }
 
