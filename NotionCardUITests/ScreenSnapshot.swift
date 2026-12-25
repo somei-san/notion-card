@@ -18,9 +18,8 @@ extension UITestCase {
         var current: SnapshotImage?
         // 画面の動きが止まるまで撮り直す。基準の画像と合えば、すぐ終わる
         for _ in 0 ..< 12 {
-            // キーボードは、開いた直後の変換候補やキーの絵が揺れるので比べない。上のバーは比べる
             let keyboard = app.keyboards.firstMatch
-            let hidden = masks + [Self.statusBar] + (keyboard.exists ? [keyboard.frame] : [])
+            let hidden = masks + [Self.statusBar] + (keyboard.exists ? [Self.keyboardArea(keyboard.frame)] : [])
             guard let shot = SnapshotImage(XCUIScreen.main.screenshot().image, masking: hidden) else { continue }
             if let baseline, shot.matches(baseline) { return }
             if baseline == nil, let previous, shot.matches(previous) {
@@ -71,6 +70,13 @@ extension UITestCase {
     /// iOSの版で見た目が違うので、画像は版ごとに分ける（iOS18、iOS26）。
     private static var version: String { "iOS\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)" }
 
+    /// キーボードは、予測の候補やキーの絵が揺れるので比べない。アプリが付けた上のバーは比べる。
+    /// `app.keyboards` の枠には、上の予測の段と、地球やマイクのある下の段が入っていない。
+    private static func keyboardArea(_ frame: CGRect) -> CGRect {
+        // 幅と高さは画面より大きければよい
+        CGRect(x: 0, y: frame.minY - 46, width: 2000, height: 3000)
+    }
+
     /// 時刻や電池の表示。
     private static let statusBar = CGRect(x: 0, y: 0, width: 2000, height: 54)
 }
@@ -80,8 +86,10 @@ struct SnapshotImage {
     private static let scale: CGFloat = 1.5
     /// 色の差がこれ以下なら同じとみなす（0〜255）。
     private static let tolerance = 24
-    /// 違う画素がこれ以下なら同じとみなす（点滅するカーソルくらいの大きさ）。
+    /// 違う画素がこれ以下なら同じとみなす。
     private static let allowedPixels = 60
+    /// 違う画素が全部この大きさの中に収まれば、点滅するカーソルとみなす。
+    private static let cursorSize = (width: 6, height: 45)
 
     let width: Int
     let height: Int
@@ -138,7 +146,17 @@ struct SnapshotImage {
         }
     }
 
-    func matches(_ other: SnapshotImage) -> Bool { changedPixels(from: other).count <= Self.allowedPixels }
+    func matches(_ other: SnapshotImage) -> Bool {
+        let changed = changedPixels(from: other)
+        return changed.count <= Self.allowedPixels || isCursor(changed)
+    }
+
+    private func isCursor(_ changed: [Int]) -> Bool {
+        guard changed.count <= Self.cursorSize.width * Self.cursorSize.height else { return false }
+        let columns = changed.map { $0 % width }, rows = changed.map { $0 / width }
+        guard let left = columns.min(), let right = columns.max(), let top = rows.min(), let bottom = rows.max() else { return true }
+        return right - left < Self.cursorSize.width && bottom - top < Self.cursorSize.height
+    }
 
     func changedRatio(from other: SnapshotImage) -> Double {
         Double(changedPixels(from: other).count) / Double(max(width * height, 1))

@@ -24,6 +24,9 @@ xcrun simctl boot "$udid" 2>/dev/null || true
 xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true >&2
 xcrun simctl spawn "$udid" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true >&2
 
+# 使うキーボードを決めておく。決めないと、回すたびに日本語か英語のどちらかになり、上に付くバーの位置もずれる
+xcrun simctl spawn "$udid" defaults write -g AppleKeyboards -array 'en_US@sw=QWERTY;hw=Automatic' 'emoji@sw=Emoji' >&2
+
 # 画面のテストは、アクセシビリティの仕組みを通して画面を操作する。テストの開始時に起こすと、遅いMacでは時間切れで始まらない
 xcrun simctl spawn "$udid" defaults write com.apple.Accessibility AccessibilityEnabled -bool true >&2
 xcrun simctl spawn "$udid" defaults write com.apple.Accessibility ApplicationAccessibilityEnabled -bool true >&2
