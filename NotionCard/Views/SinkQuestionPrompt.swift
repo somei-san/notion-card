@@ -1,12 +1,17 @@
 import SwiftUI
 
+/// 行を動かすと作り直しになる。そのとき残るものと無くなるもの（docs/editing.md 2.6）。「動かした」などに続けて使う。
+enum MovedLine {
+    static let explanation = "行の文字と日付はそのまま残りますが、日付のリマインドは解除されます。行の右端に出る期限と、コメントは消えます。その行へのリンクは、ページ全体へのリンクになります。元には戻せません。"
+}
+
 /// チェックした項目をNotionの本文でも下へ移してよいか、初めて移すときに聞く内容（docs/editing.md 2.8）。
 struct SinkQuestion: Equatable {
     let pageID: String
     let blockIDs: Set<String>
 
     static let title = "Notionの本文でも下へ移しますか？"
-    static let explanation = "ノートを閉じたときなどに、このアプリでチェックを変えた項目を移します。移した行の期限、リマインド、コメントは消えます。その行へのリンクは、ページ全体へのリンクになります。元には戻せません。"
+    static let explanation = "ノートを閉じたときなどに、このアプリでチェックを変えた項目を移します。\n\n移した" + MovedLine.explanation
 }
 
 /// ノートを閉じたあとに出すので、画面全体の上に重ねる。

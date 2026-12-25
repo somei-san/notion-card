@@ -218,7 +218,7 @@ struct NoteDetailView: View {
             }
             Button("キャンセル", role: .cancel) { cancelMove(move) }
         } message: { _ in
-            Text("動かした行の期限、リマインド、コメントは消えます。その行へのリンクは、ページ全体へのリンクになります。元には戻せません。")
+            Text("動かした" + MovedLine.explanation)
         }
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
