@@ -214,6 +214,42 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertEqual(link(7), "https://example.com/shop", "ほかの文字はそのまま")
     }
 
+    /// コードを付けても選んだままで、書式のボタンが残る。選び直しても出る。
+    func testCodeKeepsSelectionAndFormatButtons() async throws {
+        await focus()
+        await select(NSRange(location: 0, length: 4))
+        try coordinator.toggleStyle(\.code, in: field)
+        await settle()
+        XCTAssertEqual(box.block.commonStyle(in: 0 ..< 4).code, true)
+        XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 4))
+        XCTAssertEqual(field.toolbarHost.rootView.formatting?.style.code, true)
+
+        field.selectedRange = NSRange(location: 4, length: 0)
+        await settle()
+        await select(NSRange(location: 1, length: 2))
+        XCTAssertEqual(field.toolbarHost.rootView.formatting?.style.code, true)
+    }
+
+    /// 日本語のフォントには斜体が無いので、傾けて描く。
+    func testItalicSlantsJapanese() async throws {
+        await focus()
+        await select(NSRange(location: 0, length: 4))
+        try coordinator.toggleStyle(\.italic, in: field)
+        await settle()
+        func slant(_ location: Int) -> CGFloat {
+            guard let font = field.textStorage.attribute(.font, at: location, effectiveRange: nil) as? UIFont else { return 0 }
+            return CTFontGetMatrix(font as CTFont).c
+        }
+        XCTAssertGreaterThan(slant(0), 0.1)
+        XCTAssertGreaterThan(slant(2), 0.1, "太字でも傾く")
+        XCTAssertTrue(isBold(2))
+        XCTAssertEqual(slant(4), 0)
+
+        try coordinator.toggleStyle(\.italic, in: field)
+        await settle()
+        XCTAssertEqual(slant(0), 0)
+    }
+
     func testColorsReplaceKeyboardUntilSelectionEnds() async throws {
         await focus()
         await select(NSRange(location: 0, length: 2))
