@@ -60,6 +60,8 @@ struct NoteDetailView: View {
 
     /// 書けない所を押したときの案内（docs/editing.md 2.9）
     @State private var guide: EditGuide?
+    /// リマインドが消えることを知らせた行。同じ行では、ノートを開いている間に1回だけ知らせる（docs/editing.md 2.5）
+    @State private var remindedIDs: Set<String> = []
 
     private static let titleID = "title"
 
@@ -129,15 +131,6 @@ struct NoteDetailView: View {
             .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
-        .overlay(alignment: .bottom) {
-            if let guide {
-                EditGuideBar(guide: guide, pageURL: current.url) { self.guide = nil }
-                    .transition(.opacity)
-            }
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: guide)
-        // 下に出す案内もキーボードの上に来るように、案内より外側に付ける
-        .modifier(KeyboardInset())
         .overlay {
             // カレンダーの外を押すか、下へスワイプで閉じる。押した先のチェックや行には触らない
             if isCalendarOnly {
@@ -151,6 +144,17 @@ struct NoteDetailView: View {
                     .accessibilityAction { focusedID = nil }
             }
         }
+        // 書いている行に重ならないよう、本文の見える範囲を帯の分だけ狭める。
+        // カレンダーだけを開いているときも帯の「Notionで開く」を押せるよう、上の覆いの外に置く
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let guide {
+                EditGuideBar(guide: guide, pageURL: current.url) { self.guide = nil }
+                    .transition(.opacity)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: guide)
+        // 下に出す案内もキーボードの上に来るように、案内より外側に付ける
+        .modifier(KeyboardInset())
         // キーボードの後ろまで塗る（角の丸いキーボードの隅に黒い下地が見えないように）
         .background { Palette.page.ignoresSafeArea() }
         .foregroundStyle(Palette.text)
@@ -186,6 +190,10 @@ struct NoteDetailView: View {
             }
         }
         .onChange(of: focusedID) { old, new in
+            if let new, !remindedIDs.contains(new), let line = lines.line(new), EditGuide.warnsAboutReminder(line) {
+                remindedIDs.insert(new)
+                guide = EditGuide(EditGuide.reminder)
+            }
             if new != nil, old == nil {
                 chain.enqueue { [model, pageID = pageID] in await model.beginEditing(pageID: pageID) }
             } else if new == nil, old != nil {
