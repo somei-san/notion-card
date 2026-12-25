@@ -9,15 +9,10 @@ struct KeyboardInset: ViewModifier {
     /// 画面の下端から、キーボードとその上のバーの上端までの高さ。どちらも無ければ0
     @State private var height: CGFloat = 0
     @State private var homeBar: CGFloat = 0
-    /// 下で外したあとも、SwiftUIが中身に付けてくる余白。ふだんはホームバーの分だけ
-    @State private var leftover: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
-            .safeAreaPadding(.bottom, max(0, max(height, homeBar) - leftover))
-            // iOS 18 では、バーの高さが変わったあとにキーボードの余白が数ptだけ外れずに残る。
-            // 残った分を測って差し引き、合計がいつも実際の高さになるようにする
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { leftover = $0 }
+            .safeAreaPadding(.bottom, max(0, height - homeBar))
             .ignoresSafeArea(.keyboard, edges: .bottom)
             .background {
                 KeyboardHeightReader { height, homeBar in
@@ -37,6 +32,14 @@ private struct KeyboardHeightReader: UIViewRepresentable {
     func updateUIView(_ view: KeyboardHeightView, context: Context) { view.onChange = onChange }
 }
 
+/// 中身の型を問わずに `UIHostingController` を扱うため
+@MainActor
+private protocol KeyboardAvoidingHost: AnyObject {
+    var safeAreaRegions: SafeAreaRegions { get set }
+}
+
+extension UIHostingController: KeyboardAvoidingHost {}
+
 final class KeyboardHeightView: UIView {
     var onChange: ((_ height: CGFloat, _ homeBar: CGFloat) -> Void)?
     /// keyboardLayoutGuide の高さを測るためのビュー。上端を付けてあるので、キーボードが動くたびに layoutSubviews が呼ばれる
@@ -50,6 +53,13 @@ final class KeyboardHeightView: UIView {
     /// 動いている間、毎フレーム測り直す
     private var link: CADisplayLink?
     private var steadyFrames = 0
+
+    private struct WeakHost {
+        weak var host: KeyboardAvoidingHost?
+    }
+
+    /// 自動の余白を止めた入れ物
+    private var changedHosts: [WeakHost] = []
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -85,10 +95,32 @@ final class KeyboardHeightView: UIView {
         super.didMoveToWindow()
         // 画面から外れている間はキーボードの高さを測れないので、戻ったときに測り直す
         if window != nil {
+            turnOffAutomaticInset()
             report()
         } else {
+            restoreAutomaticInset()
             stopFollowing()
         }
+    }
+
+    /// この画面を載せているSwiftUIの入れ物に、キーボードの余白を足させない。
+    /// iOS 18 では、バーの高さが変わったあと `ignoresSafeArea(.keyboard)` だけでは数ptが外れずに残る。
+    private func turnOffAutomaticInset() {
+        restoreAutomaticInset()
+        var responder: UIResponder? = self
+        while let current = responder {
+            if let host = current as? KeyboardAvoidingHost, host.safeAreaRegions.contains(.keyboard) {
+                host.safeAreaRegions.remove(.keyboard)
+                changedHosts.append(WeakHost(host: host))
+            }
+            responder = current.next
+        }
+    }
+
+    /// ほかの画面（検索やタグの画面）では自動の余白を使うので、外れるときに元へ戻す
+    private func restoreAutomaticInset() {
+        for changed in changedHosts { changed.host?.safeAreaRegions.insert(.keyboard) }
+        changedHosts = []
     }
 
     @objc private func barDidLayout(_ notification: Notification) {
