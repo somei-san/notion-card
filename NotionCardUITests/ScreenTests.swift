@@ -125,6 +125,21 @@ final class ScreenTests: UITestCase {
         assertScreen("format-link", masking: [editedAt()])
     }
 
+    /// 付けた装飾の見た目：コード（行の先頭と途中）と、日本語の斜体
+    func testDecoratedText() {
+        launch()
+        openNote("旅行の計画")
+        for (text, button) in [("npm install", "コード"), ("予約のメモ", "コード"), ("海辺の宿 inn", "斜体")] {
+            startNewLine()
+            type(text)
+            wait(textLine(text))
+            selectAllText()
+            tap(app.buttons[button])
+            closeKeyboard()
+        }
+        assertScreen("decorated", masking: [editedAt()])
+    }
+
     func testTagPicker() {
         launch()
         openNote("基本のカレー")

@@ -163,7 +163,7 @@ final class DecoratedLineTests: XCTestCase {
 
     /// 書き始めて、書式のボタンが使えるようになるまで待つ（遅いMacでは、ウィンドウを出した直後はまだ書き始められないことがある）。
     private func focus() async {
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(30)
         while !field.isFirstResponder, ContinuousClock.now < deadline {
             field.becomeFirstResponder()
             await settle()
@@ -173,7 +173,7 @@ final class DecoratedLineTests: XCTestCase {
 
     private func select(_ range: NSRange) async {
         field.selectedRange = range
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(30)
         while (field.delegate as? LineTextView.Coordinator)?.selectedStyle == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
@@ -195,6 +195,18 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertNil(field.toolbarHost.rootView.formatting)
     }
 
+    /// 入力がいったん途切れて戻っても、文字を選んだままなら書式のボタンを出す。
+    func testFormatButtonsReturnWithFocus() async throws {
+        await focus()
+        await select(NSRange(location: 0, length: 2))
+        field.resignFirstResponder()
+        XCTAssertNil(field.toolbarHost.rootView.formatting)
+        field.becomeFirstResponder()
+        await settle()
+        try XCTSkipIf(field.selectedRange.length == 0, "このiOSでは、途切れると選択も消える")
+        XCTAssertNotNil(field.toolbarHost.rootView.formatting)
+    }
+
     func testFormatButtonKeepsSelectionAndToggles() async throws {
         await focus()
         await select(NSRange(location: 0, length: 4))
@@ -212,6 +224,101 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertFalse(isBold(2))
         XCTAssertEqual(box.block.text, "卵を必ず買う お店")
         XCTAssertEqual(link(7), "https://example.com/shop", "ほかの文字はそのまま")
+    }
+
+    /// コードを付けても選んだままで、書式のボタンが残る。選び直しても出る。
+    func testCodeKeepsSelectionAndFormatButtons() async throws {
+        await focus()
+        await select(NSRange(location: 0, length: 4))
+        try coordinator.toggleStyle(\.code, in: field)
+        await settle()
+        XCTAssertEqual(box.block.commonStyle(in: 0 ..< 4).code, true)
+        XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 4))
+        XCTAssertEqual(field.toolbarHost.rootView.formatting?.style.code, true)
+        // 文字の後ろに、角丸の囲みを1つ描く
+        XCTAssertEqual(field.codeBoxes.count, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(field.codeBoxes.first).frame.height, 12)
+
+        field.selectedRange = NSRange(location: 4, length: 0)
+        await settle()
+        await select(NSRange(location: 1, length: 2))
+        XCTAssertEqual(field.toolbarHost.rootView.formatting?.style.code, true)
+    }
+
+    /// 囲みは、行のどこにあっても、隣が日本語でも英数字でも、文字の左右に同じくらいの余白を付ける。
+    func testCodeBoxSurroundsText() async throws {
+        await focus()
+        for (before, code, after) in [
+            ("", "予約", "を見る"), ("まず", "予約", "を見る"), ("まず", "予約", ""),
+            ("5", "予約", "の奥"), ("use", "予約", "now"), ("まず", "npm", "を打つ"), ("use", "npm", "now"),
+        ] {
+            let name = "\(before)[\(code)]\(after)"
+            box.block = box.block.replacingText(with: "")
+            box.block = box.block.replacingText(with: before + code + after)
+            await settle()
+            let range = NSRange(location: before.utf16.count, length: code.utf16.count)
+            await select(range)
+            try coordinator.toggleStyle(\.code, in: field)
+            await settle()
+            field.selectedRange = NSRange(location: 0, length: 0)
+            await settle()
+            field.layoutIfNeeded()
+
+            XCTAssertEqual(field.codeBoxes.count, 1, name)
+            let frame = try XCTUnwrap(field.codeBoxes.first, name).frame
+            let text = try XCTUnwrap(redInk(), "赤い文字が見つからない \(name)")
+            // 文字そのものの左右にも、1pt前後の空きがある
+            let (left, right) = (text.lowerBound - frame.minX, frame.maxX - text.upperBound)
+            XCTAssertTrue((3 ... 5.5).contains(left), "左の余白 \(left) \(name)")
+            XCTAssertTrue((3 ... 5.5).contains(right), "右の余白 \(right) \(name)")
+        }
+    }
+
+    /// 画面に描かれた赤い文字の、左端と右端。
+    private func redInk() -> ClosedRange<CGFloat>? {
+        let scale: CGFloat = 3
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        let bounds = field.bounds
+        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+            field.drawHierarchy(in: bounds, afterScreenUpdates: true)
+        }
+        guard let cgImage = image.cgImage else { return nil }
+        let (width, height) = (cgImage.width, cgImage.height)
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        guard let context = CGContext(
+            data: &pixels, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let columns = (0 ..< width).filter { x in
+            (0 ..< height).contains { y in
+                let i = (y * width + x) * 4
+                return Int(pixels[i]) > Int(pixels[i + 1]) + 60 && Int(pixels[i]) > Int(pixels[i + 2]) + 60
+            }
+        }
+        guard let first = columns.first, let last = columns.last else { return nil }
+        return CGFloat(first) / scale ... CGFloat(last + 1) / scale
+    }
+
+    /// 日本語のフォントには斜体が無いので、傾けて描く。
+    func testItalicSlantsJapanese() async throws {
+        await focus()
+        await select(NSRange(location: 0, length: 4))
+        try coordinator.toggleStyle(\.italic, in: field)
+        await settle()
+        func slant(_ location: Int) -> CGFloat {
+            guard let font = field.textStorage.attribute(.font, at: location, effectiveRange: nil) as? UIFont else { return 0 }
+            return CTFontGetMatrix(font as CTFont).c
+        }
+        XCTAssertGreaterThan(slant(0), 0.1)
+        XCTAssertGreaterThan(slant(2), 0.1, "太字でも傾く")
+        XCTAssertTrue(isBold(2))
+        XCTAssertEqual(slant(4), 0)
+
+        try coordinator.toggleStyle(\.italic, in: field)
+        await settle()
+        XCTAssertEqual(slant(0), 0)
     }
 
     func testColorsReplaceKeyboardUntilSelectionEnds() async throws {

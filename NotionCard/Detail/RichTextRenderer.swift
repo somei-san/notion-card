@@ -19,11 +19,13 @@ enum RichTextRenderer {
             var font = Font.system(size: baseSize)
             if a.code {
                 font = .system(size: baseSize * 0.88, design: .monospaced)
-                piece.backgroundColor = Palette.codeBackground
+                // 読むだけの行では角丸にできないので、四角く塗る
+                piece.backgroundColor = Palette.inlineCodeBackground
+                piece.foregroundColor = Palette.inlineCodeText
             }
             if a.bold || bold { font = font.bold() }
-            if a.italic { font = font.italic() }
             piece.font = font
+            if a.italic { piece = slanted(text.plainText, code: a.code, bold: a.bold || bold, baseSize: baseSize, in: piece) }
             if a.strikethrough { piece.strikethroughStyle = .single }
             if a.underline { piece.underlineStyle = .single }
             if let color = textColor(a.color) { piece.foregroundColor = color }
@@ -33,6 +35,22 @@ enum RichTextRenderer {
                 piece.underlineStyle = .single
             }
             result += piece
+        }
+        return result
+    }
+
+    /// 斜体。日本語などは、文字ごとに傾けたフォントを付ける。
+    private static func slanted(_ text: String, code: Bool, bold: Bool, baseSize: CGFloat, in piece: AttributedString) -> AttributedString {
+        let weight: UIFont.Weight = bold ? .bold : .regular
+        let font = code
+            ? UIFont.monospacedSystemFont(ofSize: baseSize * 0.88, weight: weight)
+            : UIFont.systemFont(ofSize: baseSize, weight: weight)
+        var result = AttributedString()
+        for part in SlantedFont.pieces(text, font: font) {
+            var slanted = AttributedString(part.text)
+            slanted.mergeAttributes(piece.runs.first?.attributes ?? AttributeContainer())
+            slanted.font = Font(part.font as CTFont)
+            result += slanted
         }
         return result
     }

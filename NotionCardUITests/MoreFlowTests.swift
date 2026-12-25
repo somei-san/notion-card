@@ -92,6 +92,27 @@ final class MoreFlowTests: UITestCase {
         }
     }
 
+    /// コードを付けても、付けた文字を選び直しても、書式のボタンが出ている
+    func testFormatCode() {
+        launch()
+        openNote("旅行の計画")
+        startNewLine()
+        type("宿の候補")
+        wait(textLine("宿の候補"))
+        selectAllText()
+        tap(app.buttons["コード"])
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        XCTAssertTrue(app.buttons["コード"].exists, "コードを付けたら、書式のボタンが消えた")
+        XCTAssertTrue(app.buttons["コード"].isSelected)
+
+        closeKeyboard()
+        let line = textLine("宿の候補")
+        line.tap()
+        waitForKeyboard()
+        line.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 25, dy: 10)).doubleTap()
+        XCTAssertTrue(app.buttons["コード"].waitForExistence(timeout: 5), "2回タップで選んでも、書式のボタンが出ない")
+    }
+
     /// `#` でタグを付ける → タグの画面で外す
     func testTags() {
         launch()
