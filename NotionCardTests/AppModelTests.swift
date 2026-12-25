@@ -272,6 +272,37 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.unsentPageIDs.isEmpty)
     }
 
+    func testCheckedLineMovesInNotionOnlyWhenEnabled() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let toDos = [Samples.toDo(id: "t1", text: "卵", checked: false), Samples.toDo(id: "t2", text: "牛乳", checked: false)]
+        transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(toDos.joined(separator: ","))],"next_cursor":null,"has_more":false}"#)
+        transport.stub("GET", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: false))
+        transport.stub("PATCH", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+        await model.toggleToDo(pageID: "p1", blockID: "t1", checked: true)
+        await model.sendAllNow()
+
+        await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
+        let before = await model.blocks(pageID: "p1").map(\.block.id)
+        XCTAssertEqual(before, ["t1", "t2"], "はじめはオフなので、行を作り直さない")
+
+        try model.setSinksCheckedInNotion(true)
+        transport.stub("GET", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
+        transport.stub("GET", "/v1/blocks/t2", json: Samples.toDo(id: "t2", text: "牛乳", checked: false))
+        transport.stub("PATCH", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.toDo(id: "n1", text: "卵", checked: true))],"next_cursor":null,"has_more":false}"#)
+        transport.stub("DELETE", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
+        await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
+        await model.sendAllNow()
+
+        let after = await model.blocks(pageID: "p1").map(\.block.plainText)
+        XCTAssertEqual(after, ["牛乳", "卵"])
+        XCTAssertTrue(transport.requests.contains { $0.httpMethod == "PATCH" && $0.url?.path == "/v1/blocks/p1/children" })
+        XCTAssertTrue(transport.requests.contains { $0.httpMethod == "DELETE" && $0.url?.path == "/v1/blocks/t1" }, "足してから元を消す")
+    }
+
     func testKeptTextIsAppendedAsNewParagraphs() async throws {
         try tokenStore.save("ntn_abc")
         stubNotesDatabase()

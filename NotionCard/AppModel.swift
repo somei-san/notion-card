@@ -706,6 +706,13 @@ final class AppModel {
         while let task = editSendTask { await task.value }
     }
 
+    /// 送信待ちのチェックと編集をすべて送り、終わるまで待つ。
+    func sendAllNow() async {
+        sendPendingChecks()
+        await sendTask?.value
+        await sendPendingEditsNow()
+    }
+
     /// すぐ送る。送っている途中なら、終わったあとでもう一度送る（通信の途中では止めない）。
     private func flushPendingEdits() {
         guard editSendTask == nil else {
