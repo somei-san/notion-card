@@ -76,7 +76,7 @@ struct TagListSheet: View {
             }
         }
         .scrollContentBackground(.hidden)
-        .environment(\.editMode, .constant(.active))
+        .modifier(ProbeEditMode())
     }
 
     private var chips: some View {
@@ -125,5 +125,17 @@ struct TagListSheet: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(label)、\(count)件")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+    }
+}
+
+/// 試すためだけのもの
+private struct ProbeEditMode: ViewModifier {
+    @State private var mode = EditMode.active
+    func body(content: Content) -> some View {
+        switch ProcessInfo.processInfo.environment["PROBE_MODE"] {
+        case "binding": content.environment(\.editMode, $mode)
+        case "none": content
+        default: content.environment(\.editMode, .constant(.active))
+        }
     }
 }

@@ -21,7 +21,7 @@ enum UITestMode {
     static func makeModel() -> AppModel? {
         guard isEnabled, let path = environment["UITEST_DIRECTORY"] else { return nil }
         // 画面が動き終わるのを待つ時間を減らす
-        UIView.setAnimationsEnabled(false)
+        if environment["PROBE_ANIMATE"] == nil { UIView.setAnimationsEnabled(false) }
         let directory = URL(fileURLWithPath: path, isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
 

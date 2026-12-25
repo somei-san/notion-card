@@ -52,7 +52,14 @@ class UITestCase: XCTestCase {
             // システムのログを写さない。写すと、読むのが遅れたときにアプリが待たされる
             "OS_ACTIVITY_DT_MODE": "NO",
         ]
+        app.launchEnvironment.merge(extraEnvironment) { $1 }
         app.launch()
+    }
+    var extraEnvironment: [String: String] { [:] }
+    func notionTagOrder() -> [String] {
+        let source = (notion()["data_sources"] as? [JSON])?.first { $0["id"] as? String == "notes" }
+        let tag = (source?["properties"] as? JSON)?["タグ"] as? JSON
+        return ((tag?["multi_select"] as? JSON)?["options"] as? [JSON] ?? []).compactMap { $0["name"] as? String }
     }
 
     // MARK: - 偽のNotion
