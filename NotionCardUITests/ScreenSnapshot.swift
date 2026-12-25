@@ -73,8 +73,8 @@ extension UITestCase {
     /// キーボードは、予測の候補やキーの絵が揺れるので比べない。アプリが付けた上のバーは比べる。
     /// `app.keyboards` の枠には、上の予測の段と、地球やマイクのある下の段が入っていない。
     private static func keyboardArea(_ frame: CGRect) -> CGRect {
-        let top = frame.minY - 46
-        return CGRect(x: 0, y: top, width: 2000, height: XCUIScreen.main.screenshot().image.size.height - top)
+        // 幅と高さは画面より大きければよい
+        CGRect(x: 0, y: frame.minY - 46, width: 2000, height: 3000)
     }
 
     /// 時刻や電池の表示。
