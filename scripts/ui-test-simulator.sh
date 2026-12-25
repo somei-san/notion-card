@@ -24,4 +24,8 @@ xcrun simctl bootstatus "$udid" -b >/dev/null
 xcrun simctl spawn "$udid" defaults write com.apple.keyboard.preferences DidShowContinuousPathIntroduction -bool true >&2
 xcrun simctl spawn "$udid" defaults write com.apple.Preferences DidShowContinuousPathIntroduction -bool true >&2
 
+# 画面のテストは、アクセシビリティの仕組みを通して画面を操作する。テストの開始時に起こすと、遅いMacでは時間切れで始まらない
+xcrun simctl spawn "$udid" defaults write com.apple.Accessibility AccessibilityEnabled -bool true >&2
+xcrun simctl spawn "$udid" defaults write com.apple.Accessibility ApplicationAccessibilityEnabled -bool true >&2
+
 echo "$udid"

@@ -130,12 +130,20 @@ jobs:
             && '-only-testing:NotionCardUITests'
             || '-only-testing:NotionCardUITests/CoreFlowTests -only-testing:NotionCardUITests/ScreenTests' }}
         run: |
-          xcodebuild test-without-building \
-            -xctestrun build/Build/Products/*.xctestrun \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            $ONLY \
-            -retry-tests-on-failure -test-iterations 2 \
-            > "$RUNNER_TEMP/ui.log" 2>&1
+          run_tests() {
+            xcodebuild test-without-building \
+              -xctestrun build/Build/Products/*.xctestrun \
+              -destination "id=${{ steps.sim.outputs.udid }}" \
+              $ONLY \
+              -retry-tests-on-failure -test-iterations 2 \
+              > "$RUNNER_TEMP/ui.log" 2>&1
+          }
+          run_tests && exit 0
+          # シミュレーターの用意が間に合わず、テストが1つも始まらなかったときだけ、もう1回始める。テストが落ちたときはやり直さない
+          grep -q 'failed to initialize for UI testing' "$RUNNER_TEMP/ui.log" || exit 1
+          ! grep -q "^Test Case .* started" "$RUNNER_TEMP/ui.log" || exit 1
+          echo '::warning::画面のテストが始まらなかったので、もう1回始めます'
+          run_tests
       - name: 結果のまとめ
         if: ${{ !cancelled() }}
         run: |
