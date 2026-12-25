@@ -85,11 +85,11 @@ struct AppSettingsView: View {
         }
         .navigationTitle("アプリの設定")
         .navigationBarTitleDisplayMode(.inline)
-        .alert("Notionの本文でも下へ移しますか？", isPresented: $isConfirmingSink) {
+        .alert(SinkQuestion.title, isPresented: $isConfirmingSink) {
             Button("オンにする") { try? model.setSinksCheckedInNotion(true) }
             Button("キャンセル", role: .cancel) {}
         } message: {
-            Text("ノートを閉じたときに、このアプリでチェックを変えた項目を移します。移した行の期限、リマインド、コメントは消えます。その行へのリンクは、ページ全体へのリンクになります。元には戻せません。")
+            Text(SinkQuestion.explanation)
         }
         .confirmationDialog(
             "Notionとの接続を解除しますか？",

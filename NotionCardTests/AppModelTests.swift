@@ -272,6 +272,64 @@ final class AppModelTests: XCTestCase {
         XCTAssertTrue(model.unsentPageIDs.isEmpty)
     }
 
+    func testCheckedLineMovesInNotionAfterAsking() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let toDos = [Samples.toDo(id: "t1", text: "卵", checked: false), Samples.toDo(id: "t2", text: "牛乳", checked: false)]
+        transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(toDos.joined(separator: ","))],"next_cursor":null,"has_more":false}"#)
+        transport.stub("GET", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: false))
+        transport.stub("PATCH", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+        await model.toggleToDo(pageID: "p1", blockID: "t1", checked: true)
+        await model.sendAllNow()
+
+        await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
+        let before = await model.blocks(pageID: "p1").map(\.block.id)
+        XCTAssertEqual(before, ["t1", "t2"], "聞くまでは、行を作り直さない")
+        let question = try XCTUnwrap(model.sinkQuestion, "初めて移すときに聞く")
+
+        transport.stub("GET", "/v1/pages/p1", json: Samples.page(id: "p1", title: "カレー"))
+        transport.stub("GET", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
+        transport.stub("GET", "/v1/blocks/t2", json: Samples.toDo(id: "t2", text: "牛乳", checked: false))
+        transport.stub("PATCH", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.toDo(id: "n1", text: "卵", checked: true))],"next_cursor":null,"has_more":false}"#)
+        transport.stub("DELETE", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
+        await model.answerSinkQuestion(question, moves: true)
+        await model.sendAllNow()
+
+        XCTAssertNil(model.sinkQuestion)
+        XCTAssertTrue(settingsStore.settings.sinksCheckedInNotion, "次からは聞かずに移す")
+        let after = await model.blocks(pageID: "p1").map(\.block.plainText)
+        XCTAssertEqual(after, ["牛乳", "卵"])
+        XCTAssertTrue(transport.requests.contains { $0.httpMethod == "PATCH" && $0.url?.path == "/v1/blocks/p1/children" })
+        XCTAssertTrue(transport.requests.contains { $0.httpMethod == "DELETE" && $0.url?.path == "/v1/blocks/t1" }, "足してから元を消す")
+    }
+
+    func testDecliningToSinkIsAskedOnlyOnce() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let toDos = [Samples.toDo(id: "t1", text: "卵", checked: true), Samples.toDo(id: "t2", text: "牛乳", checked: false)]
+        transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(toDos.joined(separator: ","))],"next_cursor":null,"has_more":false}"#)
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
+        let question = try XCTUnwrap(model.sinkQuestion)
+        await model.answerSinkQuestion(question, moves: false)
+        await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
+
+        XCTAssertNil(model.sinkQuestion, "「移さない」なら、もう聞かない")
+        let ids = await model.blocks(pageID: "p1").map(\.block.id)
+        XCTAssertEqual(ids, ["t1", "t2"])
+
+        try model.setSinksCheckedInNotion(true)
+        await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
+        let moved = await model.blocks(pageID: "p1").map(\.block.id)
+        XCTAssertEqual(moved, ["t2", "t1"], "「移さない」のあとでも、設定からオンにできる")
+    }
+
     func testKeptTextIsAppendedAsNewParagraphs() async throws {
         try tokenStore.save("ntn_abc")
         stubNotesDatabase()

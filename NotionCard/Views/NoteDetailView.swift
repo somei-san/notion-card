@@ -220,7 +220,7 @@ struct NoteDetailView: View {
             }
             Button("キャンセル", role: .cancel) { cancelMove(move) }
         } message: { _ in
-            Text("動かした行の期限、リマインド、コメントは消えます。その行へのリンクは、ページ全体へのリンクになります。元には戻せません。")
+            Text("動かした" + MovedLine.explanation)
         }
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
@@ -230,9 +230,9 @@ struct NoteDetailView: View {
                 }
             )
         }
-        // 閉じずに離れて、そのまま終わることもあるので、端末の送信待ちにだけ積んでおく（送るのは戻ってきたとき）
+        // 閉じずにNotionへ切り替えて確かめることがあるので、離れたときにも移して、すぐ送る
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { groupToggled() }
+            if phase == .background { groupToggledInBackground() }
         }
         .onDisappear {
             chain.enqueue { [model] in await model.endEditing() }
@@ -1059,6 +1059,39 @@ struct NoteDetailView: View {
         toggledIDs = []
         guard isChecklist, !ids.isEmpty else { return }
         chain.enqueue { [model, pageID = pageID] in await model.groupToggled(pageID: pageID, blockIDs: ids) }
+    }
+
+    /// アプリを離れたとき。送り終わるまで、少しだけ止めないでもらう。時間が足りなければ、残りは戻ってきたときに送る。
+    /// 移してよいかをまだ聞いていないときは、ここでは何もせず、ノートを閉じたときに聞く。
+    private func groupToggledInBackground() {
+        guard model.settings.groupCheckedToDos, model.settings.sinksCheckedInNotion, !toggledIDs.isEmpty else { return }
+        let time = BackgroundTime(name: "groupToggled")
+        groupToggled()
+        chain.enqueue { [model] in
+            // 画面の書き込みを待たせないよう、送るのは列の外で待つ
+            Task {
+                await model.sendAllNow()
+                time.end()
+            }
+        }
+    }
+}
+
+/// アプリを離れたあとも、少しの間（数十秒）続けて動かしてもらう。
+@MainActor
+private final class BackgroundTime {
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(name: String) {
+        id = UIApplication.shared.beginBackgroundTask(withName: name) { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        UIApplication.shared.endBackgroundTask(id)
+        id = .invalid
     }
 }
 
