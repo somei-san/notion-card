@@ -9,13 +9,16 @@ struct KeyboardInset: ViewModifier {
     /// 画面の下端から、キーボードとその上のバーの上端までの高さ。どちらも無ければ0
     @State private var height: CGFloat = 0
     @State private var homeBar: CGFloat = 0
+    /// 下で外したあとも、SwiftUIが中身に付けてくる余白。ふだんはホームバーの分だけ
+    @State private var leftover: CGFloat = 0
 
     func body(content: Content) -> some View {
         content
-            .safeAreaPadding(.bottom, max(height, homeBar))
-            // .keyboard だけを外すと、iOS 18 ではバーの高さが変わったあとの古い余白が残る。
-            // ホームバーの分も含めて全部外し、上で足し直す
-            .ignoresSafeArea(.all, edges: .bottom)
+            .safeAreaPadding(.bottom, max(0, max(height, homeBar) - leftover))
+            // iOS 18 では、バーの高さが変わったあとにキーボードの余白が数ptだけ外れずに残る。
+            // 残った分を測って差し引き、合計がいつも実際の高さになるようにする
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { leftover = $0 }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .background {
                 KeyboardHeightReader { height, homeBar in
                     self.height = height
