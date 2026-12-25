@@ -55,6 +55,43 @@ final class MoreFlowTests: UITestCase {
         XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
     }
 
+    /// 文字を選んで、太字・色・リンクを付ける → Notionに届く → 続けて書ける
+    func testFormatText() {
+        launch()
+        openNote("旅行の計画")
+        startNewLine()
+        type("宿の候補")
+        wait(textLine("宿の候補"))
+        waitForNotion("足した行") { notionLines(of: "trip").last?.text == "宿の候補" }
+        let line = notionLines(of: "trip").last?.id ?? ""
+
+        selectAllText()
+        tap(app.buttons["太字"])
+        tap(app.buttons["文字の色"])
+        tap(app.buttons["文字の色 赤"])
+        waitForNotion("太字と赤") { notionStyles(of: "trip", lineID: line) == ["太字 red:宿の候補"] }
+
+        tap(app.buttons["太字"])
+        tap(app.buttons["文字の色 既定"])
+        // 色のボタンをもう一度押すと、キーボードに戻る
+        tap(app.buttons["文字の色"])
+        waitForKeyboard()
+        waitForNotion("外した装飾") { notionStyles(of: "trip", lineID: line).isEmpty }
+
+        tap(app.buttons["リンク"])
+        let url = app.alerts.textFields.firstMatch
+        wait(url)
+        url.typeText("example.com/inn")
+        tap(app.alerts.buttons["付ける"])
+        waitForNotion("リンク") { notionStyles(of: "trip", lineID: line) == ["リンク(https://example.com/inn):宿の候補"] }
+        // 窓が閉じたら、リンクの後ろから書き続けられる（続きはリンクにならない）
+        type("あり")
+        waitForNotion("続き") {
+            notionLines(of: "trip").last?.text == "宿の候補あり"
+                && notionStyles(of: "trip", lineID: line) == ["リンク(https://example.com/inn):宿の候補"]
+        }
+    }
+
     /// `#` でタグを付ける → タグの画面で外す
     func testTags() {
         launch()
