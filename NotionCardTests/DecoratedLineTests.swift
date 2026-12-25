@@ -235,7 +235,7 @@ final class DecoratedLineTests: XCTestCase {
 
     /// 囲みは、行の先頭・途中・最後のどこでも、文字の左右に同じくらいの余白を付ける。
     func testCodeBoxSurroundsText() async throws {
-        box.block = box.block.replacingText(with: "卵を必ず買う")
+        box.block = box.block.replacingText(with: "卵を必ず買物")
         await settle()
         await focus()
         for range in [NSRange(location: 0, length: 2), NSRange(location: 2, length: 2), NSRange(location: 4, length: 2)] {
@@ -249,7 +249,7 @@ final class DecoratedLineTests: XCTestCase {
             XCTAssertEqual(field.codeBoxes.count, 1)
             let box = try XCTUnwrap(field.codeBoxes.first).frame
             let text = try XCTUnwrap(redInk(), "赤い文字が見つからない")
-            // 文字そのものの左右にも、1pt前後の空きがある
+            // 文字そのものの左右にも、1〜2ptの空きがある（「う」のように細い字は空きが広いので使わない）
             XCTAssertTrue((2 ... 6).contains(text.lowerBound - box.minX), "左の余白 \(text.lowerBound - box.minX) \(range)")
             XCTAssertTrue((2 ... 6).contains(box.maxX - text.upperBound), "右の余白 \(box.maxX - text.upperBound) \(range)")
 
