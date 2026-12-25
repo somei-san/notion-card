@@ -1,6 +1,6 @@
 import XCTest
 
-/// 各画面の見た目を、基準の画像と比べる（PRごと）。画面を足したら、ここにも足す。
+/// 各画面の見た目を、基準の画像と比べる（夜に1回）。画面を足したら、ここにも足す。
 final class ScreenTests: UITestCase {
     /// 読む画面と設定（ライト）
     func testReading() {
@@ -36,7 +36,9 @@ final class ScreenTests: UITestCase {
         tap(field)
         field.typeText("玉ねぎ")
         wait(button(containing: "基本のカレー"))
-        assertScreen("search")
+        // 日本語を打ったあとの変換候補の段と、キーボードの下の段は、回すたびに出方が変わる
+        let screen = app.frame
+        assertScreen("search", masking: [CGRect(x: 0, y: 530, width: screen.width, height: screen.height - 530)])
     }
 
     func testSettings() {

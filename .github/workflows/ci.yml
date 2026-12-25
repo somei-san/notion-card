@@ -58,7 +58,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       # 夜は、本人のiPhoneと同じiOS 26で全部回す。PRとmainでは、起動も操作も速いiOS 18で回す
       # （iOS 26だと、PRごとに約33分かかった。12/25）
@@ -127,7 +127,7 @@ jobs:
       # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。
       - name: 画面のテスト
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 45
         env:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
