@@ -24,27 +24,33 @@ enum CodeBox {
         }
     }
 
-    /// `addSpacing` で空けた幅を、iOSがその文字の範囲にどれだけ含めるか。
+    /// `range` の文字が占める幅のうち、文字そのものでない分（`addSpacing` で空けた幅や、iOSが和文と英文の間に空ける幅）。
     ///
-    /// 全部を含める版と、隣の文字と半分ずつ分ける版（iOS 27）があり、行の最後の文字だけ違う扱いのこともあるので、
-    /// 短い文字を並べてみて測る。
-    static let included: (inLine: CGFloat, atLineEnd: CGFloat) = {
-        func width(kern: CGFloat, followed: Bool) -> CGFloat {
-            let font = UIFont.systemFont(ofSize: 16)
-            let string = NSMutableAttributedString(string: followed ? "ああ" : "あ", attributes: [.font: font])
-            string.addAttribute(.kern, value: kern, range: NSRange(location: 0, length: 1))
-            let content = NSTextContentStorage()
-            let layoutManager = NSTextLayoutManager()
-            layoutManager.textContainer = NSTextContainer(size: CGSize(width: 1000, height: 1000))
-            content.addTextLayoutManager(layoutManager)
-            content.textStorage?.setAttributedString(string)
-            return layoutManager.segments(of: NSRange(location: 0, length: 1)).first?.frame.width ?? 0
+    /// 空いた幅を前後どちらの文字に含めるかは、iOSの版と文字の種類で変わる。決め打ちせずに、
+    /// 隣の文字（`neighbor`、行の端なら nil）と並べたときと、1文字だけのときの幅を比べる。
+    static func extraWidth(of range: NSRange, beside neighbor: NSRange?, in string: NSAttributedString) -> CGFloat {
+        let pair = NSMutableAttributedString(attributedString: string.attributedSubstring(from: neighbor.map { NSUnionRange(range, $0) } ?? range))
+        // 2文字の並びの外側に空けた幅は、比べる相手に無いので外す
+        if let neighbor {
+            let last = neighbor.location < range.location ? range : neighbor
+            pair.removeAttribute(.kern, range: NSRange(location: pair.length - last.length, length: last.length))
         }
-        func included(followed: Bool) -> CGFloat {
-            min(max(width(kern: spacing, followed: followed) - width(kern: 0, followed: followed), 0), spacing)
-        }
-        return (included(followed: true), included(followed: false))
-    }()
+        let single = NSMutableAttributedString(attributedString: string.attributedSubstring(from: range))
+        single.removeAttribute(.kern, range: NSRange(location: 0, length: single.length))
+        let start = range.location - min(range.location, neighbor?.location ?? range.location)
+        let extra = width(of: NSRange(location: start, length: range.length), in: pair)
+            - width(of: NSRange(location: 0, length: range.length), in: single)
+        return max(extra, 0)
+    }
+
+    private static func width(of range: NSRange, in string: NSAttributedString) -> CGFloat {
+        let content = NSTextContentStorage()
+        let layoutManager = NSTextLayoutManager()
+        layoutManager.textContainer = NSTextContainer(size: CGSize(width: 1000, height: 1000))
+        content.addTextLayoutManager(layoutManager)
+        content.textStorage?.setAttributedString(string)
+        return layoutManager.segments(of: range).first?.frame.width ?? 0
+    }
 
     /// 囲む文字の範囲。太字などの境目では分けず、続いていれば1つにする。
     static func ranges(in string: NSAttributedString) -> [NSRange] {
@@ -88,6 +94,7 @@ extension LineUITextView {
             codeBoxes = []
             return
         }
+        let string = textStorage.string as NSString
         var boxes: [(rect: CGRect, color: UIColor)] = []
         for range in ranges {
             guard let color = textStorage.attribute(.codeBox, at: range.location, effectiveRange: nil) as? UIColor,
@@ -106,26 +113,29 @@ extension LineUITextView {
                     lines.append(line)
                 }
             }
-            // 前後の文字が同じ行に続いているか
-            func continues(_ location: Int, beside line: CGRect?) -> Bool {
-                guard let line, location >= 0, location < textStorage.length else { return false }
-                let string = textStorage.string as NSString
+            // 同じ行で隣り合う文字。行の端なら nil
+            func neighbor(at location: Int, beside line: CGRect?) -> NSRange? {
+                guard let line, location >= 0, location < textStorage.length else { return nil }
                 let character = string.rangeOfComposedCharacterSequence(at: location)
-                guard string.rangeOfCharacter(from: .newlines, range: character).location == NSNotFound else { return false }
-                return layoutManager.segments(of: character).contains { $0.frame.minY < line.midY && line.midY < $0.frame.maxY }
+                guard string.rangeOfCharacter(from: .newlines, range: character).location == NSNotFound,
+                      layoutManager.segments(of: character).contains(where: { $0.frame.minY < line.midY && line.midY < $0.frame.maxY })
+                else { return nil }
+                return character
             }
-            let followsText = continues(range.location - 1, beside: lines.first)
-            let precedesText = continues(NSMaxRange(range), beside: lines.last)
+            let first = string.rangeOfComposedCharacterSequence(at: range.location)
+            let last = string.rangeOfComposedCharacterSequence(at: NSMaxRange(range) - 1)
+            let before = neighbor(at: range.location - 1, beside: lines.first)
+            let after = neighbor(at: NSMaxRange(range), beside: lines.last)
             for (index, line) in lines.enumerated() {
                 var rect = line.offsetBy(dx: textContainerInset.left, dy: textContainerInset.top)
                 // 隣の文字との間を空けた分は、囲みに入れない
-                if index == 0, followsText {
-                    let extra = CodeBox.spacing - CodeBox.included.inLine
+                if index == 0, let before {
+                    let extra = CodeBox.extraWidth(of: first, beside: before, in: textStorage)
                     rect.origin.x += extra
                     rect.size.width -= extra
                 }
                 if index == lines.count - 1 {
-                    rect.size.width -= precedesText ? CodeBox.included.inLine : CodeBox.included.atLineEnd
+                    rect.size.width -= CodeBox.extraWidth(of: last, beside: after, in: textStorage)
                 }
                 boxes.append((rect.insetBy(dx: -CodeBox.padding, dy: -1.5), color))
             }

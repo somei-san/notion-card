@@ -195,6 +195,18 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertNil(field.toolbarHost.rootView.formatting)
     }
 
+    /// 入力がいったん途切れて戻っても、文字を選んだままなら書式のボタンを出す。
+    func testFormatButtonsReturnWithFocus() async throws {
+        await focus()
+        await select(NSRange(location: 0, length: 2))
+        field.resignFirstResponder()
+        XCTAssertNil(field.toolbarHost.rootView.formatting)
+        field.becomeFirstResponder()
+        await settle()
+        try XCTSkipIf(field.selectedRange.length == 0, "このiOSでは、途切れると選択も消える")
+        XCTAssertNotNil(field.toolbarHost.rootView.formatting)
+    }
+
     func testFormatButtonKeepsSelectionAndToggles() async throws {
         await focus()
         await select(NSRange(location: 0, length: 4))
@@ -233,12 +245,18 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertEqual(field.toolbarHost.rootView.formatting?.style.code, true)
     }
 
-    /// 囲みは、行の先頭・途中・最後のどこでも、文字の左右に同じくらいの余白を付ける。
+    /// 囲みは、行のどこにあっても、隣が日本語でも英数字でも、文字の左右に同じくらいの余白を付ける。
     func testCodeBoxSurroundsText() async throws {
-        box.block = box.block.replacingText(with: "卵を必ず買物")
-        await settle()
         await focus()
-        for range in [NSRange(location: 0, length: 2), NSRange(location: 2, length: 2), NSRange(location: 4, length: 2)] {
+        for (before, code, after) in [
+            ("", "予約", "を見る"), ("まず", "予約", "を見る"), ("まず", "予約", ""),
+            ("5", "予約", "の奥"), ("use", "予約", "now"), ("まず", "npm", "を打つ"), ("use", "npm", "now"),
+        ] {
+            let name = "\(before)[\(code)]\(after)"
+            box.block = box.block.replacingText(with: "")
+            box.block = box.block.replacingText(with: before + code + after)
+            await settle()
+            let range = NSRange(location: before.utf16.count, length: code.utf16.count)
             await select(range)
             try coordinator.toggleStyle(\.code, in: field)
             await settle()
@@ -246,16 +264,13 @@ final class DecoratedLineTests: XCTestCase {
             await settle()
             field.layoutIfNeeded()
 
-            XCTAssertEqual(field.codeBoxes.count, 1)
-            let box = try XCTUnwrap(field.codeBoxes.first).frame
-            let text = try XCTUnwrap(redInk(), "赤い文字が見つからない")
-            // 文字そのものの左右にも、1〜2ptの空きがある（「う」のように細い字は空きが広いので使わない）
-            XCTAssertTrue((2 ... 6).contains(text.lowerBound - box.minX), "左の余白 \(text.lowerBound - box.minX) \(range)")
-            XCTAssertTrue((2 ... 6).contains(box.maxX - text.upperBound), "右の余白 \(box.maxX - text.upperBound) \(range)")
-
-            await select(range)
-            try coordinator.toggleStyle(\.code, in: field)
-            await settle()
+            XCTAssertEqual(field.codeBoxes.count, 1, name)
+            let frame = try XCTUnwrap(field.codeBoxes.first, name).frame
+            let text = try XCTUnwrap(redInk(), "赤い文字が見つからない \(name)")
+            // 文字そのものの左右にも、1pt前後の空きがある
+            let (left, right) = (text.lowerBound - frame.minX, frame.maxX - text.upperBound)
+            XCTAssertTrue((3 ... 5.5).contains(left), "左の余白 \(left) \(name)")
+            XCTAssertTrue((3 ... 5.5).contains(right), "右の余白 \(right) \(name)")
         }
     }
 

@@ -100,7 +100,10 @@ struct LineTextView: UIViewRepresentable {
         view.updatePlaceholder()
 
         // キーボードの上のバーは、書いている行にだけ用意する（全部の行で作ると、チェック1回ごとに行の数だけ作り直して重い）
-        if view.isFirstResponder { context.coordinator.attachToolbar(to: view) }
+        if view.isFirstResponder {
+            context.coordinator.updateSelectedStyle(view)
+            context.coordinator.attachToolbar(to: view)
+        }
 
         if let request = cursorRequest, request.id == id {
             DispatchQueue.main.async {
@@ -313,7 +316,7 @@ struct LineTextView: UIViewRepresentable {
         }
 
         /// 選んでいる文字を調べて、変わっていればバーを書式のボタンに替える・戻す（docs/editing.md 2.10）。
-        private func updateSelectedStyle(_ textView: UITextView) {
+        fileprivate func updateSelectedStyle(_ textView: UITextView) {
             guard parent.onStyle != nil, let view = textView as? LineUITextView else { return }
             var selected: SelectedStyle?
             let selection = view.selectedRange
@@ -574,6 +577,8 @@ struct LineTextView: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) {
             if parent.focusedID != parent.id { parent.focusedID = parent.id }
+            // 入力がいったん途切れて戻ったとき、選んだ文字は残っていても、選び直しの知らせは来ない
+            updateSelectedStyle(textView)
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
