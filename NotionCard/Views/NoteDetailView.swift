@@ -153,7 +153,9 @@ struct NoteDetailView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: guide)
-        // キーボードの後ろまで塗る（塗らないと、バーとの境目に黒い帯が見える）
+        // 下に出す案内もキーボードの上に来るように、案内より外側に付ける
+        .modifier(KeyboardInset())
+        // キーボードの後ろまで塗る（角の丸いキーボードの隅に黒い下地が見えないように）
         .background { Palette.page.ignoresSafeArea() }
         .foregroundStyle(Palette.text)
         .toolbar {

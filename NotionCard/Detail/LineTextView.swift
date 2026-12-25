@@ -105,13 +105,19 @@ struct LineTextView: UIViewRepresentable {
                 view.selectedRange = NSRange(location: min(offset, length), length: 0)
                 if cursorRequest == request { cursorRequest = nil }
             }
-        } else if focusedID == id, !view.isFirstResponder {
+        } else if (focusedID == id) != view.isFirstResponder {
+            let coordinator = context.coordinator
             // 作られたばかりの欄は、まだ画面に載っていない。載ってからカーソルを入れる（Aa で行の種類を変えたとき）
             DispatchQueue.main.async {
-                if view.window != nil { view.becomeFirstResponder() }
+                guard view.window != nil else { return }
+                // 待つ間にほかの行へ移っていることがあるので、今の状態で決め直す（前の状態のままだと、移った先から入力を奪う）
+                let shouldFocus = coordinator.parent.focusedID == coordinator.parent.id
+                if shouldFocus, !view.isFirstResponder {
+                    view.becomeFirstResponder()
+                } else if !shouldFocus, view.isFirstResponder {
+                    view.resignFirstResponder()
+                }
             }
-        } else if focusedID != id, view.isFirstResponder {
-            DispatchQueue.main.async { view.resignFirstResponder() }
         }
     }
 
@@ -538,8 +544,25 @@ struct LineTextView: UIViewRepresentable {
 
 /// キーボードの上のバーの入れ物。中身に合わせて高さを変える（キーボードを出し直すと変換が切れるので、出し直さない）。
 final class InputBarView: UIView {
+    /// 画面に出た・大きさが変わった（`KeyboardInset` が余白を測り直す）
+    static let didLayout = Notification.Name("InputBarView.didLayout")
+
+    /// このバーを付けている入力欄
+    weak var field: LineUITextView?
+
     var height: CGFloat = 44 {
         didSet { if height != oldValue { invalidateIntrinsicContentSize() } }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        NotificationCenter.default.post(name: Self.didLayout, object: self)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        // 同じ大きさのまま出し直されると layoutSubviews が呼ばれない
+        if window != nil { setNeedsLayout() }
     }
 
     override var intrinsicContentSize: CGSize {
@@ -587,6 +610,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         ])
         bar.autoresizingMask = .flexibleHeight
         bar.clipsToBounds = true
+        bar.field = self
         dateTap.delegate = self
         addGestureRecognizer(dateTap)
         linkTap.delegate = self
@@ -721,7 +745,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
 
     func setBarHeight(_ height: CGFloat) {
         if toolbarHost.view.superview == nil {
-            // 画面の下の余白（ホームバー）の分だけ中身が上へずれて、上側が切れるのを防ぐ
+            // ホームバーの余白（34pt）を中身に足させない。足すと中身が半分の17pt上へずれて、上側が切れる
             toolbarHost.safeAreaRegions = []
             toolbarHost.view.frame = bar.bounds
             toolbarHost.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -746,13 +770,17 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         }
     }
 
+    var enclosingScroll: UIScrollView? {
+        var view = superview
+        while let current = view, !(current is UIScrollView) { view = current.superview }
+        return view as? UIScrollView
+    }
+
     /// バーやカレンダーで見える範囲が狭くなったとき、書いている行が隠れないようにスクロールする。
     @objc func revealCursor() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            guard let self, isFirstResponder else { return }
-            var view = superview
-            while let current = view, !(current is UIScrollView) { view = current.superview }
-            guard let scroll = view as? UIScrollView else { return }
+            // 指でスクロールしている間（下へスワイプしてキーボードを閉じる途中など）と、指を離して流れている間は動かさない
+            guard let self, isFirstResponder, let scroll = enclosingScroll, !scroll.isDragging, !scroll.isDecelerating else { return }
             let rect = bounds.height < 200 ? bounds : (selectedTextRange.map { self.caretRect(for: $0.end) } ?? bounds)
             scroll.scrollRectToVisible(convert(rect.insetBy(dx: 0, dy: -12), to: scroll), animated: true)
         }
@@ -856,7 +884,8 @@ struct KeyboardToolbar: View {
                 slimBar
             }
         }
-        // iOS 26 はキーボードの上のボタンに丸い下地を足す。44ptのバーより高くなって切れるので付けない
+        // iOSがキーボードの上のボタンに足す丸い下地を付けない。付くと44ptのバーに収まらず切れる。Menu にも効くよう両方指定する
+        .menuStyle(.button)
         .buttonStyle(.plain)
     }
 
@@ -920,6 +949,7 @@ struct KeyboardToolbar: View {
                                 .padding(.horizontal, 12)
                                 .frame(height: 36)
                                 .overlay(Capsule().strokeBorder(Palette.line))
+                                .contentShape(Capsule())
                         }
                         .foregroundStyle(Palette.text)
                     }
@@ -947,6 +977,7 @@ struct KeyboardToolbar: View {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 18))
                     .frame(width: 44, height: 36)
+                    .contentShape(Rectangle())
             }
             .foregroundStyle(Palette.text)
             .accessibilityLabel("キーボードを閉じる")
@@ -988,6 +1019,7 @@ struct KeyboardToolbar: View {
                 Image(systemName: "keyboard.chevron.compact.down")
                     .font(.system(size: 18))
                     .frame(width: 44, height: 40)
+                    .contentShape(Rectangle())
             }
             .foregroundStyle(Palette.text)
             .accessibilityLabel("キーボードを閉じる")
