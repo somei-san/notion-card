@@ -58,17 +58,18 @@ extension UITestCase {
         add(attachment)
         // CIでは成果物にするフォルダーへ出す（TEST_RUNNER_SNAPSHOT_OUTPUT）
         guard let output = ProcessInfo.processInfo.environment["SNAPSHOT_OUTPUT"] else { return }
-        let folder = URL(fileURLWithPath: output, isDirectory: true)
+        let folder = URL(fileURLWithPath: output, isDirectory: true).appendingPathComponent(Self.version, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? data.write(to: folder.appendingPathComponent(name))
     }
 
     private static var baselineDirectory: URL {
-        // iOSの版で見た目が違うので、版ごとに分ける（iOS18、iOS26）
-        let version = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
-        return URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("__Snapshots__/iOS\(version)", isDirectory: true)
+        URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("__Snapshots__/\(version)", isDirectory: true)
     }
+
+    /// iOSの版で見た目が違うので、画像は版ごとに分ける（iOS18、iOS26）。
+    private static var version: String { "iOS\(ProcessInfo.processInfo.operatingSystemVersion.majorVersion)" }
 
     /// 時刻や電池の表示。
     private static let statusBar = CGRect(x: 0, y: 0, width: 2000, height: 54)

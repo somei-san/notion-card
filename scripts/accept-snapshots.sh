@@ -23,6 +23,9 @@ if [ ! -s "$work/images.b64" ]; then
 fi
 mkdir "$work/images"
 base64 --decode < "$work/images.b64" | tar xz -C "$work/images"
-mkdir -p "$target"
-find "$work/images" -name '*.png' ! -name '*.diff.png' ! -name 'failed-*' -exec cp {} "$target/" \;
+# iOSの版ごとのフォルダー（iOS18、iOS26）に入っている。failed-*.png は落ちたときの画面なので取り込まない
+for folder in "$work"/images/iOS*/; do
+  mkdir -p "$target/$(basename "$folder")"
+  find "$folder" -name '*.png' ! -name '*.diff.png' -exec cp {} "$target/$(basename "$folder")/" \;
+done
 git -C "$target" status --short .

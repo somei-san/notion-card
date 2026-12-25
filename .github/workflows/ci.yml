@@ -160,10 +160,10 @@ jobs:
             tail -n $([ "$name" = ui ] && echo 2500 || echo 150) "$LOG" | cut -c 1-300
             echo "::endgroup::"
           done
-          if ls "$RUNNER_TEMP"/snapshots/*.png >/dev/null 2>&1; then
+          if ls "$RUNNER_TEMP"/snapshots/iOS*/*.png >/dev/null 2>&1; then
             {
               echo '### 基準の画像と違う画面'
-              ls "$RUNNER_TEMP/snapshots" | grep -Ev '\.diff\.png$|^failed-' | sed 's/^/- /'
+              (cd "$RUNNER_TEMP/snapshots" && ls iOS*/*.png) | grep -v '\.diff\.png$' | sed 's/^/- /'
               echo
               echo '画像は成果物の `snapshots` にあります。意図した変更なら `scripts/accept-snapshots.sh '"$GITHUB_RUN_ID"'` で基準の画像を入れ替えます。'
             } >> "$GITHUB_STEP_SUMMARY"
@@ -175,7 +175,7 @@ jobs:
           cd "$RUNNER_TEMP/snapshots" 2>/dev/null || exit 0
           echo "::group::画像"
           echo "SNAPSHOTS_BEGIN"
-          tar cz -- *.png | base64 -b 4000
+          tar cz . | base64 -b 4000
           echo "SNAPSHOTS_END"
           echo "::endgroup::"
       - name: 違った画面の画像を残す
