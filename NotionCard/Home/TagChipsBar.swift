@@ -27,7 +27,7 @@ struct TagChipsBar: View {
                 if !options.isEmpty {
                     showAllButton
                 }
-                chip(label: "すべて", dot: Palette.text, isSelected: selected == nil) {
+                chip(label: "すべて", dot: nil, isSelected: selected == nil) {
                     onSelect(nil)
                 }
                 .id(Self.allID)
@@ -56,10 +56,12 @@ struct TagChipsBar: View {
         .accessibilityLabel("タグの一覧")
     }
 
-    private func chip(label: String, dot: Color, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func chip(label: String, dot: Color?, isSelected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Circle().fill(dot).frame(width: 8, height: 8)
+                if let dot {
+                    Circle().fill(dot).frame(width: 8, height: 8)
+                }
                 Text(label)
                     .font(.system(size: 14, weight: .medium))
                     .lineLimit(1)

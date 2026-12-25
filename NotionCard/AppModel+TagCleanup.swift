@@ -21,11 +21,33 @@ struct TagCleanupState: Equatable {
     var undoable: EmptiedTags?
     /// Notionから消している途中のタグ。
     var removing: [EmptiedTags] = []
-    /// 消せずに残したときの知らせ。数秒で消える。
+    /// Notionへ送っている途中の、タグの新しい並び（issue #64）。
+    var order: TagOrder?
+    /// 消せずに残したとき、並びを送れなかったときの知らせ。数秒で消える。
     var message: String?
 
+    /// 端末に保存した選択肢に、まだNotionへ送り終えていない変更を重ねる。
+    func applyingChanges(to snapshot: DataSourceSnapshot) -> DataSourceSnapshot {
+        hidingRemovedTags(reordering(snapshot))
+    }
+
+    private func reordering(_ snapshot: DataSourceSnapshot) -> DataSourceSnapshot {
+        guard let order, order.dataSourceID == snapshot.id else { return snapshot }
+        return DataSourceSnapshot(
+            id: snapshot.id,
+            title: snapshot.title,
+            multiSelectProperties: snapshot.multiSelectProperties.map { property in
+                guard property.id == order.propertyID, let options = property.multiSelect?.options else { return property }
+                return PropertySchema(
+                    id: property.id, name: property.name, type: property.type,
+                    multiSelect: .init(options: TagReorderer.reordered(options, by: order.names))
+                )
+            }
+        )
+    }
+
     /// 「消す」を選んだタグを、Notionから消える前でも選択肢に出さない。
-    func hidingRemovedTags(_ snapshot: DataSourceSnapshot) -> DataSourceSnapshot {
+    private func hidingRemovedTags(_ snapshot: DataSourceSnapshot) -> DataSourceSnapshot {
         let hidden = (removing + [undoable].compactMap { $0 }).filter { $0.dataSourceID == snapshot.id }
         guard !hidden.isEmpty else { return snapshot }
         return DataSourceSnapshot(
@@ -199,7 +221,7 @@ extension AppModel {
         return !notes.contains { $0.tags(propertyID: tags.propertyID).contains { $0.name == name } }
     }
 
-    private func showTagMessage(_ text: String) {
+    func showTagMessage(_ text: String) {
         tagCleanup.message = text
         tagTasks.message?.cancel()
         tagTasks.message = Task { [weak self] in
@@ -209,7 +231,7 @@ extension AppModel {
         }
     }
 
-    /// 接続の解除やDBを外したとき。消すのをやめる。
+    /// 接続の解除やDBを外したとき。消すのも並べ替えるのもやめる。
     func resetTagCleanup() {
         tagTasks.check?.cancel()
         tagTasks.countdown?.cancel()

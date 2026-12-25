@@ -2,44 +2,100 @@ import NotionKit
 import SwiftUI
 
 /// S12 タグの一覧（issue #40・#62）。全部のタグを折り返して並べ、押したタグで絞り込む。
+/// 「並べ替え」で、Notionのタグの並びも変えられる（issue #64）。
 struct TagListSheet: View {
     let options: [SelectOption]
     /// タグごとのノートの数
     let counts: [String: Int]
     let totalCount: Int
     let selected: String?
+    /// Notionの並びのタグ。`options` は「最近選んだ順」のことがあるので分ける
+    let notionOrder: [SelectOption]
     let onSelect: (String?) -> Void
+    let onReorder: ([String]) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    /// 並べ替えている途中のタグ。nil は並べ替えていないとき
+    @State private var reordering: [SelectOption]?
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                FlowLayout(spacing: 10) {
-                    chip("すべて", count: totalCount, colors: TagColors.of(.default), isSelected: selected == nil) {
-                        onSelect(nil)
-                    }
-                    ForEach(options, id: \.name) { option in
-                        chip(
-                            "#\(option.name)", count: counts[option.name] ?? 0,
-                            colors: TagColors.of(option.color), isSelected: selected == option.name
-                        ) {
-                            onSelect(option.name)
-                        }
-                    }
-                }
-                .padding(20)
+            Group {
+                if reordering != nil { reorderList } else { chips }
             }
             .background(Palette.ground)
-            .navigationTitle("タグ")
+            .navigationTitle(reordering == nil ? "タグ" : "タグを並べる")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("閉じる") { dismiss() }
+            .toolbar { toolbar }
+        }
+        .presentationDetents(reordering == nil ? [.medium, .large] : [.large])
+        // 並べ替えの途中で、下に払ってうっかり捨てないようにする
+        .interactiveDismissDisabled(reordering != nil)
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        if let reordering {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("キャンセル") { self.reordering = nil }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("完了") {
+                    if reordering != notionOrder { onReorder(reordering.map(\.name)) }
+                    dismiss()
                 }
             }
+        } else {
+            if notionOrder.count > 1 {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("並べ替え") { reordering = notionOrder }
+                }
+            }
+            ToolbarItem(placement: .confirmationAction) {
+                Button("閉じる") { dismiss() }
+            }
         }
-        .presentationDetents([.medium, .large])
+    }
+
+    /// 右の持ち手をつまんで動かす。「完了」でまとめてNotionへ送る。
+    private var reorderList: some View {
+        List {
+            Section {
+                ForEach(reordering ?? [], id: \.name) { option in
+                    Text("#\(option.name)")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(TagColors.of(option.color).foreground)
+                        .lineLimit(1)
+                        .frame(minHeight: 32)
+                }
+                .onMove { source, destination in
+                    reordering?.move(fromOffsets: source, toOffset: destination)
+                }
+            } footer: {
+                Text("Notionのタグの並びも変わります。")
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .environment(\.editMode, .constant(.active))
+    }
+
+    private var chips: some View {
+        ScrollView {
+            FlowLayout(spacing: 10) {
+                chip("すべて", count: totalCount, colors: TagColors.of(.default), isSelected: selected == nil) {
+                    onSelect(nil)
+                }
+                ForEach(options, id: \.name) { option in
+                    chip(
+                        "#\(option.name)", count: counts[option.name] ?? 0,
+                        colors: TagColors.of(option.color), isSelected: selected == option.name
+                    ) {
+                        onSelect(option.name)
+                    }
+                }
+            }
+            .padding(20)
+        }
     }
 
     private func chip(
