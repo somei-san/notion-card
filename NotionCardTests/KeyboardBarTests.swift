@@ -56,6 +56,10 @@ final class KeyboardBarTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: Host(box: box))
         window.makeKeyAndVisible()
         await settle()
+        // 遅いMac（CIなど）では、入力欄が出るまでに時間がかかることがある
+        for _ in 0 ..< 100 where Self.all(LineUITextView.self, in: window).count < 2 {
+            try await Task.sleep(for: .milliseconds(100))
+        }
         fields = Self.all(LineUITextView.self, in: window)
             .sorted { $0.convert(CGPoint.zero, to: nil).y < $1.convert(CGPoint.zero, to: nil).y }
         XCTAssertEqual(fields.count, 2)
@@ -73,10 +77,13 @@ final class KeyboardBarTests: XCTestCase {
 
     /// 画面の下の余白がバーの上端とそろうまで待つ。動きが終わるまでの時間は実行機で変わるため
     /// （そろわなければ、続く確認で失敗する）。
-    private func settle() async {
+    /// バーの高さが変わるときは `barHeight` を渡す。変わる前の高さのままでも、余白はそろっているため。
+    private func settle(barHeight: CGFloat? = nil) async {
         try? await Task.sleep(for: .milliseconds(700))
         for _ in 0 ..< 50 {
-            guard let scroll, abs(scroll.adjustedContentInset.bottom - expectedInset) > 0.5 else { return }
+            let bar = fields.first { $0.isFirstResponder }?.bar
+            let isBarReady = barHeight == nil || bar?.bounds.height == barHeight
+            guard let scroll, !isBarReady || abs(scroll.adjustedContentInset.bottom - expectedInset) > 0.5 else { return }
             try? await Task.sleep(for: .milliseconds(100))
         }
     }
@@ -116,15 +123,24 @@ final class KeyboardBarTests: XCTestCase {
         assertInsetMatchesBar(fields[0], height: row, "戻ったとき")
 
         fields[0].setMarkedText("@", selectedRange: NSRange(location: 1, length: 0))
-        await settle()
+        await settle(barHeight: row * 3)
         assertInsetMatchesBar(fields[0], height: row * 3, "日付の候補を出したとき")
         XCTAssertNotNil(fields[0].markedTextRange, "高さが変わっても変換は切れない")
 
         fields[0].setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
-        await settle()
+        await settle(barHeight: row)
         assertInsetMatchesBar(fields[0], height: row, "候補が消えたとき")
         XCTAssertNotNil(fields[0].markedTextRange)
         XCTAssertEqual(fields[0].text, "あ")
+    }
+
+    /// 画面の更新で行を書き始める直前に、ほかの行を押したとき。
+    func testLaterFocusWinsOverPendingFocus() async {
+        box.focusedID = "0"
+        window.layoutIfNeeded()
+        XCTAssertFalse(fields[0].isFirstResponder)
+        await focus(1)
+        XCTAssertEqual(box.focusedID, "1")
     }
 
     func testInsetFollowsCalendar() async throws {
@@ -144,7 +160,7 @@ final class KeyboardBarTests: XCTestCase {
         XCTAssertEqual(scroll.adjustedContentInset.bottom, window.safeAreaInsets.bottom, accuracy: 0.5, "閉じたら余白も無くなる")
 
         coordinator.openCalendar(at: 0, in: field)
-        await settle()
+        await settle(barHeight: 0)
         assertInsetMatchesBar(field, height: 0, "カレンダーだけを開いたとき")
     }
 

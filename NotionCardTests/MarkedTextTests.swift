@@ -46,10 +46,10 @@ final class MarkedTextTests: XCTestCase {
         window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: Host(box: box))
         window.makeKeyAndVisible()
-        await settle()
+        await settle { Self.find(in: window) != nil }
         field = try XCTUnwrap(Self.find(in: window))
         field.becomeFirstResponder()
-        await settle()
+        await settle { field.isFirstResponder }
         XCTAssertTrue(field.isFirstResponder)
     }
 
