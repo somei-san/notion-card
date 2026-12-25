@@ -122,7 +122,8 @@ jobs:
             -destination "id=${{ steps.sim.outputs.udid }}" \
             -only-testing:NotionCardTests \
             > "$RUNNER_TEMP/unit.log" 2>&1
-      # PRとmainでは、よく使う動線（CoreFlowTests）と画面の画像（ScreenTests）だけ。夜は全部。
+      # PRとmainでは、よく使う動線（CoreFlowTests）だけ。画面の画像（ScreenTests）と残りの動線は夜。
+      # 画面の画像までPRごとに回すと、速いiOS 18でも約9分増える（12/25）。
       # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。
       - name: 画面のテスト
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
@@ -132,7 +133,7 @@ jobs:
           ONLY: >-
             ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
             && '-only-testing:NotionCardUITests'
-            || '-only-testing:NotionCardUITests/CoreFlowTests -only-testing:NotionCardUITests/ScreenTests' }}
+            || '-only-testing:NotionCardUITests/CoreFlowTests' }}
         run: |
           run_tests() {
             xcodebuild test-without-building \

@@ -100,10 +100,10 @@ xcodebuild test -project NotionCard.xcodeproj -scheme NotionCard \
 | NotionKit | 通信、同期、保存、送信 | PRごと |
 | NotionCardTests | 画面の裏の処理、入力欄の動き | PRごと |
 | NotionCardUITests の CoreFlowTests | よく使う動線3本（読む・書く・チェックする）を、画面を操作して最後まで | PRごと |
-| NotionCardUITests の ScreenTests | 各画面の見た目（基準の画像と比べる） | PRごと |
+| NotionCardUITests の ScreenTests | 各画面の見た目（基準の画像と比べる） | 夜に1回（mainが変わった日だけ） |
 | NotionCardUITests の MoreFlowTests | 残りの動線（接続、本文の編集、タグ、日付、検索、切り替え、オフライン、競合） | 夜に1回（mainが変わった日だけ） |
 
-CI（GitHub Actions）は、1台のMacで続けて実行する。`docs/`・`design/`・一番上の `.md` だけのPRでは、Macでのテストは飛ばす。夜の実行が落ちたら「夜の画面のテストが落ちた」というissueができる。
+CI（GitHub Actions）は、1台のMacで続けて実行する。PRとmainでは速いiOS 18で、夜はiPhoneと同じiOS 26で回す。`docs/`・`design/`・一番上の `.md` だけのPRでは、Macでのテストは飛ばす。夜の実行が落ちたら「夜の画面のテストが落ちた」というissueができる。
 
 GitHubのMacが足りず、割り当てられないまま打ち切られたCIは、`retry-unassigned.yml` が3回まで自動でやり直す。テストが本当に落ちたときはやり直さない。
 
@@ -117,8 +117,8 @@ GitHubのMacが足りず、割り当てられないまま打ち切られたCIは
 
 ### 画面の画像
 
-- 基準の画像は `NotionCardUITests/__Snapshots__/`。CIのMac（iPhone 17、iOS 26.2）で撮ったものだけを使う。手元のMacで撮ると画素がずれて合わない。
-- 見た目を変えたPRでは、CIが「基準の画像と違う」で落ちる。`scripts/accept-snapshots.sh <CIの実行の番号>` でCIが撮った画像に入れ替え、**画像を見て、意図した変更だけかを確かめてから**コミットする。違いを赤くした画像（`*.diff.png`）も、CIの成果物 `snapshots` にある。
+- 基準の画像は `NotionCardUITests/__Snapshots__/iOS26/`。CIのMac（iPhone 17、iOS 26.2）で撮ったものだけを使う。手元のMacで撮ると画素がずれて合わない。
+- 見た目を変えると、マージした日の夜の実行が「基準の画像と違う」で落ちる。先に確かめたいときは、GitHubのActionsの「CI」の「Run workflow」でブランチを選ぶと、全部のテストが回る。`scripts/accept-snapshots.sh <CIの実行の番号>` でCIが撮った画像に入れ替え、**画像を見て、意図した変更だけかを確かめてから**コミットする。違いを赤くした画像（`*.diff.png`）も、CIの成果物 `snapshots` にある。
 - 時刻の表示、キーボードのキー、今日の日付など、撮るたびに変わる場所は塗りつぶして比べない。
 - 画面を足したら、ScreenTests にも足す。
 
