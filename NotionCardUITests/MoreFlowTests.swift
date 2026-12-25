@@ -76,6 +76,35 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
     }
 
+    /// タグの並べ替え：左の点は触ってすぐ、行の文字は少し長く押すと動く。なぞるだけでは動かない
+    func testReorderTags() {
+        launch()
+        tap(app.buttons["タグの一覧"])
+        tap(app.buttons["並べ替え"])
+        let names = ["#料理", "#買い物", "#仕事", "#読書"]
+        // 後ろの一覧にも同じ名前のチップがあるので、行だけの名前で探す
+        func row(_ name: String) -> XCUIElement { app.descendants(matching: .any)["並べ替え：\(name)"].firstMatch }
+        func order() -> [String] { names.sorted { row($0).frame.midY < row($1).frame.midY } }
+        func drag(_ name: String, to target: String, x: CGFloat, press: TimeInterval) {
+            let origin = app.coordinate(withNormalizedOffset: .zero)
+            let from = origin.withOffset(CGVector(dx: x, dy: row(name).frame.midY))
+            let to = origin.withOffset(CGVector(dx: x, dy: row(target).frame.midY))
+            from.press(forDuration: press, thenDragTo: to, withVelocity: 200, thenHoldForDuration: 0.3)
+        }
+        wait(row("#料理"))
+        XCTAssertEqual(order(), names)
+
+        drag("#料理", to: "#仕事", x: 28, press: 0.05)
+        XCTAssertEqual(order(), ["#買い物", "#仕事", "#料理", "#読書"], "左の点")
+        drag("#読書", to: "#買い物", x: 200, press: 0.8)
+        XCTAssertEqual(order(), ["#読書", "#買い物", "#仕事", "#料理"], "行の文字を長く押す")
+        drag("#読書", to: "#仕事", x: 200, press: 0)
+        XCTAssertEqual(order(), ["#読書", "#買い物", "#仕事", "#料理"], "すばやくなぞる")
+
+        tap(app.buttons["完了"])
+        waitForNotion("変えたタグの並び") { notionTagOrder() == ["読書", "買い物", "仕事", "料理"] }
+    }
+
     /// `@` で今日の日付を入れる
     func testDateMention() {
         launch()
