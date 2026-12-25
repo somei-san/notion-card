@@ -760,7 +760,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     }
 
     /// バーやカレンダーで見える範囲が狭くなったとき、書いている行が隠れないようにスクロールする。
-    func revealCursor() {
+    @objc func revealCursor() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
             // 指でスクロールしている間（下へスワイプしてキーボードを閉じる途中など）と、指を離して流れている間は動かさない
             guard let self, isFirstResponder, let scroll = enclosingScroll, !scroll.isDragging, !scroll.isDecelerating else { return }
@@ -781,6 +781,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     /// カーソルのある行に変換中の文字があれば、確定して書き込む。
     static func commitMarkedTextInFocus() {
         UIApplication.shared.sendAction(#selector(LineUITextView.commitMarkedText), to: nil, from: nil, for: nil)
+    }
+
+    /// カーソルのある行が、下の帯などに隠れないようにスクロールする。
+    static func revealCursorInFocus() {
+        UIApplication.shared.sendAction(#selector(LineUITextView.revealCursor), to: nil, from: nil, for: nil)
     }
 
     @objc func commitMarkedText() {
