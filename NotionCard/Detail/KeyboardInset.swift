@@ -12,8 +12,10 @@ struct KeyboardInset: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .safeAreaPadding(.bottom, max(0, height - homeBar))
-            .ignoresSafeArea(.keyboard, edges: .bottom)
+            .safeAreaPadding(.bottom, max(height, homeBar))
+            // .keyboard だけを外すと、iOS 18 ではバーの高さが変わったあとの古い余白が残る。
+            // ホームバーの分も含めて全部外し、上で足し直す
+            .ignoresSafeArea(.all, edges: .bottom)
             .background {
                 KeyboardHeightReader { height, homeBar in
                     self.height = height
