@@ -128,6 +128,8 @@ final class DecoratedLineTests: XCTestCase {
         field.becomeFirstResponder()
         await settle()
         field.selectedRange = NSRange(location: 4, length: 0)
+        // カーソルを動かした直後に変換を始めると、iOS 27 のキーボードが遅れて変換を取り消す（素の UITextView でも起きる）
+        try? await Task.sleep(for: .milliseconds(1500))
         field.setMarkedText("ぜったい", selectedRange: NSRange(location: 4, length: 0))
         await settle()
         XCTAssertNotNil(field.markedTextRange)
