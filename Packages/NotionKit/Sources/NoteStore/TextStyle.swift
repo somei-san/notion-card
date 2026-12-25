@@ -56,7 +56,16 @@ public struct StyleRun: Codable, Equatable, Hashable, Sendable {
 }
 
 /// リンクの文字と開く先の判定。
-enum LinkText {
+public enum LinkText {
+    /// 入れてもらった文字から、リンクの開く先を作る。`https://` は省ける。URLにならなければ nil。
+    public static func url(from input: String) -> String? {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isURL(text) { return text }
+        guard !text.contains("://"), text.contains("."), !text.hasSuffix(".") else { return nil }
+        let link = "https://" + text
+        return isURL(link) ? link : nil
+    }
+
     static func isAbsolute(_ link: String) -> Bool {
         guard let colon = link.firstIndex(of: ":") else { return false }
         return colon > link.startIndex && link[..<colon].allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || "+-.".contains($0)) }
@@ -213,6 +222,29 @@ extension EditableBlock {
     /// その位置（文字数）に打つ文字に付く装飾。
     public func insertionStyle(at position: Int) -> TextStyle {
         runs.isEmpty ? .plain : StyledText.insertionStyle(characterStyles, at: position)
+    }
+
+    /// その範囲（文字数）に共通する装飾。一部の文字にだけ付いているものは、付いていないことにする。
+    public func commonStyle(in range: Range<Int>) -> TextStyle {
+        let styles = characterStyles[range.clamped(to: 0 ..< text.count)]
+        guard var common = styles.first else { return .plain }
+        for style in styles.dropFirst() {
+            common.bold = common.bold && style.bold
+            common.italic = common.italic && style.italic
+            common.strikethrough = common.strikethrough && style.strikethrough
+            common.underline = common.underline && style.underline
+            common.code = common.code && style.code
+            if common.color != style.color { common.color = .default }
+            if common.link != style.link { common.link = nil }
+        }
+        return common
+    }
+
+    /// その範囲（文字数）の装飾を変えたもの。文字は変わらない。
+    public func restyled(in range: Range<Int>, _ change: (inout TextStyle) -> Void) -> EditableBlock {
+        var styles = characterStyles
+        for index in range.clamped(to: 0 ..< styles.count) { change(&styles[index]) }
+        return EditableBlock(kind: kind, characters: Array(text), styles: styles, checked: checked)
     }
 
     /// 種類だけを変えたもの。

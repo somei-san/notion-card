@@ -13,6 +13,7 @@ final class DecoratedLineTests: XCTestCase {
         @Published var block: EditableBlock
         @Published var focusedID: String?
         var opened: [URL] = []
+        var linkRange: Range<Int>?
 
         init(_ block: EditableBlock) { self.block = block }
     }
@@ -28,6 +29,8 @@ final class DecoratedLineTests: XCTestCase {
                 cursorRequest: .constant(nil),
                 toolbar: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}),
                 currentBlock: { box.block },
+                onStyle: { box.block = $0 },
+                onLink: { range, _ in box.linkRange = range },
                 allowsDates: true
             )
             .environment(\.openURL, OpenURLAction { url in
@@ -148,6 +151,71 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertEqual(box.block.text, "卵を必ず買う お店へ")
         XCTAssertEqual(link(8), "https://example.com/shop")
         XCTAssertNil(link(9))
+    }
+
+    // MARK: - 書式のボタン（issue #45）
+
+    private var coordinator: LineTextView.Coordinator {
+        get throws { try XCTUnwrap(field.delegate as? LineTextView.Coordinator) }
+    }
+
+    func testFormatButtonsAppearOnlyWhileSelecting() async throws {
+        field.becomeFirstResponder()
+        await settle()
+        XCTAssertNil(field.toolbarHost.rootView.formatting)
+
+        field.selectedRange = NSRange(location: 2, length: 2)
+        await settle()
+        let formatting = try XCTUnwrap(field.toolbarHost.rootView.formatting)
+        XCTAssertTrue(formatting.style.bold)
+        formatting.onLink()
+        XCTAssertEqual(box.linkRange, 2 ..< 4)
+
+        field.selectedRange = NSRange(location: 4, length: 0)
+        await settle()
+        XCTAssertNil(field.toolbarHost.rootView.formatting)
+    }
+
+    func testFormatButtonKeepsSelectionAndToggles() async throws {
+        field.becomeFirstResponder()
+        await settle()
+        field.selectedRange = NSRange(location: 0, length: 4)
+        await settle()
+        XCTAssertEqual(try coordinator.selectedStyle?.style.bold, false, "一部だけ太字なら付いていない")
+
+        try coordinator.toggleStyle(\.bold, in: field)
+        await settle()
+        XCTAssertEqual(box.block.commonStyle(in: 0 ..< 4).bold, true)
+        XCTAssertTrue(isBold(0))
+        XCTAssertFalse(isBold(4))
+        XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 4))
+
+        try coordinator.toggleStyle(\.bold, in: field)
+        await settle()
+        XCTAssertFalse(isBold(2))
+        XCTAssertEqual(box.block.text, "卵を必ず買う お店")
+        XCTAssertEqual(link(7), "https://example.com/shop", "ほかの文字はそのまま")
+    }
+
+    func testColorsReplaceKeyboardUntilSelectionEnds() async throws {
+        field.becomeFirstResponder()
+        await settle()
+        field.selectedRange = NSRange(location: 0, length: 2)
+        await settle()
+        try coordinator.openColors(in: field)
+        await settle()
+        XCTAssertNotNil(field.inputView)
+        XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 2))
+
+        try coordinator.setColor(.redBackground, in: field)
+        await settle()
+        XCTAssertEqual(box.block.commonStyle(in: 0 ..< 2).color, .redBackground)
+        XCTAssertNotNil(field.inputView, "続けて選び直せる")
+
+        field.selectedRange = NSRange(location: 1, length: 0)
+        await settle()
+        XCTAssertNil(field.inputView, "選ぶのをやめたらキーボードに戻る")
+        XCTAssertTrue(field.isFirstResponder)
     }
 
     func testTapOnLinkOpensAndRightMarginDoesNot() async throws {

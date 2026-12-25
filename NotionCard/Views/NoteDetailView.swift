@@ -60,6 +60,8 @@ struct NoteDetailView: View {
 
     /// 書けない所を押したときの案内（docs/editing.md 2.9）
     @State private var guide: EditGuide?
+    /// 選んだ文字に付けるリンクの開く先を聞いている（docs/editing.md 2.10）
+    @State private var linkEdit: LinkEdit?
     /// リマインドが消えることを知らせた行。同じ行では、ノートを開いている間に1回だけ知らせる（docs/editing.md 2.5）
     @State private var remindedIDs: Set<String> = []
 
@@ -220,6 +222,7 @@ struct NoteDetailView: View {
         } message: { _ in
             Text("動かした行の期限、リマインド、コメントは消えます。その行へのリンクは、ページ全体へのリンクになります。元には戻せません。")
         }
+        .modifier(LinkAlert(edit: $linkEdit, onSave: { finishLink($0, url: $1) }, onCancel: { resumeWriting(after: $0) }))
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
                 edits: kept,
@@ -633,6 +636,8 @@ struct NoteDetailView: View {
                     onEndEditing: { if line.id == blankID { isAddingItem = false } },
                     tagInput: tagInput(for: line.id),
                     currentBlock: { lines.line(line.id)?.draft },
+                    onStyle: { styleChanged(line.id, $0) },
+                    onLink: { range, url in linkEdit = LinkEdit(lineID: line.id, block: draft, range: range, url: url) },
                     onCalendarOnly: { isCalendarOnly = $0 }
                 )
             } else if let stored = line.stored {
@@ -898,6 +903,32 @@ struct NoteDetailView: View {
         }
     }
 
+    /// 選んだ文字の装飾を変えた。文字は変わらない（docs/editing.md 2.10）。
+    private func styleChanged(_ id: String, _ block: EditableBlock) {
+        guard let draft = lines.line(id)?.draft, draft.text == block.text, draft != block else { return }
+        save(block, to: id)
+    }
+
+    /// リンクを付ける・直す・外す（`url` が nil なら外す）。終わったら、選んでいた文字の後ろから書き続けられるようにする。
+    private func finishLink(_ edit: LinkEdit, url: String?) {
+        // 開く先を入れている間に、同期などで文字が変わっていたら付けない（別の文字に付いてしまうため）
+        if let draft = lines.line(edit.lineID)?.draft, draft.text == edit.block.text {
+            styleChanged(edit.lineID, draft.restyled(in: edit.range) { $0.link = url })
+        }
+        resumeWriting(after: edit)
+    }
+
+    private func resumeWriting(after edit: LinkEdit) {
+        guard lines.line(edit.lineID)?.draft != nil else { return }
+        Task {
+            // 開く先を聞く窓が閉じ終わる前だと、キーボードが出ない
+            try? await Task.sleep(for: .milliseconds(400))
+            guard focusedID == nil || focusedID == edit.lineID else { return }
+            cursorRequest = .init(id: edit.lineID, offset: edit.range.upperBound)
+            focusedID = edit.lineID
+        }
+    }
+
     private func save(_ draft: EditableBlock, to id: String) {
         lines.updateLine(id) { $0.draft = draft }
         chain.enqueue { [model, pageID = pageID] in await model.editBlock(pageID: pageID, blockID: id, to: draft) }
@@ -1158,6 +1189,8 @@ struct EditableLineRow: View {
     var tagInput: LineTextView.TagInputCallbacks?
     /// 書いている行の今の中身（文字の装飾を出すのに使う）
     var currentBlock: (() -> EditableBlock?)?
+    var onStyle: ((EditableBlock) -> Void)?
+    var onLink: ((Range<Int>, String?) -> Void)?
     var onCalendarOnly: ((Bool) -> Void)?
 
     var body: some View {
@@ -1233,6 +1266,8 @@ struct EditableLineRow: View {
             onEndEditing: onEndEditing,
             tagInput: tagInput,
             currentBlock: currentBlock,
+            onStyle: onStyle,
+            onLink: onLink,
             allowsDates: true,
             onCalendarOnly: onCalendarOnly
         )
