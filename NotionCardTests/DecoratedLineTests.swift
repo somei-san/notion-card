@@ -163,7 +163,7 @@ final class DecoratedLineTests: XCTestCase {
 
     /// 書き始めて、書式のボタンが使えるようになるまで待つ（遅いMacでは、ウィンドウを出した直後はまだ書き始められないことがある）。
     private func focus() async {
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(30)
         while !field.isFirstResponder, ContinuousClock.now < deadline {
             field.becomeFirstResponder()
             await settle()
@@ -173,7 +173,7 @@ final class DecoratedLineTests: XCTestCase {
 
     private func select(_ range: NSRange) async {
         field.selectedRange = range
-        let deadline = ContinuousClock.now + .seconds(10)
+        let deadline = ContinuousClock.now + .seconds(30)
         while (field.delegate as? LineTextView.Coordinator)?.selectedStyle == nil, ContinuousClock.now < deadline {
             try? await Task.sleep(for: .milliseconds(50))
         }
