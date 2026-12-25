@@ -2,7 +2,7 @@ import NoteStore
 import NotionKit
 import SwiftUI
 
-/// アプリで書けない所を押したときの案内（docs/editing.md 2.9）。
+/// アプリで書けない所や、書くと消えるものがある行を押したときの案内（docs/editing.md 2.5、2.9）。
 struct EditGuide: Equatable {
     let message: String
     /// 同じ案内を続けて出したときも、消えるまでの時間を数え直す
@@ -15,6 +15,17 @@ struct EditGuide: Equatable {
     /// 字下げした行を持つ行は、種類を変えたり消したりすると、Notionで字下げした行ごと消えてしまう。
     static let kindOfParent = "字下げした行が付いているので、種類はNotionで変えられます"
     static let removingParent = "字下げした行が付いているので、消す・つなげるのはNotionでできます"
+
+    /// リマインドはAPIから見えず、行を書き換えると消える。付いていそうな、時刻のある日付の行で知らせる（docs/editing.md 2.5）。
+    static let reminder = "日付にリマインドがあると、この行を書き換えたときに消えます"
+
+    /// 書き始めた行で、リマインドが消えることを知らせるか。アプリで足してまだ送っていない行には、リマインドは無い。
+    static func warnsAboutReminder(_ line: EditLine) -> Bool {
+        guard !PendingEdit.isLocalID(line.id), let text = line.draft?.text else { return false }
+        return DateMention.segments(of: text).contains { segment in
+            if case let .date(date) = segment { date.hasTime } else { false }
+        }
+    }
 
     /// 書けないブロックを押したときの案内。押したときの動きがほかにあるもの（画像、対応しないブロック）と、
     /// 書く文字が無い区切り線は nil。
@@ -72,6 +83,7 @@ struct EditGuideBar: View {
         .padding(.horizontal, 16)
         .padding(.bottom, 8)
         .task(id: guide) {
+            LineUITextView.revealCursorInFocus()
             AccessibilityNotification.Announcement(guide.message).post()
             try? await Task.sleep(for: .seconds(5))
             if !Task.isCancelled { onClose() }
