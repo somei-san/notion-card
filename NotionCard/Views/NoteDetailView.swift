@@ -1060,6 +1060,7 @@ struct NoteDetailView: View {
     }
 
     /// アプリを離れたとき。送り終わるまで、少しだけ止めないでもらう。時間が足りなければ、残りは戻ってきたときに送る。
+    /// 移してよいかをまだ聞いていないときは、ここでは何もせず、ノートを閉じたときに聞く。
     private func groupToggledInBackground() {
         guard model.settings.groupCheckedToDos, model.settings.sinksCheckedInNotion, !toggledIDs.isEmpty else { return }
         let time = BackgroundTime(name: "groupToggled")
