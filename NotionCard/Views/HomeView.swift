@@ -150,9 +150,15 @@ struct HomeView: View {
                 options: tags,
                 counts: NoteListLogic.tagCounts(model.notes, propertyID: tagPropertyID),
                 totalCount: model.notes.count,
-                selected: selectedTag
+                selected: selectedTag,
+                notionOrder: NoteListLogic.tagOptions(
+                    snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes
+                )
             ) { tag in
                 try? model.setSelectedTag(tag, for: database.dataSourceID)
+            } onReorder: { names in
+                guard let tagPropertyID else { return }
+                Task { await model.setTagOrder(names, propertyID: tagPropertyID, for: database.dataSourceID) }
             }
         }
         .sheet(isPresented: $isShowingReorder) {

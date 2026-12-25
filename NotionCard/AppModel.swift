@@ -790,7 +790,7 @@ final class AppModel {
         lastNotesReload = Date()
         await pruneKeptEditsOnce()
         let stored = (try? await noteStore.notes(dataSourceID: id)) ?? []
-        let loadedSnapshot = (try? await noteStore.snapshot(dataSourceID: id)).map(tagCleanup.hidingRemovedTags)
+        let loadedSnapshot = (try? await noteStore.snapshot(dataSourceID: id)).map(tagCleanup.applyingChanges(to:))
         await resolveManualOrder(for: id)
         // 読んでいる間にDBが切り替わっていたら捨てる
         guard id == currentDatabase?.dataSourceID else { return }

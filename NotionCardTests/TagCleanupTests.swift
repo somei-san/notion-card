@@ -158,4 +158,34 @@ final class TagCleanupTests: XCTestCase {
         XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
         XCTAssertEqual(model.tagCleanup.message, "「#料理」を消せませんでした。タグは残っています")
     }
+
+    // MARK: - タグの並べ替え（issue #64）
+
+    func testReorderChangesNotionAndSwitchesToNotionOrder() async throws {
+        let model = try await modelAfterRemovingTag()
+        try model.setTagSort(.recent, for: "ds-1")
+        stubDataSource(["筋トレ", "料理"], method: "PATCH")
+
+        await model.setTagOrder(["筋トレ", "料理"], propertyID: "tag", for: "ds-1")
+        XCTAssertEqual(optionNames(model), ["筋トレ", "料理"], "送り終わる前から新しい順で見せる")
+        await model.tagTasks.removal?.value
+
+        XCTAssertEqual(tagPatches, 1)
+        XCTAssertEqual(optionNames(model), ["筋トレ", "料理"])
+        XCTAssertEqual(model.currentDatabase?.tagSort, .notion)
+        XCTAssertNil(model.tagCleanup.order)
+        XCTAssertNil(model.tagCleanup.message)
+    }
+
+    func testReorderFailureRestoresTheOrderAndTells() async throws {
+        let model = try await modelAfterRemovingTag()
+        transport.stub("PATCH", "/v1/data_sources/ds-1", status: 403,
+                       json: #"{"object":"error","status":403,"code":"restricted_resource","message":"x"}"#)
+
+        await model.setTagOrder(["筋トレ", "料理"], propertyID: "tag", for: "ds-1")
+        await model.tagTasks.removal?.value
+
+        XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
+        XCTAssertEqual(model.tagCleanup.message, "タグの並びをNotionに送れませんでした。元の順に戻しました")
+    }
 }
