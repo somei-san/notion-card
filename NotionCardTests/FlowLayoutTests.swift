@@ -10,7 +10,10 @@ final class FlowLayoutTests: XCTestCase {
         let long = String(repeating: "長い名前のタグ", count: 5)
         let shown = try await widths(of: ["短い", long], in: 120)
 
-        XCTAssertEqual(try XCTUnwrap(shown[long]), 120, accuracy: 0.5)
+        // 省略は文字の切れ目で起きるので、幅ちょうどにはならない
+        let limited = try XCTUnwrap(shown[long])
+        XCTAssertLessThanOrEqual(limited, 120)
+        XCTAssertGreaterThan(limited, 90, "入るところまでは文字を出す")
         let short = try XCTUnwrap(shown["短い"])
         XCTAssertGreaterThan(short, 0)
         XCTAssertLessThan(short, 60, "短いタグは中身の幅のまま")
