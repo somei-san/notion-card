@@ -19,6 +19,9 @@ public struct DateMention: Codable, Equatable, Hashable, Sendable {
         self.timeZone = timeZone
     }
 
+    /// 時刻が付いているか。
+    public var hasTime: Bool { start.contains("T") }
+
     // MARK: - 文字列の中での持ち方
 
     // 書いている文章は普通の文字列（String）で扱い、日付はその中の「1文字」として置く。
