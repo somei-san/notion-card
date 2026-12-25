@@ -146,14 +146,16 @@ struct DateCalendarView: View {
 
     private var footer: some View {
         HStack(spacing: 6) {
-            Button("クリア", role: .destructive, action: onClear)
-                .font(.system(size: 15))
-                .foregroundStyle(.red)
-                .fixedSize()
-                .padding(.horizontal, 8)
-                .frame(height: 44)
-                .contentShape(Rectangle())
-                .accessibilityHint("この日付を文章から消します")
+            Button(role: .destructive, action: onClear) {
+                Text("クリア")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.red)
+                    .fixedSize()
+                    .padding(.horizontal, 8)
+                    .frame(height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityHint("この日付を文章から消します")
             Spacer()
             if let hour = moment?.hour, let minute = moment?.minute {
                 timePicker("時", selection: hour, values: Array(0 ..< 24)) { setTime(hour: $0, minute: minute) }
@@ -167,7 +169,8 @@ struct DateCalendarView: View {
             .font(.system(size: 15))
             .fixedSize()
         }
-        // iOS 26 が足す丸い下地で幅が足りなくなり、「クリア」がつぶれるのを防ぐ
+        // iOSがキーボードの場所のボタンに足す丸い下地を付けない。付くと幅が足りず「クリア」がつぶれる。Menu にも効くよう両方指定する
+        .menuStyle(.button)
         .buttonStyle(.plain)
         .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     }
