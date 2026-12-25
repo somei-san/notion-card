@@ -68,6 +68,8 @@ struct ReorderList<Item: Identifiable, Row: View, Footer: View>: View where Item
         .accessibilityIdentifier("並べ替え：\(label(item))")
         .accessibilityAction(named: "上へ移動") { step(item, by: -1) }
         .accessibilityAction(named: "下へ移動") { step(item, by: 1) }
+        // 点と文字が別々に動いて見えないよう、行を1つのまとまりとして動かす
+        .geometryGroup()
         .offset(y: reorder?.offset(of: item.id) ?? 0)
         // つかんだ行は指にぴったりつける。よける行だけ動きをつける
         .animation(isLifted || reduceMotion ? nil : .easeOut(duration: 0.18), value: reorder?.target)
