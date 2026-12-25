@@ -89,6 +89,7 @@ jobs:
       # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
       # チームなしのローカル署名（Sign to Run Locally）でビルドする。
       # ビルドは1回だけにして、あとの2つのテストで使い回す。
+      # 機種は指定しない（Macが動き始めた直後は、機種の一覧がまだ空で「見つからない」と落ちることがある）。
       - name: アプリのビルド
         id: build
         # NotionKit が失敗しても、アプリの結果も1回で分かるようにする
@@ -97,8 +98,9 @@ jobs:
           xcodebuild build-for-testing \
             -project NotionCard.xcodeproj \
             -scheme NotionCard \
-            -destination "platform=iOS Simulator,OS=$SIMULATOR_OS,name=$SIMULATOR_NAME" \
+            -destination "generic/platform=iOS Simulator" \
             -derivedDataPath build \
+            ARCHS="$(uname -m)" \
             CODE_SIGN_STYLE=Manual \
             CODE_SIGN_IDENTITY=- \
             DEVELOPMENT_TEAM= \
