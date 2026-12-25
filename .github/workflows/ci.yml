@@ -10,8 +10,8 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # 夜の実行は、mainへのpushで止められないように分ける
-  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}
+  # 夜の実行と、手で始めた実行は、同じブランチへのpushで止められないように分ける
+  group: ci-${{ github.event_name == 'schedule' && 'nightly' || github.ref }}${{ github.event_name == 'workflow_dispatch' && '-manual' || '' }}
   cancel-in-progress: true
 
 jobs:
@@ -58,7 +58,7 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       # 夜は、本人のiPhoneと同じiOS 26で全部回す。PRとmainでは、起動も操作も速いiOS 18で回す
       # （iOS 26だと、PRごとに約33分かかった。12/25）
@@ -127,7 +127,7 @@ jobs:
       # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。
       - name: 画面のテスト
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 30
+        timeout-minutes: 45
         env:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
@@ -160,7 +160,7 @@ jobs:
             # 長いログは、落ちた段階の分だけ出す
             grep -q '^\*\* TEST .*SUCCEEDED \*\*$' "$LOG" && continue
             echo "::group::$name のログの最後"
-            tail -n $([ "$name" = ui ] && echo 2500 || echo 150) "$LOG" | cut -c 1-300
+            tail -n 150 "$LOG" | cut -c 1-300
             echo "::endgroup::"
           done
           if ls "$RUNNER_TEMP"/snapshots/iOS*/*.png >/dev/null 2>&1; then
@@ -172,10 +172,13 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
       # scripts/accept-snapshots.sh はここから取り出す。成果物の置き場所につながらない環境（クラウドのエージェント）でも使えるように
+      # 画面のテストの長いログも一緒に入れる（そのまま書くと、途中で切れて落ちたところが読めない）。
       - name: 違った画面の画像をログにも書く
         if: ${{ failure() }}
         run: |
-          cd "$RUNNER_TEMP/snapshots" 2>/dev/null || exit 0
+          mkdir -p "$RUNNER_TEMP/snapshots"
+          cd "$RUNNER_TEMP/snapshots"
+          cp "$RUNNER_TEMP/ui.log" . 2>/dev/null || true
           echo "::group::画像"
           echo "SNAPSHOTS_BEGIN"
           tar cz . | base64 -b 4000
