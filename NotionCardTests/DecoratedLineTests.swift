@@ -161,13 +161,30 @@ final class DecoratedLineTests: XCTestCase {
         get throws { try XCTUnwrap(field.delegate as? LineTextView.Coordinator) }
     }
 
-    func testFormatButtonsAppearOnlyWhileSelecting() async throws {
-        field.becomeFirstResponder()
+    /// 書き始めて、書式のボタンが使えるようになるまで待つ（遅いMacでは、ウィンドウを出した直後はまだ書き始められないことがある）。
+    private func focus() async {
+        let deadline = ContinuousClock.now + .seconds(10)
+        while !field.isFirstResponder, ContinuousClock.now < deadline {
+            field.becomeFirstResponder()
+            await settle()
+        }
         await settle()
+    }
+
+    private func select(_ range: NSRange) async {
+        field.selectedRange = range
+        let deadline = ContinuousClock.now + .seconds(10)
+        while (field.delegate as? LineTextView.Coordinator)?.selectedStyle == nil, ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        await settle()
+    }
+
+    func testFormatButtonsAppearOnlyWhileSelecting() async throws {
+        await focus()
         XCTAssertNil(field.toolbarHost.rootView.formatting)
 
-        field.selectedRange = NSRange(location: 2, length: 2)
-        await settle()
+        await select(NSRange(location: 2, length: 2))
         let formatting = try XCTUnwrap(field.toolbarHost.rootView.formatting)
         XCTAssertTrue(formatting.style.bold)
         formatting.onLink()
@@ -179,10 +196,8 @@ final class DecoratedLineTests: XCTestCase {
     }
 
     func testFormatButtonKeepsSelectionAndToggles() async throws {
-        field.becomeFirstResponder()
-        await settle()
-        field.selectedRange = NSRange(location: 0, length: 4)
-        await settle()
+        await focus()
+        await select(NSRange(location: 0, length: 4))
         XCTAssertEqual(try coordinator.selectedStyle?.style.bold, false, "一部だけ太字なら付いていない")
 
         try coordinator.toggleStyle(\.bold, in: field)
@@ -200,10 +215,8 @@ final class DecoratedLineTests: XCTestCase {
     }
 
     func testColorsReplaceKeyboardUntilSelectionEnds() async throws {
-        field.becomeFirstResponder()
-        await settle()
-        field.selectedRange = NSRange(location: 0, length: 2)
-        await settle()
+        await focus()
+        await select(NSRange(location: 0, length: 2))
         try coordinator.openColors(in: field)
         await settle()
         XCTAssertNotNil(field.inputView)
