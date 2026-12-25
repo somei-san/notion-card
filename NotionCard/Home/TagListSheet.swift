@@ -57,26 +57,24 @@ struct TagListSheet: View {
         }
     }
 
-    /// 右の持ち手をつまんで動かす。「完了」でまとめてNotionへ送る。
+    /// 「完了」でまとめてNotionへ送る。
     private var reorderList: some View {
-        List {
-            Section {
-                ForEach(reordering ?? [], id: \.name) { option in
-                    Text("#\(option.name)")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(TagColors.of(option.color).foreground)
-                        .lineLimit(1)
-                        .frame(minHeight: 32)
-                }
-                .onMove { source, destination in
-                    reordering?.move(fromOffsets: source, toOffset: destination)
-                }
-            } footer: {
-                Text("Notionのタグの並びも変わります。")
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .environment(\.editMode, .constant(.active))
+        ReorderList(
+            items: Binding(
+                get: { (reordering ?? []).map(TagRow.init) },
+                // 「キャンセル」のあとに届いた変更で、並べ替えに戻らないようにする
+                set: { rows in if reordering != nil { reordering = rows.map(\.option) } }
+            ),
+            rowHeight: 52,
+            label: { "#\($0.option.name)" },
+            row: { tag in
+                Text("#\(tag.option.name)")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(TagColors.of(tag.option.color).foreground)
+                    .lineLimit(1)
+            },
+            footer: { Text("Notionのタグの並びも変わります。") }
+        )
     }
 
     private var chips: some View {
@@ -126,4 +124,10 @@ struct TagListSheet: View {
         .accessibilityLabel("\(label)、\(count)件")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
+}
+
+/// 並べ替えの行。タグの名前は、1つの項目の中で重ならない。
+private struct TagRow: Identifiable {
+    let option: SelectOption
+    var id: String { option.name }
 }

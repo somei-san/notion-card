@@ -524,7 +524,7 @@ struct NoteDetailView: View {
             .overlay(alignment: .leading) {
                 DragHandle(
                     label: handleLabel(line),
-                    onBegin: { beginReorder(line.id, movable: movable) },
+                    onBegin: { _ in beginReorder(line.id, movable: movable) },
                     onMove: { moveReorder($0) },
                     onEnd: { endReorder(commits: $0) },
                     onStep: { step in

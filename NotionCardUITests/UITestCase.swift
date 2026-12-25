@@ -98,6 +98,13 @@ class UITestCase: XCTestCase {
         }
     }
 
+    /// Notionでのタグの並び。
+    func notionTagOrder() -> [String] {
+        let source = (notion()["data_sources"] as? [JSON])?.first { $0["id"] as? String == "notes" }
+        let tag = (source?["properties"] as? JSON)?["タグ"] as? JSON
+        return ((tag?["multi_select"] as? JSON)?["options"] as? [JSON] ?? []).compactMap { $0["name"] as? String }
+    }
+
     struct NotionPage {
         var id: String
         var title: String
@@ -151,7 +158,7 @@ class UITestCase: XCTestCase {
 
     // MARK: - 画面の操作
 
-    func wait(_ element: XCUIElement, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+    func wait(_ element: XCUIElement, timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) {
         // waitForExistence は、もう出ていても1秒かかるので先に見る
         XCTAssertTrue(element.exists || element.waitForExistence(timeout: timeout), "出てこない：\(element)", file: file, line: line)
     }
@@ -161,10 +168,11 @@ class UITestCase: XCTestCase {
     }
 
     /// 中身がこうなるまで待つ。画面が開いた直後は、まだ空のことがある。
+    /// 遅いMacでは、起動して最初の1回が15秒では足りないことがあった。
     func waitForValue(_ element: XCUIElement, _ value: String, file: StaticString = #filePath, line: UInt = #line) {
         wait(element, file: file, line: line)
         let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
-        let result = XCTWaiter.wait(for: [matches], timeout: 15)
+        let result = XCTWaiter.wait(for: [matches], timeout: 30)
         XCTAssertEqual(result, .completed, "「\(value)」にならない：\(element.value ?? "")", file: file, line: line)
     }
 
@@ -216,7 +224,7 @@ class UITestCase: XCTestCase {
     /// この入力欄にカーソルが入るまで待つ。
     func waitForFocus(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 10), .completed, "カーソルが入らない", file: file, line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 30), .completed, "カーソルが入らない", file: file, line: line)
     }
 
     /// カーソルのある行に打つ。
