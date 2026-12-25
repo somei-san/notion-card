@@ -158,8 +158,13 @@ struct LineTextView: UIViewRepresentable {
         if style.italic { attributes[.uprightFont] = font }
         if style.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
         if style.underline || style.link != nil { attributes[.underlineStyle] = NSUnderlineStyle.single.rawValue }
-        if style.code { attributes[.backgroundColor] = UIColor(Palette.codeBackground) }
-        if let background = RichTextRenderer.backgroundColor(style.color) { attributes[.backgroundColor] = UIColor(background) }
+        if style.code { attributes[.foregroundColor] = UIColor(Palette.inlineCodeText) }
+        let background = RichTextRenderer.backgroundColor(style.color)
+        if style.code {
+            attributes[.codeBox] = background.map { UIColor($0) } ?? CodeBox.color
+        } else if let background {
+            attributes[.backgroundColor] = UIColor(background)
+        }
         if let link = style.link {
             attributes[.foregroundColor] = UIColor(Color.accentColor)
             attributes[.noteLink] = link
@@ -290,6 +295,8 @@ struct LineTextView: UIViewRepresentable {
                 block, attributes: { parent.styledAttributes($0) }, dark: isDark, selectedOffset: calendar?.offset
             )
             slant(view.textStorage)
+            CodeBox.addSpacing(to: view.textStorage)
+            view.setNeedsLayout()
             let length = view.attributedText.length
             view.selectedRange = NSRange(location: min(selection.location, length), length: 0)
             shownRuns = block.runs
@@ -412,7 +419,9 @@ struct LineTextView: UIViewRepresentable {
                 location += length
             }
             slant(storage)
+            CodeBox.addSpacing(to: storage)
             storage.endEditing()
+            view.setNeedsLayout()
             shownRuns = block.runs
             updateTypingAttributes(view)
         }
@@ -714,6 +723,8 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     /// リンクの長押し：開かずに、押した所へカーソルを入れる
     private lazy var linkPress = UILongPressGestureRecognizer(target: self, action: #selector(linkPressed))
     private var inputHost: UIHostingController<AnyView>?
+    /// コードの文字の後ろに描く囲み
+    var codeBoxes: [CALayer] = []
     var onBackspaceAtStart: (() -> Void)?
     /// どの行の入力欄か
     var lineID: String?
@@ -727,6 +738,8 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
+        // 行の先頭のコードの囲みは、左へ少しはみ出す
+        clipsToBounds = false
         placeholderLabel.textColor = UIColor(Palette.faint)
         placeholderLabel.isUserInteractionEnabled = false
         placeholderLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -745,6 +758,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         linkPress.delegate = self
         linkPress.minimumPressDuration = 0.4
         addGestureRecognizer(linkPress)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        drawCodeBoxes()
     }
 
     // MARK: - 日付

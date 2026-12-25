@@ -36,6 +36,9 @@ enum Palette {
     })
     static let banner = Color(light: 0xECEAE4, dark: 0x2A2A2A)
     static let codeBackground = Color(light: 0xF3F2EF, dark: 0x1E1E1E)
+    /// 文の中のコード（Notionに近い、赤い文字と灰色の地）
+    static let inlineCodeText = Color(light: 0xC7352B, dark: 0xFF7B72)
+    static let inlineCodeBackground = Color(light: 0xECEBE8, dark: 0x333333)
     static let line = Color(UIColor { traits in
         traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.14) : UIColor(white: 0, alpha: 0.1)
     })

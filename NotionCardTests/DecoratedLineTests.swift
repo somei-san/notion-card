@@ -223,6 +223,13 @@ final class DecoratedLineTests: XCTestCase {
         XCTAssertEqual(box.block.commonStyle(in: 0 ..< 4).code, true)
         XCTAssertEqual(field.selectedRange, NSRange(location: 0, length: 4))
         XCTAssertEqual(field.toolbarHost.rootView.formatting?.style.code, true)
+        // 文字の後ろに、角丸の囲みを1つ描く
+        XCTAssertEqual(field.codeBoxes.count, 1)
+        let text = try rect(of: NSRange(location: 0, length: 4))
+        let box = try XCTUnwrap(field.codeBoxes.first).frame
+        XCTAssertEqual(box.minX, text.minX - CodeBox.padding, accuracy: 1)
+        XCTAssertEqual(box.maxX, text.maxX - CodeBox.spacing + CodeBox.padding, accuracy: 1)
+        XCTAssertGreaterThan(box.height, 12)
 
         field.selectedRange = NSRange(location: 4, length: 0)
         await settle()

@@ -19,7 +19,9 @@ enum RichTextRenderer {
             var font = Font.system(size: baseSize)
             if a.code {
                 font = .system(size: baseSize * 0.88, design: .monospaced)
-                piece.backgroundColor = Palette.codeBackground
+                // 読むだけの行では角丸にできないので、四角く塗る
+                piece.backgroundColor = Palette.inlineCodeBackground
+                piece.foregroundColor = Palette.inlineCodeText
             }
             if a.bold || bold { font = font.bold() }
             piece.font = font
