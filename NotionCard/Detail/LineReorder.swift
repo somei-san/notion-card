@@ -91,13 +91,19 @@ final class RowHeights {
 ///
 /// SwiftUIのジェスチャーだとスクロールに横取りされて途中で終わることがあるので、UIKitで受ける。
 struct DragHandle: UIViewRepresentable {
-    var label: String
-    var onBegin: () -> Void
+    /// 読み上げに使う名前。nil なら読み上げの対象にしない（行のほうで読み上げる）
+    var label: String?
+    /// つかむまでに押し続ける時間
+    var pressDuration: TimeInterval = 0
+    /// つまんでいる間、シートを下げるなどのほかの操作を同時に効かせない
+    var isExclusive = false
+    /// つかんだ所の、上の端からの距離を渡す
+    var onBegin: (CGFloat) -> Void
     /// つまんだ所からの距離（本文が流れた分も含む）
     var onMove: (CGFloat) -> Void
     /// 離したら true、途中でやめたら false
     var onEnd: (Bool) -> Void
-    var onStep: (Int) -> Void
+    var onStep: (Int) -> Void = { _ in }
 
     func makeUIView(context: Context) -> DragHandleView { DragHandleView() }
 
@@ -105,6 +111,9 @@ struct DragHandle: UIViewRepresentable {
         view.onBegin = onBegin
         view.onMove = onMove
         view.onEnd = onEnd
+        view.pressDuration = pressDuration
+        view.isExclusive = isExclusive
+        guard let label else { return }
         view.isAccessibilityElement = true
         view.accessibilityLabel = "\(label)を並び替える"
         view.accessibilityCustomActions = [
@@ -117,9 +126,19 @@ struct DragHandle: UIViewRepresentable {
 }
 
 final class DragHandleView: UIView, UIGestureRecognizerDelegate {
-    var onBegin: () -> Void = {}
+    var onBegin: (CGFloat) -> Void = { _ in }
     var onMove: (CGFloat) -> Void = { _ in }
     var onEnd: (Bool) -> Void = { _ in }
+
+    var isExclusive = false
+    var pressDuration: TimeInterval = 0 {
+        didSet {
+            guard pressDuration != oldValue else { return }
+            press.minimumPressDuration = pressDuration
+            // 長く押す形では、待っている間に動いたらスクロールに譲る
+            press.allowableMovement = pressDuration > 0 ? 10 : .greatestFiniteMagnitude
+        }
+    }
 
     private let press = UILongPressGestureRecognizer()
     private weak var scrollView: UIScrollView?
@@ -140,16 +159,17 @@ final class DragHandleView: UIView, UIGestureRecognizerDelegate {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) は使わない") }
 
-    /// 本文のスクロールより先に受ける。
+    /// スクロールより先に受ける。長く押す形では、スクロールは待たせず、先に動いたほうを効かせる。
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-        other is UIPanGestureRecognizer && other.view is UIScrollView
+        guard other is UIPanGestureRecognizer else { return false }
+        return other.view is UIScrollView ? pressDuration == 0 : isExclusive
     }
 
     /// 画面の左端から右へなぞって戻る操作は、つまみの上でも効くようにする。
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        !(other.view is UIScrollView)
+        !isExclusive && !(other.view is UIScrollView)
     }
 
     @objc private func pressed() {
@@ -158,7 +178,7 @@ final class DragHandleView: UIView, UIGestureRecognizerDelegate {
             scrollView = sequence(first: superview, next: { $0?.superview }).lazy.compactMap { $0 as? UIScrollView }.first
             start = press.location(in: scrollView)
             isMovingVertically = false
-            onBegin()
+            onBegin(press.location(in: self).y)
             let link = CADisplayLink(target: self, selector: #selector(tick))
             link.add(to: .main, forMode: .common)
             self.link = link
@@ -166,7 +186,7 @@ final class DragHandleView: UIView, UIGestureRecognizerDelegate {
             let location = press.location(in: scrollView)
             // 横へなぞったら並び替えではない（前の画面へ戻る操作など）
             if abs(location.y - start.y) > 10 { isMovingVertically = true }
-            if !isMovingVertically, abs(location.x - start.x) > 24 {
+            if !isExclusive, !isMovingVertically, abs(location.x - start.x) > 24 {
                 press.isEnabled = false
                 press.isEnabled = true
                 return

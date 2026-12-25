@@ -1,7 +1,7 @@
 import NoteStore
 import SwiftUI
 
-/// カードを自分で並べる画面（仕様4.1、issue #39）。右の持ち手をつまんで動かす。動かすたびに端末に残す。
+/// カードを自分で並べる画面（仕様4.1、issue #39）。行をつかんで動かす。動かすたびに端末に残す。
 ///
 /// 一覧のカードは高さの違う2列なので、そこで直接動かすと行き先が分かりにくい。1列の行にして並べる。
 struct NoteReorderView: View {
@@ -14,8 +14,12 @@ struct NoteReorderView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(notes) { note in
+            ReorderList(
+                items: $notes,
+                rowHeight: 60,
+                label: { "\(NoteListLogic.headline($0))、\(NoteListLogic.dateLabel($0.lastEditedTime))" },
+                onChange: { onChange($0.map(\.id)) },
+                row: { note in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(NoteListLogic.headline(note))
                             .font(.system(size: 16, weight: .medium))
@@ -25,15 +29,9 @@ struct NoteReorderView: View {
                             .font(.system(size: 12))
                             .foregroundStyle(Palette.sub)
                     }
-                    .frame(minHeight: 40)
-                }
-                .onMove { source, destination in
-                    notes.move(fromOffsets: source, toOffset: destination)
-                    onChange(notes.map(\.id))
-                }
-            }
-            .listStyle(.plain)
-            .environment(\.editMode, .constant(.active))
+                },
+                footer: { EmptyView() }
+            )
             .navigationTitle("カードを並べる")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

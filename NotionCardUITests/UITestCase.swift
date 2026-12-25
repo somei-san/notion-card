@@ -83,6 +83,13 @@ class UITestCase: XCTestCase {
         }
     }
 
+    /// Notionでのタグの並び。
+    func notionTagOrder() -> [String] {
+        let source = (notion()["data_sources"] as? [JSON])?.first { $0["id"] as? String == "notes" }
+        let tag = (source?["properties"] as? JSON)?["タグ"] as? JSON
+        return ((tag?["multi_select"] as? JSON)?["options"] as? [JSON] ?? []).compactMap { $0["name"] as? String }
+    }
+
     struct NotionPage {
         var id: String
         var title: String
