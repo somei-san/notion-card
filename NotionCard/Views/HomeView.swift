@@ -77,6 +77,7 @@ struct HomeView: View {
             }
         }
         .modifier(TagCleanupPrompt())
+        .modifier(SinkQuestionPrompt())
         .environment(network)
     }
 
