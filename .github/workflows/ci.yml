@@ -160,7 +160,7 @@ jobs:
             # 長いログは、落ちた段階の分だけ出す
             grep -q '^\*\* TEST .*SUCCEEDED \*\*$' "$LOG" && continue
             echo "::group::$name のログの最後"
-            tail -n $([ "$name" = ui ] && echo 2500 || echo 150) "$LOG" | cut -c 1-300
+            tail -n 150 "$LOG" | cut -c 1-300
             echo "::endgroup::"
           done
           if ls "$RUNNER_TEMP"/snapshots/iOS*/*.png >/dev/null 2>&1; then
@@ -172,10 +172,13 @@ jobs:
             } >> "$GITHUB_STEP_SUMMARY"
           fi
       # scripts/accept-snapshots.sh はここから取り出す。成果物の置き場所につながらない環境（クラウドのエージェント）でも使えるように
+      # 画面のテストの長いログも一緒に入れる（そのまま書くと、途中で切れて落ちたところが読めない）。
       - name: 違った画面の画像をログにも書く
         if: ${{ failure() }}
         run: |
-          cd "$RUNNER_TEMP/snapshots" 2>/dev/null || exit 0
+          mkdir -p "$RUNNER_TEMP/snapshots"
+          cd "$RUNNER_TEMP/snapshots"
+          cp "$RUNNER_TEMP/ui.log" . 2>/dev/null || true
           echo "::group::画像"
           echo "SNAPSHOTS_BEGIN"
           tar cz . | base64 -b 4000

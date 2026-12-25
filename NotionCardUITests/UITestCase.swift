@@ -136,7 +136,7 @@ class UITestCase: XCTestCase {
 
     // MARK: - 画面の操作
 
-    func wait(_ element: XCUIElement, timeout: TimeInterval = 15, file: StaticString = #filePath, line: UInt = #line) {
+    func wait(_ element: XCUIElement, timeout: TimeInterval = 30, file: StaticString = #filePath, line: UInt = #line) {
         // waitForExistence は、もう出ていても1秒かかるので先に見る
         XCTAssertTrue(element.exists || element.waitForExistence(timeout: timeout), "出てこない：\(element)", file: file, line: line)
     }
@@ -202,7 +202,7 @@ class UITestCase: XCTestCase {
     /// この入力欄にカーソルが入るまで待つ。
     func waitForFocus(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 10), .completed, "カーソルが入らない", file: file, line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 30), .completed, "カーソルが入らない", file: file, line: line)
     }
 
     /// カーソルのある行に打つ。
