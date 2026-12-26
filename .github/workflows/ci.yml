@@ -85,6 +85,7 @@ jobs:
       # NotionKit はシミュレーターで走らせると余計に3分ほどかかるので、swift test で回す。
       # シミュレーターを同時に起動すると、取り合いで1分が9分になったので(12/24)、使い終わってから次へ進む
       - name: NotionKit のテスト
+        if: false
         id: notionkit
         run: swift test --package-path Packages/NotionKit
       # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
@@ -94,7 +95,7 @@ jobs:
       - name: アプリのビルド
         id: build
         # NotionKit が失敗しても、アプリの結果も1回で分かるようにする
-        if: ${{ !cancelled() && steps.notionkit.outcome != 'skipped' }}
+        if: ${{ !cancelled() }}
         run: |
           xcodebuild build-for-testing \
             -project NotionCard.xcodeproj \
@@ -118,16 +119,24 @@ jobs:
       - name: アプリのテスト
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
         run: |
+          for n in 1 2 3; do (exec yes > /dev/null) & done
+          set +e
           xcodebuild test-without-building \
             -xctestrun build/Build/Products/*.xctestrun \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:NotionCardTests \
+            -only-testing:NotionCardTests/ComposingShortcutTests/testCancellingNextConversionRemovesMark \
+            -only-testing:NotionCardTests/MarkedTextTests/testDateCandidatesAppearWhileConvertingAndReplaceTheMark \
+            -test-iterations 15 -test-repetition-relaunch-enabled YES \
             > "$RUNNER_TEMP/unit.log" 2>&1
+          code=$?
+          kill $(jobs -p)
+          grep -E "FOCUS|^Test Case|error:" "$RUNNER_TEMP/unit.log" | cut -c1-260
+          exit $code
       # PRとmainでは、よく使う動線（CoreFlowTests）だけ。画面の画像（ScreenTests）と残りの動線は夜。
       # 画面の画像までPRごとに回すと、速いiOS 18でも約9分増える（12/25）。
       # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。
       - name: 画面のテスト
-        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
+        if: false
         timeout-minutes: 45
         env:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots

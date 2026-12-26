@@ -1059,8 +1059,17 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     override func becomeFirstResponder() -> Bool {
         if !isFirstResponder { onWillFocus?() }
         let isFocused = super.becomeFirstResponder()
+        print("FOCUS become \(lineID ?? "-") -> \(isFocused) window=\(window != nil) key=\(window?.isKeyWindow ?? false) state=\(UIApplication.shared.applicationState.rawValue) t=\(Date())")
         if isFocused { Self.lastFocused = self }
         return isFocused
+    }
+
+    override func resignFirstResponder() -> Bool {
+        if isFirstResponder {
+            print("FOCUS resign \(lineID ?? "-") key=\(window?.isKeyWindow ?? false) hidden=\(window?.isHidden ?? true) state=\(UIApplication.shared.applicationState.rawValue) t=\(Date())")
+            for line in Thread.callStackSymbols.prefix(28) { print("FOCUS   \(line)") }
+        }
+        return super.resignFirstResponder()
     }
 
     override func deleteBackward() {
