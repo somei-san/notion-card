@@ -145,6 +145,11 @@ final class NoteListLogicTests: XCTestCase {
         let long = FadingCutLayout.fit(contentHeight: PreviewMetrics.height(lines: 7), maxLines: 6)
         XCTAssertTrue(long.isCut)
         XCTAssertEqual(long.height, limit)
+
+        // 文字を大きくしていても、同じ行数で切る
+        let large = PreviewMetrics.height(lines: 6, fontSize: 18)
+        XCTAssertGreaterThan(large, limit)
+        XCTAssertFalse(FadingCutLayout.fit(contentHeight: large, maxLines: 6, fontSize: 18).isCut)
     }
 
     func testBlankNote() {

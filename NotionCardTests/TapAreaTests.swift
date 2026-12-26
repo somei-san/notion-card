@@ -124,6 +124,14 @@ final class TapAreaTests: XCTestCase {
         XCTAssertGreaterThan(BodyText.scaled(16, compatibleWith: large), 16)
     }
 
+    /// 一覧の文字も、大きい設定では広げ、小さい設定では縮めない。特大の設定では広げるのを止める。
+    func testListTextFollowsLargerSettingsUpToALimit() {
+        XCTAssertEqual(ListText.scaled(13, for: .xSmall), 13)
+        XCTAssertEqual(ListText.scaled(13, for: .large), 13)
+        XCTAssertGreaterThan(ListText.scaled(13, for: .xLarge), 13)
+        XCTAssertEqual(ListText.scaled(13, for: .accessibility5), ListText.scaled(13, for: .xxxLarge))
+    }
+
     private func rowHeight(_ kind: EditableBlock.Kind, _ text: String) -> CGFloat {
         let row = EditableLineRow(
             id: "0",
