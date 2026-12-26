@@ -23,7 +23,6 @@ struct TagChipsBar: View {
                     }
             }
         }
-        .padding(.vertical, 6)
     }
 
     private var hasTags: Bool { tags.first != nil || !tags.others.isEmpty }
@@ -44,6 +43,8 @@ struct TagChipsBar: View {
                 .id(Self.allID)
                 ForEach(tags.others, id: \.name) { chip($0) }
             }
+            // 外側に付けると、チップの上下の線がスクロールの枠で切れる
+            .padding(.vertical, 6)
         }
         // 余白ではなくマージンにして、選んだチップまで送ったときも、薄れる所にかからないようにする
         .contentMargins(.leading, hasTags ? Self.gap : 20, for: .scrollContent)
