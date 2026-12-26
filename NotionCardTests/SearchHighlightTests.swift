@@ -2,20 +2,15 @@ import XCTest
 @testable import NotionCard
 
 final class SearchHighlightTests: XCTestCase {
-    private func hits(_ text: String, _ query: String) -> [String] {
-        SearchHighlight.ranges(in: text, query: query).map { String(text[$0]) }
+    func testColorsOnlyTheHits() {
+        let text = SearchHighlight.attributed("🍅と牛乳とパン", hits: [3..<5, 6..<8])
+        let colored = text.runs.filter { $0.backgroundColor != nil }.map { String(text[$0.range].characters) }
+        XCTAssertEqual(colored, ["牛乳", "パン"])
     }
 
-    func testFindsEveryTerm() {
-        XCTAssertEqual(hits("カレーとカレーうどん", "カレー"), ["カレー", "カレー"])
-        XCTAssertEqual(hits("牛乳とパンを買う", "パン　牛乳"), ["パン", "牛乳"], "全角の空白でも区切る")
-        XCTAssertEqual(hits("Swiftのメモ", "swift ＳＷＩＦＴ"), ["Swift", "Swift"])
-    }
-
-    func testNoHits() {
-        XCTAssertTrue(hits("カレー", "").isEmpty)
-        XCTAssertTrue(hits("", "カレー").isEmpty)
-        XCTAssertTrue(hits("カレー", "うどん").isEmpty)
+    func testIgnoresHitsOutsideTheText() {
+        let text = SearchHighlight.attributed("牛乳", hits: [1..<5])
+        XCTAssertTrue(text.runs.allSatisfy { $0.backgroundColor == nil })
     }
 
     func testRecentSearchesKeepNewestWithoutDuplicates() {

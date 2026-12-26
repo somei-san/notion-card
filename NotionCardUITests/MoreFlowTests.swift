@@ -349,6 +349,21 @@ final class MoreFlowTests: UITestCase {
         wait(app.staticTexts["1件"])
     }
 
+    /// ひらがなの読みでも、打ち間違えても見つかる
+    func testLooseSearch() {
+        launch()
+        wait(card("基本のカレー"))
+        tap(app.buttons["検索"])
+        let field = app.searchFields.firstMatch
+        tap(field)
+        field.typeText("きほんのかれー")
+        wait(button(containing: "基本のカレー"))
+        wait(app.staticTexts["1件"])
+        field.typeText(XCUIKeyboardKey.delete.rawValue + XCUIKeyboardKey.delete.rawValue + "ね")
+        wait(app.staticTexts["近い言葉で見つかったノート 1件"])
+        wait(button(containing: "基本のカレー"))
+    }
+
     /// 検索の結果が出ているとき、欄の右の×で一覧に戻る
     func testCloseSearch() {
         search("にんじん")

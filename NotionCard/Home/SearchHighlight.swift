@@ -2,29 +2,17 @@ import SwiftUI
 
 /// 検索の結果で、見つかった言葉を目立たせる（issue #42）。
 enum SearchHighlight {
-    static func attributed(_ text: String, query: String) -> AttributedString {
+    /// - Parameter hits: 見つかった所（UTF-16の位置）。読みで見つけたときなど、打った言葉と同じ文字とは限らない。
+    static func attributed(_ text: String, hits: [Range<Int>]) -> AttributedString {
         var result = AttributedString(text)
-        for range in ranges(in: text, query: query) {
-            guard let lower = AttributedString.Index(range.lowerBound, within: result),
-                  let upper = AttributedString.Index(range.upperBound, within: result) else { continue }
+        let length = text.utf16.count
+        for hit in hits where hit.upperBound <= length {
+            guard let lower = AttributedString.Index(String.Index(utf16Offset: hit.lowerBound, in: text), within: result),
+                  let upper = AttributedString.Index(String.Index(utf16Offset: hit.upperBound, in: text), within: result)
+            else { continue }
             result[lower..<upper].backgroundColor = Palette.searchHit
             result[lower..<upper].foregroundColor = Palette.text
         }
         return result
-    }
-
-    /// 空白で区切った語ごとに、見つかった所を全部返す。大文字と小文字、全角と半角は区別しない。
-    static func ranges(in text: String, query: String) -> [Range<String.Index>] {
-        query.split(whereSeparator: \.isWhitespace).flatMap { term -> [Range<String.Index>] in
-            var found: [Range<String.Index>] = []
-            var start = text.startIndex
-            while let range = text.range(
-                of: term, options: [.caseInsensitive, .widthInsensitive], range: start..<text.endIndex
-            ), !range.isEmpty {
-                found.append(range)
-                start = range.upperBound
-            }
-            return found
-        }
     }
 }

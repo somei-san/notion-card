@@ -21,43 +21,10 @@ struct SearchView: View {
         List {
             if query.isEmpty {
                 recentSearches
-            } else if !results.isEmpty {
-                Text("\(results.count.formatted())件")
-                    .listFont(12)
-                    .foregroundStyle(Palette.sub)
-                    .listRowSeparator(.hidden)
             }
-            ForEach(results) { result in
-                Button {
-                    model.rememberSearch(searchedQuery)
-                    openedNote = result.note
-                } label: {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(result.note.title.isEmpty
-                            ? AttributedString("無題")
-                            : SearchHighlight.attributed(result.note.title, query: searchedQuery))
-                            .listFont(16, weight: .semibold)
-                            .foregroundStyle(Palette.text)
-                        if let snippet = result.snippet {
-                            Text(SearchHighlight.attributed(snippet, query: searchedQuery))
-                                .listFont(13)
-                                .foregroundStyle(Palette.sub)
-                                .lineLimit(2)
-                        }
-                        HStack(spacing: 6) {
-                            let tags = tagPropertyID.map { result.note.tags(propertyID: $0) } ?? []
-                            ForEach(tags.prefix(3), id: \.name) { SmallTagChip(option: $0) }
-                            Text(NoteListLogic.dateLabel(result.note.lastEditedTime))
-                                .listFont(11)
-                                .foregroundStyle(Palette.sub)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-            }
+            let near = results.filter(\.isNear)
+            section("\((results.count - near.count).formatted())件", results.filter { !$0.isNear })
+            section("近い言葉で見つかったノート \(near.count.formatted())件", near)
         }
         .listStyle(.plain)
         .overlay {
@@ -72,6 +39,7 @@ struct SearchView: View {
             // 欄の右の×（iOS 18までは「キャンセル」）で、そのまま一覧に戻る。結果を開いたときは戻さない
             if !isActive, openedNote == nil { dismiss() }
         }
+        .task { await model.prepareSearch(in: dataSourceID) }
         .task(id: query) {
             // 打つたびに探す（少し待って、打ち終わってから）
             try? await Task.sleep(for: .milliseconds(200))
@@ -83,6 +51,48 @@ struct SearchView: View {
         }
         .navigationDestination(item: $openedNote) { note in
             NoteDetailView(note: note, tagPropertyID: tagPropertyID)
+        }
+    }
+
+    /// 見つかったノート。1件も無ければ見出しも出さない。
+    @ViewBuilder
+    private func section(_ title: String, _ results: [SearchResult]) -> some View {
+        if !results.isEmpty {
+            Text(title)
+                .listFont(12)
+                .foregroundStyle(Palette.sub)
+                .listRowSeparator(.hidden)
+        }
+        ForEach(results) { result in
+            Button {
+                model.rememberSearch(searchedQuery)
+                openedNote = result.note
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(result.note.title.isEmpty
+                        ? AttributedString("無題")
+                        : SearchHighlight.attributed(result.note.title, hits: result.titleHits))
+                        .listFont(16, weight: .semibold)
+                        .foregroundStyle(Palette.text)
+                    if let snippet = result.snippet {
+                        Text(SearchHighlight.attributed(snippet, hits: result.snippetHits))
+                            .listFont(13)
+                            .foregroundStyle(Palette.sub)
+                            .lineLimit(2)
+                    }
+                    HStack(spacing: 6) {
+                        let tags = tagPropertyID.map { result.note.tags(propertyID: $0) } ?? []
+                        ForEach(tags.prefix(3), id: \.name) { SmallTagChip(option: $0) }
+                        Text(NoteListLogic.dateLabel(result.note.lastEditedTime))
+                            .listFont(11)
+                            .foregroundStyle(Palette.sub)
+                    }
+                }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 

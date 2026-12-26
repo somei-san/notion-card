@@ -450,6 +450,11 @@ final class AppModel {
         (try? await noteStore.search(dataSourceID: dataSourceID, query: query)) ?? []
     }
 
+    /// 検索の画面を開いたとき。最初の検索を待たせないよう、漢字の読みを先に付けておく。
+    func prepareSearch(in dataSourceID: String) async {
+        try? await noteStore.prepareSearch(dataSourceID: dataSourceID)
+    }
+
     /// 結果を開いた言葉を覚える（issue #42）。打っている途中の言葉は残さない。
     func rememberSearch(_ query: String) {
         settings.rememberSearch(query)
