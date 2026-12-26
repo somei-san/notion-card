@@ -11,6 +11,7 @@ final class KeyboardBarTests: XCTestCase {
     private final class Box: ObservableObject {
         @Published var texts = ["", DateMention(start: "2026-12-25").token + " まで"]
         @Published var focusedID: String?
+        @Published var cursorRequest: LineTextView.CursorRequest?
     }
 
     private struct Host: View {
@@ -24,7 +25,7 @@ final class KeyboardBarTests: XCTestCase {
                             id: "\(index)",
                             text: $box.texts[index],
                             focusedID: $box.focusedID,
-                            cursorRequest: .constant(nil),
+                            cursorRequest: $box.cursorRequest,
                             toolbar: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}),
                             allowsDates: true
                         )
@@ -141,6 +142,34 @@ final class KeyboardBarTests: XCTestCase {
         XCTAssertFalse(fields[0].isFirstResponder)
         await focus(1)
         XCTAssertEqual(box.focusedID, "1")
+    }
+
+    /// 改行で下に行ができて、そこへ移るとき、キーボードが途中で隠れない（issue #95）。
+    func testKeyboardStaysWhileMovingToNewLine() async throws {
+        await focus(0)
+        var hides = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillHideNotification, object: nil, queue: nil
+        ) { _ in hides += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        for index in 2 ..< 5 {
+            box.texts.append("")
+            box.cursorRequest = .init(id: "\(index)", offset: 0)
+            box.focusedID = "\(index)"
+            for _ in 0 ..< 50 where LineUITextView.focused?.lineID != "\(index)" {
+                try await Task.sleep(for: .milliseconds(100))
+            }
+            XCTAssertEqual(LineUITextView.focused?.lineID, "\(index)", "新しい行へ移る")
+            XCTAssertEqual(box.focusedID, "\(index)")
+        }
+        try await Task.sleep(for: .milliseconds(700))
+        XCTAssertEqual(hides, 0, "キーボードが隠れた回数")
+
+        // 閉じるときは、ちゃんと隠れる
+        box.focusedID = nil
+        for _ in 0 ..< 50 where LineUITextView.focused != nil { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertNil(LineUITextView.focused)
     }
 
     func testInsetFollowsCalendar() async throws {
