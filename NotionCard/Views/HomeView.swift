@@ -90,9 +90,12 @@ struct HomeView: View {
     private func content(_ database: RegisteredDatabase) -> some View {
         let selectedTag = tagPropertyID == nil ? nil : database.selectedTag
         let shown = NoteListLogic.filter(model.notes, propertyID: tagPropertyID, tag: selectedTag)
-        let tags = NoteListLogic.sortedTags(
-            NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes),
-            by: database.tagSort, recent: database.recentTags
+        let tags = TagLineup(
+            NoteListLogic.sortedTags(
+                NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes),
+                by: database.tagSort, recent: database.recentTags
+            ),
+            first: database.firstTag
         )
         let columns = NoteListLogic.columns(
             shown,
@@ -114,7 +117,7 @@ struct HomeView: View {
                     }
                 }
                 if tagPropertyID != nil {
-                    TagChipsBar(options: tags, selected: selectedTag) { tag in
+                    TagChipsBar(tags: tags, selected: selectedTag) { tag in
                         try? model.setSelectedTag(tag, for: database.dataSourceID)
                     } onShowAll: {
                         isShowingTagList = true
@@ -147,7 +150,7 @@ struct HomeView: View {
         }
         .sheet(isPresented: $isShowingTagList) {
             TagListSheet(
-                options: tags,
+                tags: tags,
                 counts: NoteListLogic.tagCounts(model.notes, propertyID: tagPropertyID),
                 totalCount: model.notes.count,
                 selected: selectedTag,
@@ -156,6 +159,8 @@ struct HomeView: View {
                 )
             ) { tag in
                 try? model.setSelectedTag(tag, for: database.dataSourceID)
+            } onChangeFirst: { option in
+                try? model.setFirstTag(option, for: database.dataSourceID)
             } onReorder: { names in
                 guard let tagPropertyID else { return }
                 Task { await model.setTagOrder(names, propertyID: tagPropertyID, for: database.dataSourceID) }

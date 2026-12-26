@@ -14,11 +14,13 @@ final class SettingsTests: XCTestCase {
     func testChangingTagPropertyResetsSelectedTag() throws {
         var database = RegisteredDatabase(dataSource: try dataSource())
         database.selectTag("料理")
+        database.firstTag = FirstTag(SelectOption(id: "o0", name: "料理", color: .blue))
 
         database.setTagProperty(.unused)
 
         XCTAssertEqual(database.tagProperty, .unused)
         XCTAssertNil(database.selectedTag)
+        XCTAssertNil(database.firstTag)
     }
 
     func testRenamedPropertyKeepsSelectedTag() throws {
