@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # 夜（日本時間の3時17分）に、画面を操作するテストを全部回す
+  # 夜（日本時間の3時17分。GitHubの都合で朝まで遅れることがある）に、画面を操作するテストを全部回す
   schedule:
     - cron: '17 18 * * *'
   workflow_dispatch:
@@ -35,10 +35,11 @@ jobs:
           set -euo pipefail
           code=true
           if [ "$EVENT" = schedule ]; then
-            # 前の夜からmainが変わっていなければ、結果も同じなので回さない
-            since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-            count=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=main&since=$since&per_page=1" -q length)
-            [ "$count" -gt 0 ] || code=false
+            # 前の夜の実行とmainが同じコミットなら、結果も同じなので回さない。
+            # 時刻では比べない（GitHubの定期実行は数時間遅れることがあり、変更を見落とす。12/26は4時間半遅れた）
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=schedule&status=completed&per_page=1" \
+              -q '.workflow_runs[0].head_sha // ""') || last= # 調べられなければ回す
+            [ "$last" != "$GITHUB_SHA" ] || code=false
           fi
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
