@@ -502,20 +502,15 @@ struct NoteDetailView: View {
         return VStack(alignment: .leading, spacing: 0) { content() }
             .padding(.leading, handleInset)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                if isLifted {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(Palette.banner)
-                        .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
-                        .padding(.horizontal, -12)
-                }
-            }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [rowHeights] height in
                 rowHeights.values[line.id] = height
             }
+            .lifted(isLifted, inset: -12, reduceMotion: reduceMotion)
+            // 中の文字とボックスが別々に動いて見えないよう、行を1つのまとまりとして動かす
+            .geometryGroup()
             .offset(y: reorder?.offset(of: line.id) ?? 0)
             // つまんだ行は指にぴったりつける。よける行だけ動きをつける
-            .animation(isLifted || reduceMotion ? nil : .easeOut(duration: 0.18), value: reorder?.target)
+            .animation(isLifted || reduceMotion ? nil : ReorderMotion.settle, value: reorder?.target)
             .zIndex(isLifted ? 1 : 0)
     }
 
@@ -579,7 +574,7 @@ struct NoteDetailView: View {
     /// 画面の行を動かし、確認が要るなら出す。
     private func finishMove(_ id: String, _ destination: LineReorder.Destination) {
         var move: LineMove?
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : ReorderMotion.settle) {
             reorder = nil
             if case let .after(after) = destination, let index = lines.firstIndex(where: { $0.id == id }) {
                 move = LineMove(id: id, after: after, from: index > 0 ? lines[index - 1].id : nil)
@@ -607,7 +602,7 @@ struct NoteDetailView: View {
 
     private func cancelMove(_ move: LineMove) {
         moveToConfirm = nil
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : ReorderMotion.settle) {
             lines.moveLine(move.id, after: move.from)
         }
         reloadAfterReorder()
