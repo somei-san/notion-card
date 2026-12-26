@@ -414,11 +414,14 @@ struct NoteDetailView: View {
 
     // MARK: - 本文
 
-    /// 「＋」の行を出すか：チェックリスト専用の表示のとき。書いている間は出したり消したりしない。
-    /// 新しいノートだけは、書きながらチェックリストになった時点で出す。
-    private var showsAddItem: Bool {
-        canEdit && (isChecklist || (startsWriting && CheckedGrouping.isChecklist(lines.map(\.groupingItem))))
+    /// チェックリスト専用の表示にしているか。書いている間は切り替えない。
+    /// 新しいノートだけは、書きながらチェックリストになった時点で切り替える。
+    private var showsAsChecklist: Bool {
+        isChecklist || (startsWriting && CheckedGrouping.isChecklist(lines.map(\.groupingItem)))
     }
+
+    /// 「＋」の行を出すか。
+    private var showsAddItem: Bool { canEdit && showsAsChecklist }
 
     /// 足した項目が入る位置（本文の行の並びで）。
     private var addPosition: Int {
@@ -736,11 +739,11 @@ struct NoteDetailView: View {
             .accessibilityAction { appendLine() }
     }
 
-    /// 「3 / 7 完了」（仕様4.7）。ToDoが無ければ出さない。
+    /// 「3 / 7 完了」（仕様4.7）。ToDoだけのページでだけ出す。文章の中にToDoが混ざるページでは出さない（issue #96）。
     @ViewBuilder
     private var progress: some View {
         let count = lines.toDoCount
-        if count.total > 0 {
+        if showsAsChecklist, count.total > 0 {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(count.done) / \(count.total) 完了")
                     .font(.system(size: 13, weight: .medium))

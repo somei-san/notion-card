@@ -138,6 +138,18 @@ final class MoreFlowTests: UITestCase {
         XCTAssertTrue(app.buttons["コード"].waitForExistence(timeout: 5), "2回タップで選んでも、書式のボタンが出ない")
     }
 
+    /// 「0 / 1 完了」は、ToDoだけのノートでだけ出す
+    func testProgressOnlyOnChecklist() {
+        let progress = app.descendants(matching: .any).matching(NSPredicate(format: "label MATCHES %@", "\\d+ / \\d+ 完了.*")).firstMatch
+        launch()
+        openNote("週末の買い物")
+        wait(progress)
+        backToList()
+        openNote("朝のトースト")
+        wait(app.buttons["バターを買う"])
+        XCTAssertFalse(progress.exists)
+    }
+
     /// `#` でタグを付ける → タグの画面で外す
     func testTags() {
         launch()

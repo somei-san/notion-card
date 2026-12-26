@@ -52,6 +52,18 @@ enum NoteListLogic {
         return merged + Array(next)
     }
 
+    static let untitled = "無題"
+
+    /// タイトルも本文の冒頭の文字も無い
+    static func isBlank(_ note: NoteSummary) -> Bool {
+        note.title.isEmpty && note.preview.allSatisfy { line in
+            switch line {
+            case let .text(text), let .toDo(text, _):
+                DateLabel.display(text).allSatisfy(\.isWhitespace)
+            }
+        }
+    }
+
     /// 1行で見せるときの見出し。タイトルが無ければ本文の最初の文字。
     static func headline(_ note: NoteSummary) -> String {
         if !note.title.isEmpty { return note.title }
@@ -62,7 +74,7 @@ enum NoteListLogic {
                 if !shown.isEmpty { return shown }
             }
         }
-        return "無題"
+        return untitled
     }
 
     /// タグを並べ替える（issue #61）。「最近選んだ順」では、まだ選んでいないタグを元の順で後ろに置く。
@@ -124,7 +136,7 @@ enum NoteListLogic {
         func lines(_ text: String, max: Double) -> Double {
             min(max, Swift.max(1, (Double(text.count) / charsPerLine).rounded(.up)))
         }
-        var height = 26.0 + 16 + 18 // 上下の余白、日付
+        var height = 26.0 + 16 // 上下の余白、すき間
         height += lines(note.title, max: 3) * 21
         for line in note.preview {
             switch line {
@@ -138,7 +150,7 @@ enum NoteListLogic {
         return height
     }
 
-    /// カードの日付。今年なら「12/18」、それ以外は「2025/12/18」。
+    /// 一覧に添える日付（検索の結果など）。今年なら「12/18」、それ以外は「2025/12/18」。
     static func dateLabel(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         let monthDay = "\(parts.month ?? 0)/\(parts.day ?? 0)"

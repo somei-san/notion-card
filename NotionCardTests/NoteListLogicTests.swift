@@ -118,6 +118,13 @@ final class NoteListLogicTests: XCTestCase {
         XCTAssertEqual(NoteListLogic.columnCount(width: 1366, layout: .stack), 1)
     }
 
+    func testBlankNote() {
+        XCTAssertTrue(NoteListLogic.isBlank(note("a", title: "")))
+        XCTAssertTrue(NoteListLogic.isBlank(note("a", preview: [.text(" "), .toDo("", checked: false)], title: "")))
+        XCTAssertFalse(NoteListLogic.isBlank(note("a", preview: [.text("本文")], title: "")))
+        XCTAssertFalse(NoteListLogic.isBlank(note("a", title: "t")))
+    }
+
     func testDateLabel() {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "Asia/Tokyo")!
