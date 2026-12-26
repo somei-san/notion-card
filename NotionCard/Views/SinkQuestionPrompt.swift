@@ -13,7 +13,7 @@ struct SinkQuestion: Equatable {
     let closed: Bool
 
     static let title = "チェックした項目を、Notionでも下へ移しますか？"
-    static let message = "行の期限とコメントは消え、リマインドは解除されます。元には戻せません。あとから設定で変えられます。"
+    static let message = "文字と@日付は残りますが、リマインドは解除され、行の期限とコメントは消えます。元には戻せません。あとから設定で変えられます。"
     /// 設定でオンにするときの、くわしい説明
     static let explanation = "ノートを閉じたときなどに、このアプリでチェックを変えた項目を移します。\n\n移した" + MovedLine.explanation
 }
