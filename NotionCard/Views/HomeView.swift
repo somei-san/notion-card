@@ -63,11 +63,7 @@ struct HomeView: View {
             }
             // 開いたとき・DBを切り替えたとき：保存済みの内容をすぐ出し、裏で同期
             .task(id: model.currentDatabase?.dataSourceID) {
-                await model.loadNotes()
-                if let id = model.currentDatabase?.dataSourceID {
-                    await model.refreshSyncStatus(dataSourceID: id)
-                }
-                model.startSync()
+                await model.openCurrentDatabase()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { model.startSync() }

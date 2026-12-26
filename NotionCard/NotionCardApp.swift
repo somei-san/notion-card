@@ -44,7 +44,11 @@ struct NotionCardApp: App {
             case .background:
                 lock.lockIfNeeded(enabled: model.settings.lockEnabled)
                 BackgroundRefresh.schedule()
-                Task { await model.saveShareContext() }
+                let time = BackgroundTime(name: "shareContext")
+                Task {
+                    await model.saveShareContext()
+                    time.end()
+                }
             case .active:
                 Task { await lock.unlock() }
             default:

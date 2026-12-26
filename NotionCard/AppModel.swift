@@ -863,6 +863,16 @@ final class AppModel {
         await editsChanged()
     }
 
+    /// 開いたとき・DBを切り替えたとき。共有の画面に出すものは、時間のかかる同期を待たずに渡す。
+    func openCurrentDatabase() async {
+        await loadNotes()
+        if let id = currentDatabase?.dataSourceID {
+            await refreshSyncStatus(dataSourceID: id)
+        }
+        await saveShareContext()
+        startSync()
+    }
+
     // MARK: -
 
     private func updatePhase() {

@@ -23,14 +23,15 @@ final class AppModelTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func makeModel() -> AppModel {
+    private func makeModel(shareContainer: ShareContainer? = nil) -> AppModel {
         let transport = transport!
         return AppModel(
             tokenStore: tokenStore,
             settingsStore: settingsStore,
             noteStore: noteStore,
             imageCache: ImageCache(directory: directory.appendingPathComponent("Images", isDirectory: true)),
-            imageTransport: transport
+            imageTransport: transport,
+            shareContainer: shareContainer
         ) { provider in
             NotionClient(
                 tokenProvider: provider,
@@ -80,6 +81,21 @@ final class AppModelTests: XCTestCase {
             XCTFail("エラーになるはず")
         } catch {}
         XCTAssertTrue(transport.requests.isEmpty)
+    }
+
+    /// 同期が終わらなくても、開いただけで共有の画面を使える。
+    func testOpeningHandsNotesToShareSheetWithoutSync() async throws {
+        try tokenStore.save("ntn_abc")
+        transport.stub("GET", "/v1/data_sources/ds-1", json: Samples.dataSource(id: "ds-1", title: "ノート", multiSelects: []))
+        let container = ShareContainer(directory: directory.appendingPathComponent("Share", isDirectory: true))
+        _ = try await makeModel().addDatabase(dataSourceID: "ds-1")
+        let model = makeModel(shareContainer: container)
+        XCTAssertNil(container.context())
+
+        await model.openCurrentDatabase()
+        model.cancelSync()
+
+        XCTAssertEqual(container.context()?.dataSourceID, "ds-1")
     }
 
     // MARK: - DBの追加と絞り込みに使う項目

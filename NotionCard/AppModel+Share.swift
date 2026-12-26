@@ -1,6 +1,7 @@
 import Foundation
 import NoteStore
 import NotionKit
+import OSLog
 
 /// ほかのアプリの共有ボタンから入れる（docs/editing.md 2.11）。画面は共有の拡張（ShareExtension）が出す。
 extension AppModel {
@@ -18,20 +19,29 @@ extension AppModel {
     }
 
     /// 共有の画面に出すもの（タグと、入れる先に選べるノート）を、拡張から見える場所に書く。
-    /// 共有の画面はアプリを離れてから開くので、離れたときと同期のあとに書けば足りる。
+    /// 開いたとき、同期のあと、アプリを離れたときに書く。
     func saveShareContext() async {
         guard let shareContainer else { return }
         guard phase == .ready, let database = currentDatabase else {
-            try? shareContainer.saveContext(nil)
+            writeShareContext(nil, to: shareContainer)
             return
         }
         let stored = (try? await noteStore.notes(dataSourceID: database.dataSourceID)) ?? []
         let snapshot = try? await noteStore.snapshot(dataSourceID: database.dataSourceID)
         // 読んでいる間に、接続の解除や切り替えがあったら捨てる
         guard phase == .ready, database.dataSourceID == currentDatabase?.dataSourceID else { return }
-        try? shareContainer.saveContext(Self.shareContext(
+        writeShareContext(Self.shareContext(
             database: database, notes: stored, snapshot: snapshot, lockEnabled: settings.lockEnabled
-        ))
+        ), to: shareContainer)
+    }
+
+    private func writeShareContext(_ context: ShareContext?, to container: ShareContainer) {
+        do {
+            try container.saveContext(context)
+        } catch {
+            Logger(subsystem: "io.github.somei-san.NotionCard", category: "share")
+                .error("共有の画面に渡すものを書けない：\(error.localizedDescription, privacy: .public)")
+        }
     }
 
     nonisolated static func shareContext(
