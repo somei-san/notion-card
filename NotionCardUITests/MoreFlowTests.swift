@@ -260,6 +260,11 @@ final class MoreFlowTests: UITestCase {
         waitUntilStill(first)
         XCTAssertLessThan(first.frame.minX, app.buttons["すべて"].frame.minX)
         XCTAssertEqual(notionTagOrder(), ["料理", "買い物", "仕事", "読書"])
+
+        launch()
+        wait(card("定例の準備"))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(card("週末の買い物").exists)
     }
 
     /// `@` で今日の日付を入れる
