@@ -910,9 +910,12 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
 
     /// 押した所にカーソルを入れて、書き始める。
     func placeCursor(at point: CGPoint) {
+        let position = closestPosition(to: point)
+        // カーソルを先に動かす。前に書いていた所のまま書き始めてから動かすと、キーボードがそこの言葉を確定したと見て、空白を足すことがある
+        if let position { selectedTextRange = textRange(from: position, to: position) }
+        let selection = selectedRange
         becomeFirstResponder()
-        guard let position = closestPosition(to: point) else { return }
-        selectedTextRange = textRange(from: position, to: position)
+        if position != nil, selectedRange != selection { selectedRange = selection }
     }
 
     /// 読み上げでも日付を変えたりリンクを開いたりできるように、行の操作に足す。
