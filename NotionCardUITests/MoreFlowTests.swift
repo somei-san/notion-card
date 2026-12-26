@@ -80,6 +80,33 @@ final class MoreFlowTests: UITestCase {
         waitForKeyboard()
     }
 
+    /// キーボードが出ていないときも、ほかの行を書いているときも、押した文字の所にカーソルが付く（行や言葉の端に寄らない）
+    func testTapPlacesCursorAtTouchedCharacter() {
+        launch()
+        openNote("旅行の計画")
+        // 本文は16ptの全角なので、1文字の幅も16pt。文字と文字の境目を押す
+        let line = textLine("海")
+        func tapBody(after characters: CGFloat) {
+            line.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 16 * characters, dy: 10)).tap()
+            waitForFocus(line)
+        }
+        wait(line)
+        tapBody(after: 7)
+        type("1")
+        waitForValue(line, "海の近くに泊ま1って、朝は市場へ行く。帰りに温泉にも寄りたい。")
+
+        closeKeyboard()
+        tapBody(after: 3)
+        type("2")
+        waitForValue(line, "海の近2くに泊ま1って、朝は市場へ行く。帰りに温泉にも寄りたい。")
+
+        tap(titleField)
+        waitForFocus(titleField)
+        tapBody(after: 1)
+        type("3")
+        waitForValue(line, "海3の近2くに泊ま1って、朝は市場へ行く。帰りに温泉にも寄りたい。")
+    }
+
     /// 文字を選んで、太字・色・リンクを付ける → Notionに届く → 続けて書ける
     func testFormatText() {
         launch()
