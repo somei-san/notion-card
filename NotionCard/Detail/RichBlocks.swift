@@ -6,11 +6,10 @@ import UIKit
 
 // M8で足したブロック：トグル、コールアウト、表、画像。issue #44で足したブロック：段組み。
 
-/// 段組み。iPhoneでは横に並べず、左の列から順に縦に並べ、列の境目に細い線を引く。
-struct ColumnsBlockView: View {
-    let columns: [StoredBlock]
-    let context: BlockContext
-    let depth: Int
+/// 段組みの列の並べ方。iPhoneでは横に並べず、左の列から順に縦に並べ、列の境目に細い線を引く。
+struct ColumnStack<Column: Identifiable, Content: View>: View {
+    let columns: [Column]
+    @ViewBuilder let content: (Column) -> Content
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -20,9 +19,20 @@ struct ColumnsBlockView: View {
                         .padding(.vertical, 14)
                         .accessibilityHidden(true)
                 }
-                BlockListView(blocks: column.children, context: context, depth: depth)
+                content(column)
             }
         }
+    }
+}
+
+/// 読むだけの段組み（トグルの中など）。
+struct ColumnsBlockView: View {
+    let columns: [StoredBlock]
+    let context: BlockContext
+    let depth: Int
+
+    var body: some View {
+        ColumnStack(columns: columns) { BlockListView(blocks: $0.children, context: context, depth: depth) }
     }
 
     /// 中身のある列だけ。空の列は線が余るので出さない。

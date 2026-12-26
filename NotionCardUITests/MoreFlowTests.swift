@@ -55,6 +55,35 @@ final class MoreFlowTests: UITestCase {
         XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
     }
 
+    /// 段組みの中を書く：改行した行は同じ列に入り、列の先頭で消しても前の列とつながらない
+    func testEditColumns() {
+        launch()
+        wait(card("基本のカレー"))
+        tap(app.buttons["データベースを切り替え：ノート"])
+        tap(button(containing: "仕事メモ"))
+        openNote("打ち合わせのメモ")
+
+        let left = textLine("会場を探す")
+        wait(left)
+        left.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)).tap()
+        waitForFocus(left)
+        type("\n")
+        type("予約する")
+        waitForNotion("左の列に足した行") {
+            notionLines(of: "minutes-left").map(\.text) == ["会場を探す", "予約する"]
+        }
+
+        let right = textLine("案内を送る")
+        right.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 1, dy: 10)).tap()
+        waitForFocus(right)
+        type(XCUIKeyboardKey.delete.rawValue)
+        type("早めに")
+        closeKeyboard()
+        waitForNotion("右の列の行") { notionLines(of: "minutes-right").map(\.text) == ["早めに案内を送る"] }
+        XCTAssertEqual(notionLines(of: "minutes-left").map(\.text), ["会場を探す", "予約する"])
+        XCTAssertEqual(notionLines(of: "minutes").count, 2, "ページのすぐ下には足さない")
+    }
+
     /// 文字の上下の余白を押しても、1回で書き始められる。書いている途中でも、1回でほかの行へ移れる
     func testOneTapStartsWriting() {
         launch()

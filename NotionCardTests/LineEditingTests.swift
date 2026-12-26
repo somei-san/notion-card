@@ -215,6 +215,26 @@ final class LineEditingTests: XCTestCase {
         XCTAssertEqual(lines.map(\.id), ["first", "a", "top", "e"])
     }
 
+    /// 段組みの中の行も書ける。足した行は同じ列に入る。
+    func testLinesInColumnsAreEditable() throws {
+        let columns = try [
+            stored("left", "column", [stored("l1", "to_do")]),
+            stored("right", "column", [stored("r1", "paragraph"), stored("r2", "paragraph")]),
+        ]
+        var lines = [EditLine(stored: try stored("list", "column_list", columns), editable: true)]
+        XCTAssertTrue(lines[0].isColumnList)
+        XCTAssertEqual(lines[0].children.map(\.isColumn), [true, true])
+        XCTAssertEqual(lines[0].groupingItem, .other, "ToDoだけの段組みでも、チェックリストの表示にはしない")
+        XCTAssertNotNil(lines.line("r1")?.draft)
+        XCTAssertEqual(lines.toDoCount.total, 1)
+        lines.insertLine(EditLine(id: "new", draft: p("追加")), after: "l1")
+        XCTAssertEqual(lines.line("left")?.children.map(\.id), ["l1", "new"])
+        XCTAssertEqual(lines.line("right")?.children.map(\.id), ["r1", "r2"])
+
+        let empty = EditLine(stored: try stored("list", "column_list", [stored("c", "column")]), editable: true)
+        XCTAssertFalse(empty.isColumnList, "中身が端末に無いときは、枠を出す")
+    }
+
     /// トグルの中身は、トグルを開いたときに今までどおり出す（読むだけ）。
     func testToggleContentsStayInsideToggle() throws {
         let line = EditLine(stored: try stored("t", "toggle", [stored("i", "to_do")]), editable: true)
