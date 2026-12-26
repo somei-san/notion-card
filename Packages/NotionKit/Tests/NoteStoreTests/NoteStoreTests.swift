@@ -305,10 +305,33 @@ final class BodySummaryTests: XCTestCase {
     }
 
     func testPreviewSkipsLeadingBlankAndLimitsLines() throws {
-        let blocks = try [block("paragraph", "")] + (1...10).map { try block("paragraph", "行\($0)") }
+        let blocks = try [block("paragraph", "")] + (1...20).map { try block("paragraph", "行\($0)") }
         let preview = BodySummary.preview(of: blocks)
         XCTAssertEqual(preview.count, BodySummary.maxPreviewLines)
         XCTAssertEqual(preview.first, .text("行1"))
+    }
+
+    private func toDo(_ text: String, checked: Bool) throws -> Block {
+        let json: [String: Any] = [
+            "id": UUID().uuidString, "type": "to_do", "has_children": false,
+            "last_edited_time": "2026-12-01T00:00:00.000Z",
+            "to_do": ["rich_text": FakeNotion.richText(text), "checked": checked] as [String: Any],
+        ]
+        return try Block.decode(json: JSONSerialization.data(withJSONObject: json))
+    }
+
+    func testChecklistPreviewKeepsOpenItemsBehindManyCheckedOnes() throws {
+        let done = try (1...20).map { try toDo("済\($0)", checked: true) }
+        let open = try (1...20).map { try toDo("まだ\($0)", checked: false) }
+        let limit = BodySummary.maxPreviewLines
+
+        let preview = BodySummary.preview(of: done + [try block("paragraph", "")] + open)
+        XCTAssertEqual(preview.prefix(limit).last, .toDo("済\(limit)", checked: true), "先頭からの分は本文の順")
+        XCTAssertEqual(preview.dropFirst(limit).first, .toDo("まだ1", checked: false))
+        XCTAssertEqual(preview.count, limit * 2)
+
+        let mixed = BodySummary.preview(of: done + [try block("paragraph", "メモ")] + open)
+        XCTAssertEqual(mixed.count, limit, "文章もあるノートは先頭からだけ")
     }
 
     func testPreviewSplitsMultilineAndDropsDividers() throws {

@@ -93,6 +93,12 @@ struct DatabaseSettingsView: View {
             )) {
                 ForEach(CardLayout.allCases) { Text($0.label).tag($0) }
             }
+            Picker("本文の長さ", selection: Binding(
+                get: { database.cardLength },
+                set: { try? model.setCardLength($0, for: dataSourceID) }
+            )) {
+                ForEach(CardLength.allCases) { Text("\($0.label)（\($0.lineCount)行）").tag($0) }
+            }
             Picker("ノートの並び順", selection: Binding(
                 get: { database.noteSort },
                 set: { try? model.setNoteSort($0, for: dataSourceID) }
