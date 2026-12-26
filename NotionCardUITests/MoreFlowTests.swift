@@ -198,6 +198,21 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
     }
 
+    /// タグを横に送っても、左端の「#」は同じ場所に残って押せる
+    func testTagListButtonStays() {
+        launch()
+        let button = app.buttons["タグの一覧"]
+        let first = app.buttons["すべて"]
+        wait(first)
+        let frame = button.frame
+        let firstX = first.frame.minX
+        app.buttons["#買い物"].firstMatch.swipeLeft()
+        XCTAssertLessThan(first.frame.minX, firstX, "タグは動く")
+        XCTAssertEqual(button.frame, frame, "「#」は動かない")
+        tap(button)
+        wait(app.buttons["並べ替え"])
+    }
+
     /// タグの並べ替え：左の点は触ってすぐ、行の文字は少し長く押すと動く。なぞるだけでは動かない
     func testReorderTags() {
         launch()
