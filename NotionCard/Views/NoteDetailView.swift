@@ -1288,6 +1288,8 @@ struct EditableLineRow: View {
                 }
             }
             .frame(minHeight: 48)
+            // 入力欄が行の高さより少し小さい分も、押したら書き始める
+            .background { Color.clear.contentShape(Rectangle()).onTapGesture { startWriting(at: block.text.count) } }
         case .quote:
             HStack(spacing: 12) {
                 Rectangle().fill(Palette.sub).frame(width: 3).padding(.vertical, 6)
@@ -1301,10 +1303,12 @@ struct EditableLineRow: View {
     private func marker(_ text: Text) -> some View {
         text.font(.system(size: 16)).foregroundStyle(Palette.sub)
             .contentShape(Rectangle())
-            .onTapGesture {
-                cursorRequest = .init(id: id, offset: 0)
-                focusedID = id
-            }
+            .onTapGesture { startWriting(at: 0) }
+    }
+
+    private func startWriting(at offset: Int) {
+        cursorRequest = .init(id: id, offset: offset)
+        focusedID = id
     }
 
     /// `top` と `bottom` は行の余白。そこを押しても書き始められるよう、入力欄の中に入れる

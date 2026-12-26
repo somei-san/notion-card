@@ -72,6 +72,7 @@ final class MoreFlowTests: UITestCase {
         waitForKeyboard()
         tapRow("卵", 0.9)
         tapRow("食パン", 0.5)
+        tapRow("牛乳", 0.02)
         tapRow("牛乳", 0.9)
         tapRow("卵", 0.1)
         closeKeyboard()

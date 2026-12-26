@@ -47,19 +47,12 @@ final class TapAreaTests: XCTestCase {
         }
         XCTAssertEqual(fields.count, Self.kinds.count)
         window.layoutIfNeeded()
-
-        let frames = fields.map { $0.convert($0.bounds, to: nil) }
-        let top = try XCTUnwrap(frames.map(\.minY).min())
-        let bottom = try XCTUnwrap(frames.map(\.maxY).max())
-        let x = try XCTUnwrap(frames.first).midX
-        let dead = stride(from: top + 1, to: bottom - 1, by: 2).filter { y in
-            !(window.hitTest(CGPoint(x: x, y: y), with: nil) is LineUITextView)
+        // 行は隙間なく並ぶので、入力欄どうしの間に空きがあれば、押しても書き始められない高さになる
+        let frames = fields.map { $0.convert($0.bounds, to: nil) }.sorted { $0.minY < $1.minY }
+        for (index, (above, below)) in zip(frames, frames.dropFirst()).enumerated() {
+            // 1行のToDoは文字の高さで決まるので、行（48pt）より上下に2ptほど小さい。そこは行の背景で受ける
+            XCTAssertLessThanOrEqual(below.minY - above.maxY, 2, "\(Self.kinds[index]) と \(Self.kinds[index + 1]) の間")
         }
-        XCTAssertEqual(dead, [], "押しても書き始められない高さがある（行の範囲 \(top)〜\(bottom)）")
-
-        // 1行のToDoは、行の高さ48ptのどこを押しても書ける
-        let toDo = try XCTUnwrap(fields.first { $0.lineID == "\(Self.kinds.firstIndex(of: .toDo) ?? -1)" })
-        XCTAssertGreaterThanOrEqual(toDo.bounds.height, 44)
     }
 
     private static func fields(in view: UIView) -> [LineUITextView] {
