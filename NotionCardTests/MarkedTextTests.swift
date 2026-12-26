@@ -48,9 +48,10 @@ final class MarkedTextTests: XCTestCase {
         window.makeKeyAndVisible()
         await settle { Self.find(in: window) != nil }
         field = try XCTUnwrap(Self.find(in: window))
-        field.becomeFirstResponder()
+        let focus = FocusRecorder(field)
+        XCTAssertTrue(field.becomeFirstResponder())
         await settle { field.isFirstResponder }
-        XCTAssertTrue(field.isFirstResponder)
+        focus.assertFocused("書き始めている")
     }
 
     override func tearDown() async throws {
