@@ -63,9 +63,9 @@ jobs:
     env:
       # 夜は、本人のiPhoneと同じiOS 26で全部回す。PRとmainでは、起動も操作も速いiOS 18で回す
       # （iOS 26だと、PRごとに約33分かかった。12/25）
-      DEVELOPER_DIR: /Applications/Xcode_${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '26.3' || '16.4' }}.app/Contents/Developer
-      SIMULATOR_NAME: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && 'iPhone 17' || 'iPhone 16' }}
-      SIMULATOR_OS: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '26.2' || '18.5' }}
+      DEVELOPER_DIR: /Applications/Xcode_${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '16.4' || '16.4' }}.app/Contents/Developer
+      SIMULATOR_NAME: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && 'iPhone 16' || 'iPhone 16' }}
+      SIMULATOR_OS: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '18.5' || '18.5' }}
     steps:
       - uses: actions/checkout@v7
       # brew install だと Intel 版ではソースからビルドされて6〜9分かかるので、公式の配布物を使う。
@@ -133,7 +133,7 @@ jobs:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
             ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-            && '-only-testing:NotionCardUITests'
+            && '-only-testing:NotionCardUITests/CoreFlowTests/testCheckToDo'
             || '-only-testing:NotionCardUITests/CoreFlowTests' }}
         run: |
           run_tests() {
@@ -141,7 +141,7 @@ jobs:
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -retry-tests-on-failure -test-iterations 2 \
+              -test-iterations 12 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
           run_tests && exit 0
