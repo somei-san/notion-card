@@ -15,11 +15,13 @@ struct NoteCardView: View {
     /// Notionの内容に合わせた（競合。issue #25）
     var isMerged = false
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if !note.title.isEmpty {
                 Text(note.title)
-                    .font(.system(size: 15, weight: .bold))
+                    .listFont(15, weight: .bold)
                     .lineSpacing(2)
                     .lineLimit(3)
                     .foregroundStyle(Palette.text)
@@ -27,19 +29,19 @@ struct NoteCardView: View {
             } else if note.isBodyStored && NoteListLogic.isBlank(note) {
                 // 何も書いていないノートが、真っ白なカードにならないように
                 Text(NoteListLogic.untitled)
-                    .font(.system(size: 13))
+                    .listFont(13)
                     .foregroundStyle(Palette.faint)
             }
 
             if note.preview.isEmpty && !note.isBodyStored {
                 Text("保存中…")
-                    .font(.system(size: 13))
+                    .listFont(13)
                     .foregroundStyle(Palette.faint)
             }
 
             if !note.preview.isEmpty {
                 let lines = NoteListLogic.cardLines(note.preview, openToDosFirst: openToDosFirst)
-                FadingCutLayout(maxLines: maxLines) {
+                FadingCutLayout(maxLines: maxLines, fontSize: ListText.scaled(PreviewMetrics.fontSize, for: typeSize)) {
                     VStack(alignment: .leading, spacing: PreviewMetrics.lineSpacing) {
                         // 切れる所より先は並べない。1つ多く並べて、続きがあることを伝える
                         ForEach(Array(lines.prefix(maxLines + 1).enumerated()), id: \.offset) { _, line in
@@ -61,10 +63,10 @@ struct NoteCardView: View {
                     if isUnsent {
                         // 全文の日付の右と同じアイコン。タグの右に、タグと高さをそろえて出す
                         Image(systemName: "icloud.slash")
-                            .font(.system(size: 12))
+                            .listFont(12)
                             .foregroundStyle(Palette.sub)
                             .padding(.leading, tags.isEmpty ? 0 : 2)
-                            .frame(height: 20)
+                            .frame(height: ListText.scaled(20, for: typeSize))
                             .accessibilityLabel("まだNotionへ送れていません")
                     }
                 }
@@ -74,7 +76,7 @@ struct NoteCardView: View {
             if isMerged {
                 Label("Notionに合わせました", systemImage: "arrow.triangle.2.circlepath")
                     .labelStyle(.titleAndIcon)
-                    .font(.system(size: 11, weight: .medium))
+                    .listFont(11, weight: .medium)
                     .foregroundStyle(Palette.infoAccent)
                     .padding(.top, 8)
             }
@@ -93,10 +95,13 @@ enum PreviewMetrics {
     static let fontSize: CGFloat = 13
     /// 折り返した行の間も、段落の間も同じにして、行数と高さをそろえる
     static let lineSpacing: CGFloat = 3
-    static let lineHeight = UIFont.systemFont(ofSize: fontSize).lineHeight
 
-    static func height(lines: Int) -> CGFloat {
-        CGFloat(lines) * lineHeight + CGFloat(max(lines - 1, 0)) * lineSpacing
+    static func lineHeight(fontSize: CGFloat) -> CGFloat {
+        UIFont.systemFont(ofSize: fontSize).lineHeight
+    }
+
+    static func height(lines: Int, fontSize: CGFloat = PreviewMetrics.fontSize) -> CGFloat {
+        CGFloat(lines) * lineHeight(fontSize: fontSize) + CGFloat(max(lines - 1, 0)) * lineSpacing
     }
 }
 
@@ -104,19 +109,21 @@ enum PreviewMetrics {
 /// 切れているかは並べるときに分かるので、測ってから描き直さなくて済む。はみ出した分は、使う側で `clipped()` する。
 struct FadingCutLayout: Layout {
     let maxLines: Int
+    /// 本文の文字の大きさ
+    var fontSize = PreviewMetrics.fontSize
 
     /// 出す高さ。`isCut` なら続きがある。
-    static func fit(contentHeight: CGFloat, maxLines: Int) -> (height: CGFloat, isCut: Bool) {
-        let limit = PreviewMetrics.height(lines: maxLines)
+    static func fit(contentHeight: CGFloat, maxLines: Int, fontSize: CGFloat = PreviewMetrics.fontSize) -> (height: CGFloat, isCut: Bool) {
+        let limit = PreviewMetrics.height(lines: maxLines, fontSize: fontSize)
         // チェックの印などで行が少し高くなっても、ちょうど収まる本文は切らない
-        guard contentHeight > limit + PreviewMetrics.lineHeight / 2 else { return (contentHeight, false) }
+        guard contentHeight > limit + PreviewMetrics.lineHeight(fontSize: fontSize) / 2 else { return (contentHeight, false) }
         return (limit, true)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let content = subviews.first else { return .zero }
         let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        let height = Self.fit(contentHeight: size.height, maxLines: maxLines).height
+        let height = Self.fit(contentHeight: size.height, maxLines: maxLines, fontSize: fontSize).height
         return CGSize(width: proposal.width ?? size.width, height: height)
     }
 
@@ -124,8 +131,8 @@ struct FadingCutLayout: Layout {
         guard subviews.count == 2 else { return }
         let size = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
         subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: size.height))
-        let isCut = Self.fit(contentHeight: size.height, maxLines: maxLines).isCut
-        let fade = isCut ? min(PreviewMetrics.height(lines: 2), bounds.height) : 0
+        let isCut = Self.fit(contentHeight: size.height, maxLines: maxLines, fontSize: fontSize).isCut
+        let fade = isCut ? min(PreviewMetrics.height(lines: 2, fontSize: fontSize), bounds.height) : 0
         subviews[1].place(
             at: CGPoint(x: bounds.minX, y: bounds.maxY - fade),
             proposal: ProposedViewSize(width: bounds.width, height: fade)
@@ -138,22 +145,26 @@ private struct PreviewLineView: View {
     let line: PreviewLine
     let lineLimit: Int
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    private var fontSize: CGFloat { ListText.scaled(PreviewMetrics.fontSize, for: typeSize) }
+
     var body: some View {
         switch line {
         case let .text(text):
-            Text(text.isEmpty ? " " : RichTextRenderer.attributed(text, font: .system(size: PreviewMetrics.fontSize)))
-                .font(.system(size: PreviewMetrics.fontSize))
+            Text(text.isEmpty ? " " : RichTextRenderer.attributed(text, font: .system(size: fontSize)))
+                .font(.system(size: fontSize))
                 .lineSpacing(PreviewMetrics.lineSpacing)
                 .lineLimit(lineLimit)
                 .foregroundStyle(Palette.sub)
         case let .toDo(text, checked):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 12))
+                    .listFont(12)
                     .foregroundStyle(checked ? Palette.faint : Palette.sub)
                     .accessibilityLabel(checked ? "完了" : "未完了")
-                Text(RichTextRenderer.attributed(text, font: .system(size: PreviewMetrics.fontSize)))
-                    .font(.system(size: PreviewMetrics.fontSize))
+                Text(RichTextRenderer.attributed(text, font: .system(size: fontSize)))
+                    .font(.system(size: fontSize))
                     .lineSpacing(PreviewMetrics.lineSpacing)
                     .lineLimit(lineLimit)
                     .strikethrough(checked)
@@ -167,14 +178,16 @@ private struct PreviewLineView: View {
 struct SmallTagChip: View {
     let option: SelectOption
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
     var body: some View {
         let colors = TagColors.of(option.color)
         Text("#\(option.name)")
-            .font(.system(size: 11, weight: .medium))
+            .listFont(11, weight: .medium)
             .lineLimit(1)
             .foregroundStyle(colors.foreground)
             .padding(.horizontal, 7)
-            .frame(height: 20)
+            .frame(height: ListText.scaled(20, for: typeSize))
             .background(colors.background, in: Capsule())
     }
 }

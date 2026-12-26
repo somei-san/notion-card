@@ -344,6 +344,38 @@ final class MoreFlowTests: UITestCase {
         field.typeText("にんじん")
         tap(button(containing: "基本のカレー"))
         waitForValue(titleField, "基本のカレー")
+        // 開いたノートから戻ると、検索の結果が残っている
+        goBack()
+        wait(app.staticTexts["1件"])
+    }
+
+    /// 検索の結果が出ているとき、欄の右の×で一覧に戻る
+    func testCloseSearch() {
+        search("にんじん")
+        // iOS 18は「キャンセル」、iOS 26は「閉じる」
+        let names = ["キャンセル", "閉じる", "Cancel", "Close", "close"]
+        tap(app.buttons.matching(NSPredicate(format: "label IN %@", names)).firstMatch)
+        waitUntilStill(app.buttons["新しいノート"])
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+    }
+
+    /// 検索の結果が出ているとき、画面の左の端から右へなぞっても一覧に戻る
+    func testSwipeBackFromSearch() {
+        search("にんじん")
+        let edge = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.35))
+        edge.press(forDuration: 0.05, thenDragTo: edge.withOffset(CGVector(dx: 320, dy: 0)))
+        waitUntilStill(app.buttons["新しいノート"])
+        XCTAssertFalse(app.searchFields.firstMatch.exists)
+    }
+
+    private func search(_ text: String) {
+        launch()
+        wait(card("基本のカレー"))
+        tap(app.buttons["検索"])
+        let field = app.searchFields.firstMatch
+        tap(field)
+        field.typeText(text)
+        wait(app.staticTexts["1件"])
     }
 
     /// データベースを切り替える → 起動し直しても同じデータベース
