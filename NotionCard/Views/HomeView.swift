@@ -134,7 +134,7 @@ struct HomeView: View {
                     .padding(.horizontal, 14)
 
                     Text("\(shown.count.formatted())件のノート")
-                        .font(.system(size: 12))
+                        .listFont(12)
                         .foregroundStyle(Palette.sub)
                         .padding(.vertical, 12)
                 }

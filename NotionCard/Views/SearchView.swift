@@ -8,6 +8,7 @@ struct SearchView: View {
     let tagPropertyID: String?
 
     @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var results: [SearchResult] = []
     /// `results` を探したときの言葉
@@ -22,7 +23,7 @@ struct SearchView: View {
                 recentSearches
             } else if !results.isEmpty {
                 Text("\(results.count.formatted())件")
-                    .font(.system(size: 12))
+                    .listFont(12)
                     .foregroundStyle(Palette.sub)
                     .listRowSeparator(.hidden)
             }
@@ -35,11 +36,11 @@ struct SearchView: View {
                         Text(result.note.title.isEmpty
                             ? AttributedString("無題")
                             : SearchHighlight.attributed(result.note.title, query: searchedQuery))
-                            .font(.system(size: 16, weight: .semibold))
+                            .listFont(16, weight: .semibold)
                             .foregroundStyle(Palette.text)
                         if let snippet = result.snippet {
                             Text(SearchHighlight.attributed(snippet, query: searchedQuery))
-                                .font(.system(size: 13))
+                                .listFont(13)
                                 .foregroundStyle(Palette.sub)
                                 .lineLimit(2)
                         }
@@ -47,7 +48,7 @@ struct SearchView: View {
                             let tags = tagPropertyID.map { result.note.tags(propertyID: $0) } ?? []
                             ForEach(tags.prefix(3), id: \.name) { SmallTagChip(option: $0) }
                             Text(NoteListLogic.dateLabel(result.note.lastEditedTime))
-                                .font(.system(size: 11))
+                                .listFont(11)
                                 .foregroundStyle(Palette.sub)
                         }
                     }
@@ -67,6 +68,10 @@ struct SearchView: View {
         .navigationTitle("検索")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, isPresented: $isFieldActive, placement: .navigationBarDrawer(displayMode: .always), prompt: "タイトルと本文を検索")
+        .onChange(of: isFieldActive) { _, isActive in
+            // 欄の右の×（iOS 18までは「キャンセル」）で、そのまま一覧に戻る。結果を開いたときは戻さない
+            if !isActive, openedNote == nil { dismiss() }
+        }
         .task(id: query) {
             // 打つたびに探す（少し待って、打ち終わってから）
             try? await Task.sleep(for: .milliseconds(200))
@@ -88,11 +93,11 @@ struct SearchView: View {
         if !recent.isEmpty {
             HStack {
                 Text("最近の検索")
-                    .font(.system(size: 13, weight: .semibold))
+                    .listFont(13, weight: .semibold)
                     .foregroundStyle(Palette.sub)
                 Spacer()
                 Button("消す") { model.clearRecentSearches() }
-                    .font(.system(size: 13))
+                    .listFont(13)
                     .buttonStyle(.borderless)
                     .accessibilityLabel("最近の検索を消す")
             }
@@ -102,7 +107,7 @@ struct SearchView: View {
                     query = text
                 } label: {
                     Label(text, systemImage: "clock")
-                        .font(.system(size: 16))
+                        .listFont(16)
                         .foregroundStyle(Palette.text)
                         .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
                         .contentShape(Rectangle())
