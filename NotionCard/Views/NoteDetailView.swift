@@ -1099,6 +1099,9 @@ struct NoteDetailView: View {
         chain.enqueue { [model, pageID = pageID] in
             await model.toggleToDo(pageID: pageID, blockID: blockID, checked: checked)
         }
+        if checked, isChecklist, toggledIDs.contains(blockID) {
+            chain.enqueue { [model, pageID = pageID] in await model.askToSink(pageID: pageID, blockID: blockID) }
+        }
     }
 
     /// チェックを変えた項目を、Notionの本文でも移す。ToDoだけのノートで、設定がオンのときだけ（issue #59）。
@@ -1110,7 +1113,7 @@ struct NoteDetailView: View {
     }
 
     /// アプリを離れたとき。送り終わるまで、少しだけ止めないでもらう。時間が足りなければ、残りは戻ってきたときに送る。
-    /// 移してよいかをまだ聞いていないときは、ここでは何もせず、ノートを閉じたときに聞く。
+    /// 移してよいかに答えていないときは、ここでは何もしない。
     private func groupToggledInBackground() {
         guard model.settings.groupCheckedToDos, model.settings.sinksCheckedInNotion, !toggledIDs.isEmpty else { return }
         let time = BackgroundTime(name: "groupToggled")
