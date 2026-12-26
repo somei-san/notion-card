@@ -55,14 +55,7 @@ struct ReorderList<Item: Identifiable, Row: View, Footer: View>: View where Item
         }
         .padding(.trailing, 20)
         .frame(height: rowHeight)
-        .background {
-            if isLifted {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Palette.banner)
-                    .shadow(color: .black.opacity(0.3), radius: 10, y: 5)
-                    .padding(.horizontal, 8)
-            }
-        }
+        .lifted(isLifted, inset: 8, reduceMotion: reduceMotion)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(label(item))
         .accessibilityIdentifier("並べ替え：\(label(item))")
@@ -72,7 +65,7 @@ struct ReorderList<Item: Identifiable, Row: View, Footer: View>: View where Item
         .geometryGroup()
         .offset(y: reorder?.offset(of: item.id) ?? 0)
         // つかんだ行は指にぴったりつける。よける行だけ動きをつける
-        .animation(isLifted || reduceMotion ? nil : .easeOut(duration: 0.18), value: reorder?.target)
+        .animation(isLifted || reduceMotion ? nil : ReorderMotion.settle, value: reorder?.target)
         .zIndex(isLifted ? 1 : 0)
     }
 
@@ -113,7 +106,7 @@ struct ReorderList<Item: Identifiable, Row: View, Footer: View>: View where Item
 
     private func end(commits: Bool) {
         let finished = reorder
-        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+        withAnimation(reduceMotion ? nil : ReorderMotion.settle) {
             reorder = nil
             grip = nil
             if commits, let finished { place(from: finished.source, to: finished.target) }
