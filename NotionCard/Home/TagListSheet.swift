@@ -4,19 +4,21 @@ import SwiftUI
 /// S12 タグの一覧（issue #40・#62）。全部のタグを折り返して並べ、押したタグで絞り込む。
 /// 「並べ替え」で、Notionのタグの並びも変えられる（issue #64）。
 struct TagListSheet: View {
-    let options: [SelectOption]
+    let tags: TagLineup
     /// タグごとのノートの数
     let counts: [String: Int]
     let totalCount: Int
     let selected: String?
-    /// Notionの並びのタグ。`options` は「最近選んだ順」のことがあるので分ける
+    /// Notionの並びのタグ。`tags` は「最近選んだ順」のことがあるので分ける
     let notionOrder: [SelectOption]
     let onSelect: (String?) -> Void
+    /// 「すべて」より前に置くタグを変えたとき
+    let onChangeFirst: (SelectOption?) -> Void
     let onReorder: ([String]) -> Void
 
     @Environment(\.dismiss) private var dismiss
     /// 並べ替えている途中のタグ。nil は並べ替えていないとき
-    @State private var reordering: [SelectOption]?
+    @State private var reordering: TagLineup?
 
     var body: some View {
         NavigationStack {
@@ -41,14 +43,15 @@ struct TagListSheet: View {
             }
             ToolbarItem(placement: .confirmationAction) {
                 Button("完了") {
-                    if reordering != notionOrder { onReorder(reordering.map(\.name)) }
+                    if reordering.first?.name != tags.first?.name { onChangeFirst(reordering.first) }
+                    if let names = reordering.changedNotionOrder(from: notionOrder) { onReorder(names) }
                     dismiss()
                 }
             }
         } else {
-            if notionOrder.count > 1 {
+            if !notionOrder.isEmpty {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("並べ替え") { reordering = notionOrder }
+                    Button("並べ替え") { reordering = TagLineup(notionOrder, first: tags.first.map(FirstTag.init)) }
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
@@ -61,38 +64,48 @@ struct TagListSheet: View {
     private var reorderList: some View {
         ReorderList(
             items: Binding(
-                get: { (reordering ?? []).map(TagRow.init) },
+                get: { reordering?.rows ?? [] },
                 // 「キャンセル」のあとに届いた変更で、並べ替えに戻らないようにする
-                set: { rows in if reordering != nil { reordering = rows.map(\.option) } }
+                set: { reordering?.move(to: $0, notionOrder: notionOrder) }
             ),
             rowHeight: 52,
-            label: { "#\($0.option.name)" },
-            row: { tag in
-                Text("#\(tag.option.name)")
+            label: \.label,
+            row: { row in
+                Text(row.label)
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(TagColors.of(tag.option.color).foreground)
+                    .foregroundStyle(color(of: row))
                     .lineLimit(1)
             },
-            footer: { Text("Notionのタグの並びも変わります。") }
+            footer: { Text("「すべて」の上に1つ置くと、アプリを開いたときにそのタグから始まります。下の並びは、Notionのタグの並びにもなります。") }
         )
+    }
+
+    private func color(of row: TagLineup.Row) -> Color {
+        switch row {
+        case .all: return Palette.text
+        case let .tag(option): return TagColors.of(option.color).foreground
+        }
     }
 
     private var chips: some View {
         ScrollView {
             FlowLayout(spacing: 10) {
+                if let first = tags.first { chip(first) }
                 chip("すべて", count: totalCount, colors: TagColors.of(.default), isSelected: selected == nil) {
                     onSelect(nil)
                 }
-                ForEach(options, id: \.name) { option in
-                    chip(
-                        "#\(option.name)", count: counts[option.name] ?? 0,
-                        colors: TagColors.of(option.color), isSelected: selected == option.name
-                    ) {
-                        onSelect(option.name)
-                    }
-                }
+                ForEach(tags.others, id: \.name) { chip($0) }
             }
             .padding(20)
+        }
+    }
+
+    private func chip(_ option: SelectOption) -> some View {
+        chip(
+            "#\(option.name)", count: counts[option.name] ?? 0,
+            colors: TagColors.of(option.color), isSelected: selected == option.name
+        ) {
+            onSelect(option.name)
         }
     }
 
@@ -124,10 +137,4 @@ struct TagListSheet: View {
         .accessibilityLabel("\(label)、\(count)件")
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
-}
-
-/// 並べ替えの行。タグの名前は、1つの項目の中で重ならない。
-private struct TagRow: Identifiable {
-    let option: SelectOption
-    var id: String { option.name }
 }

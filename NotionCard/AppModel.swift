@@ -89,6 +89,7 @@ final class AppModel {
         client = makeClient(tokenStore)
         imageLoader = ImageLoader(cache: imageCache, client: client, transport: imageTransport)
         settings = settingsStore.load()
+        showFirstTags()
         updatePhase()
     }
 
@@ -252,6 +253,12 @@ final class AppModel {
     func setSelectedTag(_ tag: String?, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
         settings.databases[index].selectTag(tag)
+        try settingsStore.save(settings)
+    }
+
+    func updateDatabase(_ dataSourceID: String, _ change: (inout RegisteredDatabase) -> Void) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        change(&settings.databases[index])
         try settingsStore.save(settings)
     }
 
@@ -814,6 +821,7 @@ final class AppModel {
         if notesLoadedFor != id || notes != loaded { notes = loaded }
         if snapshot != loadedSnapshot { snapshot = loadedSnapshot }
         notesLoadedFor = id
+        refreshFirstTag()
         await editsChanged()
     }
 
