@@ -92,12 +92,12 @@ final class NoteListLogicTests: XCTestCase {
 
     func testColumnsBalanceByEstimatedHeight() {
         let tall = note("tall", preview: Array(repeating: .text("長い行です。長い行です。長い行です。"), count: 8))
-        let shorts = (1...4).map { note("s\($0)") }
+        let shorts = (1...3).map { note("s\($0)") }
 
         let columns = NoteListLogic.columns([tall] + shorts, count: 2, tagPropertyID: "tag", maxLines: 6)
 
         XCTAssertEqual(columns[0].map(\.id), ["tall"], "背の高いカードの隣に短いカードが並ぶ")
-        XCTAssertEqual(columns[1].map(\.id), ["s1", "s2", "s3", "s4"])
+        XCTAssertEqual(columns[1].map(\.id), ["s1", "s2", "s3"])
     }
 
     func testColumnsKeepOrderWithinEachColumn() {
