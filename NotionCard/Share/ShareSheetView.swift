@@ -113,8 +113,8 @@ struct ShareSheetView: View {
             Image(uiImage: image.thumbnail)
                 .resizable()
                 .scaledToFit()
-                .frame(maxWidth: .infinity, maxHeight: 180, alignment: .leading)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: .infinity, maxHeight: 180, alignment: .leading)
                 .accessibilityLabel("写真")
         } else if !received.images.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {

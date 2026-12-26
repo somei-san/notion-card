@@ -40,6 +40,8 @@ final class MoreFlowTests: UITestCase {
 
         launch(share: "photo")
         tap(app.buttons["入れる先：新しいノート"])
+        tap(app.textFields["ノートを探す"])
+        app.typeText("旅行")
         tap(app.buttons["share-note-旅行の計画"])
         wait(app.buttons["入れる先：旅行の計画"])
         tap(app.buttons["完了"])
