@@ -86,7 +86,7 @@ struct TagChipsBar: View {
                     Circle().fill(dot).frame(width: 8, height: 8)
                 }
                 Text(label)
-                    .font(.system(size: 14, weight: .medium))
+                    .listFont(14, weight: .medium)
                     .lineLimit(1)
             }
             .padding(.horizontal, 14)
