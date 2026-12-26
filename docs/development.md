@@ -30,7 +30,9 @@ Apple Developer Program に入らなくても、Xcode から自分のiPhoneに�
 
 - 入れたアプリは7日で起動できなくなる。もう一度 Xcode から実行すれば直る（端末の保存データとKeychainのトークンは残る）。下の「Macから自動で入れ直す」を登録しておけば、手で入れ直さなくてよい。
 - 同時に入れられる自作アプリは3つまで。
-- このアプリが使う機能（Keychain、Face ID、バックグラウンド更新、ネットワーク）は無料アカウントでも使える。プッシュ通知やiCloudは使っていない。
+- このアプリが使う機能（Keychain、Face ID、バックグラウンド更新、ネットワーク、共有の拡張、App Group、Keychainの共有）は無料アカウントでも使える。プッシュ通知やiCloudは使っていない。
+
+- 登録できるアプリのIDは10個まで（7日で消える）。共有の拡張があるので、このアプリは2つ使う。
 
 ### Macから自動で入れ直す
 
@@ -67,6 +69,7 @@ scripts/install-device.sh                               # 今すぐ入れる（�
 ### NotionKit
 
 - `NotionClient`：APIの呼び出し。`Authorization` と `Notion-Version` を付け、間隔を空けて送る（平均3回/秒）。429は `Retry-After` だけ待って送り直す。401は `NotionError.unauthorized`。
+- 共有ボタン（docs/editing.md 2.11）：画面は `ShareExtension/` と `NotionCard/Share/`、受け渡しと送信は NoteStore の `ShareContainer` / `ShareSender`。拡張は受け取ったものを App Group の `Share/Inbox/<ID>/` に置き、その場で送ってみる。残ったものはアプリの同期が送る。SQLiteは共有しない（2つのプロセスから同時に書いたり、二重に送ったりしないため）。共有の画面に出すタグとノートの一覧は、アプリが離れるときと同期のあとに `Share/context.json` に書く。トークンは Keychain の共有のグループに置く。
 - `NotionTokenProvider`：トークンを持つ層。M1でKeychainの実装を足す。OAuthに切り替えるときもここを差し替える（仕様5.1）。
 - `HTTPTransport`：通信の差し替え口。テストではモックを使う。
 - `Models/`：ページ、データソース、ブロック、リッチテキスト。ブロックは仕様4.6の「最初に対応」だけ中身を読み、ほかは `.unsupported`。

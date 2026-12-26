@@ -12,6 +12,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         var lastEdited: String
         var tags: [String] = []
         var inTrash = false
+        var created = "2026-12-01T00:00:00.000Z"
     }
 
     struct FakeBlock {
@@ -22,6 +23,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         var children: [FakeBlock] = []
         /// 装飾のあるリッチテキスト（APIが返す形のJSON）。無ければ `text` から作る
         var decorated: Data?
+        var created = "2026-12-01T00:00:00.000Z"
 
         var richText: [[String: Any]] {
             decorated.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? FakeNotion.richText(text)
@@ -49,6 +51,18 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
 
     func body(of pageID: String) -> [FakeBlock] {
         lock.withLock { _bodies[pageID] ?? [] }
+    }
+
+    /// 新しく作るページとブロックの作成日時。
+    var now = "2026-12-01T00:00:00.000Z"
+
+    private func makeBlock(_ child: [String: Any]) -> FakeBlock {
+        let type = child["type"] as? String ?? "paragraph"
+        let content = child[type] as? [String: Any]
+        return FakeBlock(id: newID("nb"), type: type, text: Self.text(of: content),
+                         checked: content?["checked"] as? Bool ?? false,
+                         children: (content?["children"] as? [[String: Any]] ?? []).map(makeBlock),
+                         decorated: Self.decorated(content), created: now)
     }
 
     private func newID(_ prefix: String) -> String {
@@ -180,9 +194,14 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             let titleItems = (properties["title"] as? [String: Any])?["title"] as? [[String: Any]] ?? []
             let title = titleItems.compactMap { ($0["text"] as? [String: Any])?["content"] as? String }.joined()
             let tags = ((properties["tag"] as? [String: Any])?["multi_select"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-            let page = Page(id: newID("np"), title: title, lastEdited: "2026-12-20T00:00:00.000Z", tags: tags)
-            lock.withLock { _pages.append(page); _bodies[page.id] = [] }
+            let page = Page(id: newID("np"), title: title, lastEdited: "2026-12-20T00:00:00.000Z", tags: tags, created: now)
+            let children = (json?["children"] as? [[String: Any]] ?? []).map(makeBlock)
+            lock.withLock { _pages.append(page); _bodies[page.id] = children }
             body = pageJSON(page)
+        } else if method == "POST", path == "/v1/file_uploads" {
+            body = ["object": "file_upload", "id": newID("fu"), "status": "pending"]
+        } else if method == "POST", path.hasPrefix("/v1/file_uploads/"), path.hasSuffix("/send") {
+            body = ["object": "file_upload", "id": String(path.split(separator: "/")[2]), "status": "uploaded"]
         } else if path.hasPrefix("/v1/pages/"), method == "GET" || method == "PATCH" {
             let id = String(path.dropFirst("/v1/pages/".count))
             guard let index = pages.firstIndex(where: { $0.id == id }) else {
@@ -204,15 +223,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             body = pageJSON(pages[index])
         } else if method == "PATCH", path.hasPrefix("/v1/blocks/"), path.hasSuffix("/children") {
             let parentID = String(path.dropFirst("/v1/blocks/".count).dropLast("/children".count))
-            func make(_ child: [String: Any]) -> FakeBlock {
-                let type = child["type"] as? String ?? "paragraph"
-                let content = child[type] as? [String: Any]
-                return FakeBlock(id: newID("nb"), type: type, text: Self.text(of: content),
-                                 checked: content?["checked"] as? Bool ?? false,
-                                 children: (content?["children"] as? [[String: Any]] ?? []).map(make),
-                                 decorated: Self.decorated(content))
-            }
-            let children = (json?["children"] as? [[String: Any]] ?? []).map(make)
+            let children = (json?["children"] as? [[String: Any]] ?? []).map(makeBlock)
             let position = json?["position"] as? [String: Any]
             let afterID = (position?["after_block"] as? [String: Any])?["id"] as? String
             func insert(into blocks: inout [FakeBlock]) {
@@ -310,7 +321,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         [
             "object": "page",
             "id": page.id,
-            "created_time": "2026-12-01T00:00:00.000Z",
+            "created_time": page.created,
             "last_edited_time": page.lastEdited,
             "in_trash": page.inTrash,
             "url": "https://www.notion.so/\(page.id)",
@@ -355,7 +366,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             "id": block.id,
             "type": block.type,
             "has_children": !block.children.isEmpty,
-            "created_time": "2026-12-01T00:00:00.000Z",
+            "created_time": block.created,
             "last_edited_time": "2026-12-01T00:00:00.000Z",
             "in_trash": false,
         ]

@@ -144,16 +144,23 @@ extension SyncNotice.Issue {
 /// 同期できないときの薄い1行（案A）。
 struct QuietSyncLine: View {
     let lastSyncedAt: Date?
+    /// 共有ボタンから受け取って、まだ送れていない件数
+    var waitingShares = 0
+
+    private var text: String {
+        let shares = waitingShares > 0 ? "・共有した\(waitingShares)件を送信待ち" : ""
+        return SyncNotice.lastSyncedLabel(lastSyncedAt) + shares
+    }
 
     var body: some View {
-        Label(SyncNotice.lastSyncedLabel(lastSyncedAt), systemImage: "icloud.slash")
+        Label(text, systemImage: "icloud.slash")
             .labelStyle(QuietLabelStyle())
             .font(.system(size: 12))
             .foregroundStyle(Palette.quiet)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.bottom, 4)
-            .accessibilityLabel("同期できていません。\(SyncNotice.lastSyncedLabel(lastSyncedAt))")
+            .accessibilityLabel("同期できていません。\(text)")
     }
 }
 

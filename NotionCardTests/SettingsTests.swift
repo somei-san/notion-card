@@ -97,4 +97,14 @@ final class KeychainTokenStoreTests: XCTestCase {
         XCTAssertNil(try store.read())
         XCTAssertFalse(store.hasToken)
     }
+
+    func testMovingToSharedGroupKeepsToken() throws {
+        store.moveToSharedGroup()
+        XCTAssertNil(try store.read())
+
+        try store.save("ntn_first")
+        store.moveToSharedGroup()
+        store.moveToSharedGroup()
+        XCTAssertEqual(try store.read(), "ntn_first")
+    }
 }

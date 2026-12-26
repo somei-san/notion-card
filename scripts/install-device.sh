@@ -28,14 +28,16 @@ repo=${NOTION_CARD_REPO:-$(cd "$(dirname "$0")/.." && pwd)}
 work="$HOME/Library/Caches/notion-card-device"
 state="$HOME/Library/Caches/notion-card-device.last"
 app="$work/build/Build/Products/Debug-iphoneos/NotionCard.app"
+extension="$app/PlugIns/ShareExtension.appex"
 profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 auto=false
 [ "${1:-}" = --auto ] && auto=true
 
 log() { echo "$(date '+%F %T') $*"; }
 notify() { osascript -e "display notification \"$1\" with title \"NotionCard\"" >/dev/null 2>&1 || true; }
-# 前にビルドしたアプリの署名プロファイルから、キーの値を読む
-profile_value() { security cms -D -i "$app/embedded.mobileprovision" 2>/dev/null | plutil -extract "$1" raw -o - -; }
+# 前にビルドしたアプリ(2 つ目の引数があれば、その中の拡張)の署名プロファイルから、キーの値を読む
+profile_value() { security cms -D -i "${2:-$app}/embedded.mobileprovision" 2>/dev/null | plutil -extract "$1" raw -o - -; }
+expiry_of() { date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$(profile_value ExpirationDate "$1")" +%s; }
 
 git -C "$repo" fetch --quiet origin main
 head=$(git -C "$repo" rev-parse origin/main)
@@ -43,7 +45,12 @@ head=$(git -C "$repo" rev-parse origin/main)
 # Mac がスリープしていて 1 日以上回らないこともあるので、2 日前から作り直す
 renew=true
 if [ -f "$app/embedded.mobileprovision" ]; then
-  expiry=$(date -j -u -f '%Y-%m-%dT%H:%M:%SZ' "$(profile_value ExpirationDate)" +%s)
+  expiry=$(expiry_of "$app")
+  # 共有の拡張のプロファイルは別に作られるので、早く切れる方で見る
+  if [ -f "$extension/embedded.mobileprovision" ]; then
+    extension_expiry=$(expiry_of "$extension")
+    [ "$extension_expiry" -ge "$expiry" ] || expiry=$extension_expiry
+  fi
   [ $(( expiry - $(date +%s) )) -lt $(( 2 * 86400 )) ] || renew=false
 fi
 
@@ -125,8 +132,10 @@ if $renew && [ -f "$app/embedded.mobileprovision" ]; then
   app_id=$(profile_value Entitlements.application-identifier)
   grep -laF "$app_id" "$profiles"/*.mobileprovision 2>/dev/null | xargs -I{} rm -f {} || true
   open -g -a Xcode NotionCard.xcodeproj
-  # 筋トレ記録など、ほかのアプリの定期実行も同じ時に作り直すことがあるので、このアプリのプロファイルができたかで見る
-  renewed() { [ -n "$(find "$profiles" -name '*.mobileprovision' -newer "$devices" -exec grep -laF "$app_id" {} + 2>/dev/null)" ]; }
+  # 筋トレ記録など、ほかのアプリの定期実行も同じ時に作り直すことがあるので、このアプリのプロファイルができたかで見る。
+  # アプリと共有の拡張で 1 つずつ要る
+  has_profile() { [ -n "$(find "$profiles" -name '*.mobileprovision' -newer "$devices" -exec grep -laF "<string>$1</string>" {} + 2>/dev/null)" ]; }
+  renewed() { has_profile "$app_id" && has_profile "$app_id.Share"; }
   for _ in $(seq 60); do
     renewed && break
     sleep 2

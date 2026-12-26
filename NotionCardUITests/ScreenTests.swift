@@ -140,6 +140,22 @@ final class ScreenTests: UITestCase {
         assertScreen("decorated", masking: [editedAt()])
     }
 
+    /// 共有ボタンから出る小さな画面
+    func testShare() {
+        launch(share: "page")
+        wait(app.staticTexts["基本のカレーの作り方"])
+        tap(app.buttons["share-tag-料理"])
+        assertScreen("share-page")
+
+        launch(share: "photo")
+        tap(app.buttons["入れる先：新しいノート"])
+        wait(app.textFields["ノートを探す"])
+        assertScreen("share-destination")
+        tap(app.buttons["share-note-基本のカレー"])
+        wait(app.buttons["入れる先：基本のカレー"])
+        assertScreen("share-photo")
+    }
+
     func testTagPicker() {
         launch()
         openNote("基本のカレー")

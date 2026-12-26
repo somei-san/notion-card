@@ -108,7 +108,7 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 let notice = syncNotice(database)
                 if let lastSynced = notice.quietLastSynced {
-                    QuietSyncLine(lastSyncedAt: lastSynced)
+                    QuietSyncLine(lastSyncedAt: lastSynced, waitingShares: model.pendingShares.count)
                 }
                 if let issue = notice.issue {
                     SyncIssueCard(issue: issue) {
@@ -185,8 +185,8 @@ struct HomeView: View {
             syncFailed: model.syncErrorMessage != nil && !model.isDisconnected,
             isDisconnected: model.isDisconnected,
             lastSyncedAt: model.syncStatuses[database.dataSourceID]?.lastSyncedAt,
-            sendFailureReason: model.editFailure,
-            failedSendPages: model.failedEditPageCount,
+            sendFailureReason: model.editFailure ?? model.shareFailure,
+            failedSendPages: model.failedEditPageCount + model.failedShareCount,
             mergedPages: mergedPages,
             dismissed: dismissedNotices
         )

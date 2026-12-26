@@ -29,7 +29,16 @@ targets:
           - io.github.somei-san.NotionCard.refresh
         UIBackgroundModes:
           - fetch
+    entitlements:
+      path: NotionCard/NotionCard.entitlements
+      properties:
+        # アプリと共有の拡張で、受け取ったもの（App Group）とトークン（Keychain）を分け合う
+        com.apple.security.application-groups:
+          - group.io.github.somei-san.NotionCard
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.github.somei-san.NotionCard.shared
     dependencies:
+      - target: ShareExtension
       - package: NotionKit
         product: NotionKit
       - package: NotionKit
@@ -55,6 +64,53 @@ targets:
       testTargets:
         - NotionCardTests
         - NotionCardUITests
+  # ほかのアプリの共有ボタンから出る画面（docs/editing.md 2.11）
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+      - path: NotionCard/Share
+      - path: NotionCard/Theme
+      - path: NotionCard/Auth
+      - path: NotionCard/Lock/DeviceOwner.swift
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: NotionCard
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSFaceIDUsageDescription: 入れる先のノートを選ぶときのロックの解除に使います。
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionJavaScriptPreprocessingFile: GetPage
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+    entitlements:
+      path: ShareExtension/ShareExtension.entitlements
+      properties:
+        # アプリと共有の拡張で、受け取ったもの（App Group）とトークン（Keychain）を分け合う
+        com.apple.security.application-groups:
+          - group.io.github.somei-san.NotionCard
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.github.somei-san.NotionCard.shared
+    dependencies:
+      - package: NotionKit
+        product: NotionKit
+      - package: NotionKit
+        product: NoteStore
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.somei-san.NotionCard.Share
+        TARGETED_DEVICE_FAMILY: "1,2"
+        APPLICATION_EXTENSION_API_ONLY: YES
+        DEVELOPMENT_TEAM: ${NOTION_CARD_TEAM}
+        CODE_SIGN_STYLE: Automatic
   NotionCardTests:
     type: bundle.unit-test
     platform: iOS

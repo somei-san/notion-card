@@ -9,12 +9,18 @@ struct NotionCardApp: App {
 
     init() {
         #if DEBUG
-        let model = UITestMode.makeModel() ?? AppModel()
+        let model = UITestMode.makeModel() ?? Self.makeModel()
         #else
-        let model = AppModel()
+        let model = Self.makeModel()
         #endif
         _model = State(initialValue: model)
         _lock = State(initialValue: AppLock(lockedAtLaunch: model.settings.lockEnabled && model.phase != .needsToken))
+    }
+
+    private static func makeModel() -> AppModel {
+        let tokenStore = KeychainTokenStore()
+        tokenStore.moveToSharedGroup()
+        return AppModel(tokenStore: tokenStore, shareContainer: .appGroup())
     }
 
     var body: some Scene {
@@ -26,6 +32,9 @@ struct NotionCardApp: App {
                 .overlay {
                     if lock.isLocked { LockCover().environment(lock) }
                 }
+                #if DEBUG
+                .modifier(UITestShareSheet(model: model))
+                #endif
                 .task {
                     if lock.isLocked { await lock.unlock() }
                 }
@@ -35,6 +44,7 @@ struct NotionCardApp: App {
             case .background:
                 lock.lockIfNeeded(enabled: model.settings.lockEnabled)
                 BackgroundRefresh.schedule()
+                Task { await model.saveShareContext() }
             case .active:
                 Task { await lock.unlock() }
             default:

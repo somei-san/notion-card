@@ -173,6 +173,7 @@ public final class NotionClient: Sendable {
         var path: String
         var query: [URLQueryItem] = []
         var body: Data? = nil
+        var contentType = "application/json"
     }
 
     func makeRequest(_ endpoint: Endpoint, token: String) throws -> URLRequest {
@@ -194,7 +195,7 @@ public final class NotionClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let body = endpoint.body {
             request.httpBody = body
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.setValue(endpoint.contentType, forHTTPHeaderField: "Content-Type")
         }
         return request
     }

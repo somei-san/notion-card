@@ -2,6 +2,7 @@
 import Foundation
 import NoteStore
 import NotionKit
+import SwiftUI
 import UIKit
 
 /// 画面のテスト（NotionCardUITests）用の起動。
@@ -49,10 +50,52 @@ enum UITestMode {
             noteStore: store,
             imageCache: ImageCache(directory: directory.appendingPathComponent("Images", isDirectory: true)),
             imageTransport: notion,
+            shareContainer: ShareContainer(directory: directory.appendingPathComponent("Share", isDirectory: true)),
             makeClient: {
                 NotionClient(tokenProvider: $0, transport: notion, rateLimiter: RateLimiter(minimumInterval: .zero))
             }
         )
+    }
+}
+
+/// 共有の拡張はほかのアプリから開くので、画面のテストでは押せない。同じ画面をアプリの中で出して確かめる。
+/// 起動引数 `-uiTestingShare page`（ページ）か `-uiTestingShare photo`（写真）。
+struct UITestShareSheet: ViewModifier {
+    let model: AppModel
+    @State private var sheet: ShareModel?
+
+    func body(content: Content) -> some View {
+        content
+            .task {
+                guard UITestMode.isEnabled, let kind = UserDefaults.standard.string(forKey: "uiTestingShare") else { return }
+                await model.syncNow()
+                let sheet = ShareModel(container: model.shareContainer, isConnected: true) { _ in .success(()) }
+                sheet.finishLoading(Self.received(kind))
+                self.sheet = sheet
+            }
+            .sheet(isPresented: Binding(get: { sheet != nil }, set: { if !$0 { sheet = nil } })) {
+                if let sheet {
+                    ShareSheetView(model: sheet, onCancel: { self.sheet = nil }, onDone: {
+                        _ = try? sheet.save()
+                        self.sheet = nil
+                        model.startSync()
+                    })
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+                }
+            }
+    }
+
+    private static func received(_ kind: String) -> ShareModel.Received {
+        guard kind == "photo" else {
+            return .init(content: SharedContent(
+                pageTitle: "基本のカレーの作り方", url: URL(string: "https://recipe.example/curry"), selection: "弱火で30分煮込む。"
+            ))
+        }
+        let directory = FileManager.default.temporaryDirectory
+        let source = directory.appendingPathComponent("source-\(UUID().uuidString).png")
+        try? DemoData.imagePNG().write(to: source)
+        return .init(images: [try? ShareImage.prepare(source, in: directory, name: UUID().uuidString)].compactMap { $0 })
     }
 }
 
