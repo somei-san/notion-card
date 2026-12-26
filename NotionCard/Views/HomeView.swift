@@ -231,8 +231,7 @@ struct HomeView: View {
                 } label: {
                     NoteCardView(note: note, tagPropertyID: tagPropertyID,
                         isUnsent: showsUnsent && model.unsentPageIDs.contains(note.id),
-                        isMerged: model.mergedPageIDs.contains(note.id),
-                        showsCreatedDate: model.currentDatabase?.noteSort == .created)
+                        isMerged: model.mergedPageIDs.contains(note.id))
                 }
                 .buttonStyle(.plain)
                 .contextMenu {
