@@ -7,7 +7,7 @@ import NotionKit
 /// - blocks：本文のブロックを、Notionが返したJSONのまま保存（親と順番つき）
 /// - data_sources：タグのチップと色を出すためのスキーマ
 public actor NoteStore {
-    static let schemaVersion = 8
+    static let schemaVersion = 9
 
     let db: SQLiteConnection
     let encoder = JSONEncoder()
@@ -45,8 +45,8 @@ public actor NoteStore {
         if version < 3 { try migrateToV3(db) }
         if version < 5 { try migrateToV5(db) }
         if version < 6 { try migrateToV6(db) }
-        // V4（M8のブロック）、V7（段組み）、V8（日付）は、どれも冒頭と検索用の文字列の作り直し
-        if version < 8 { try rebuildSummaries(db) }
+        // V4（M8のブロック）、V7（段組み）、V8（日付）、V9（カードの長さ）は、どれも冒頭と検索用の文字列の作り直し
+        if version < 9 { try rebuildSummaries(db) }
         try db.execute("PRAGMA user_version = \(schemaVersion)")
     }
 

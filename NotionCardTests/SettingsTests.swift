@@ -49,7 +49,7 @@ final class SettingsTests: XCTestCase {
         settings.databases = [RegisteredDatabase(dataSource: try dataSource())]
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(settings)) as? [String: Any])
         var database = try XCTUnwrap((json["databases"] as? [[String: Any]])?.first)
-        for key in ["cardLayout", "noteSort", "tagSort", "recentTags", "manualOrder"] {
+        for key in ["cardLayout", "cardLength", "noteSort", "tagSort", "recentTags", "manualOrder"] {
             XCTAssertNotNil(database.removeValue(forKey: key))
         }
         json["databases"] = [database]

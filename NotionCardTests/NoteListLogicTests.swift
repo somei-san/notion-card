@@ -94,7 +94,7 @@ final class NoteListLogicTests: XCTestCase {
         let tall = note("tall", preview: Array(repeating: .text("長い行です。長い行です。長い行です。"), count: 8))
         let shorts = (1...4).map { note("s\($0)") }
 
-        let columns = NoteListLogic.columns([tall] + shorts, count: 2, tagPropertyID: "tag")
+        let columns = NoteListLogic.columns([tall] + shorts, count: 2, tagPropertyID: "tag", maxLines: 6)
 
         XCTAssertEqual(columns[0].map(\.id), ["tall"], "背の高いカードの隣に短いカードが並ぶ")
         XCTAssertEqual(columns[1].map(\.id), ["s1", "s2", "s3", "s4"])
@@ -103,7 +103,7 @@ final class NoteListLogicTests: XCTestCase {
     func testColumnsKeepOrderWithinEachColumn() {
         let notes = (1...6).map { note("n\($0)") }
         func ids(_ count: Int) -> [[String]] {
-            NoteListLogic.columns(notes, count: count, tagPropertyID: nil).map { $0.map(\.id) }
+            NoteListLogic.columns(notes, count: count, tagPropertyID: nil, maxLines: 6).map { $0.map(\.id) }
         }
         XCTAssertEqual(ids(1), [["n1", "n2", "n3", "n4", "n5", "n6"]])
         XCTAssertEqual(ids(2), [["n1", "n3", "n5"], ["n2", "n4", "n6"]])
@@ -116,6 +116,35 @@ final class NoteListLogicTests: XCTestCase {
         XCTAssertEqual(NoteListLogic.columnCount(width: 744, layout: .grid), 3, "iPad miniの縦")
         XCTAssertEqual(NoteListLogic.columnCount(width: 1366, layout: .grid), 5, "13インチの横")
         XCTAssertEqual(NoteListLogic.columnCount(width: 1366, layout: .stack), 1)
+    }
+
+    func testLongBodiesCountOnlyShownLines() {
+        func height(_ count: Int) -> Double {
+            let body = Array(repeating: PreviewLine.text("短い行"), count: count)
+            return NoteListLogic.estimatedHeight(note("a", preview: body), tagPropertyID: nil, maxLines: 6)
+        }
+        XCTAssertLessThan(height(5), height(6))
+        XCTAssertEqual(height(6), height(13), "切れて見えない分は数えない")
+    }
+
+    func testCardLinesPutOpenToDosFirst() {
+        let milk = PreviewLine.toDo("牛乳", checked: true), egg = PreviewLine.toDo("卵", checked: false)
+        let rice = PreviewLine.toDo("米", checked: false)
+        XCTAssertEqual(NoteListLogic.cardLines([milk, egg, rice], openToDosFirst: true), [egg, rice, milk])
+        XCTAssertEqual(NoteListLogic.cardLines([milk, egg, rice], openToDosFirst: false), [milk, egg, rice])
+        XCTAssertEqual(
+            NoteListLogic.cardLines([.text("買う物"), milk, egg], openToDosFirst: true), [.text("買う物"), milk, egg],
+            "文章のあるノートは本文の順のまま"
+        )
+    }
+
+    func testCutsOnlyBodiesLongerThanTheLimit() {
+        let limit = PreviewMetrics.height(lines: 6)
+        XCTAssertFalse(FadingCutLayout.fit(contentHeight: PreviewMetrics.height(lines: 5), maxLines: 6).isCut)
+        XCTAssertFalse(FadingCutLayout.fit(contentHeight: limit + 4, maxLines: 6).isCut, "行が少し高いだけなら切らない")
+        let long = FadingCutLayout.fit(contentHeight: PreviewMetrics.height(lines: 7), maxLines: 6)
+        XCTAssertTrue(long.isCut)
+        XCTAssertEqual(long.height, limit)
     }
 
     func testBlankNote() {

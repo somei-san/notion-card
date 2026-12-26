@@ -97,7 +97,8 @@ struct HomeView: View {
         let columns = NoteListLogic.columns(
             shown,
             count: NoteListLogic.columnCount(width: listWidth, layout: database.cardLayout),
-            tagPropertyID: tagPropertyID
+            tagPropertyID: tagPropertyID,
+            maxLines: database.cardLength.lineCount
         )
 
         ScrollView {
@@ -127,7 +128,7 @@ struct HomeView: View {
                         .padding(.top, 80)
                 } else {
                     HStack(alignment: .top, spacing: 10) {
-                        ForEach(columns.indices, id: \.self) { column(columns[$0]) }
+                        ForEach(columns.indices, id: \.self) { column(columns[$0], maxLines: database.cardLength.lineCount) }
                     }
                     // iPadの縦1列で、行が長くなりすぎないようにする
                     .frame(maxWidth: database.cardLayout == .stack ? 640 : .infinity)
@@ -222,7 +223,7 @@ struct HomeView: View {
         .accessibilityLabel("新しいノート")
     }
 
-    private func column(_ notes: [NoteSummary]) -> some View {
+    private func column(_ notes: [NoteSummary], maxLines: Int) -> some View {
         let showsUnsent = model.showsUnsent(isOnline: network.isOnline)
         return LazyVStack(spacing: 10) {
             ForEach(notes) { note in
@@ -230,6 +231,7 @@ struct HomeView: View {
                     openedNote = note
                 } label: {
                     NoteCardView(note: note, tagPropertyID: tagPropertyID,
+                        maxLines: maxLines, openToDosFirst: model.settings.groupCheckedToDos,
                         isUnsent: showsUnsent && model.unsentPageIDs.contains(note.id),
                         isMerged: model.mergedPageIDs.contains(note.id))
                 }
