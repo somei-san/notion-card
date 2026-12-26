@@ -85,6 +85,7 @@ final class MoreFlowTests: UITestCase {
         launch()
         openNote("旅行の計画")
         // 本文は16ptの全角なので、1文字の幅も16pt。文字と文字の境目を押す
+        continueAfterFailure = true
         let line = textLine("海")
         func tapBody(after characters: CGFloat) {
             line.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 16 * characters, dy: 10)).tap()
