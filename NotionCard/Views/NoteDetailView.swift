@@ -1316,7 +1316,8 @@ struct EditableLineRow: View {
         case .heading2: Style(size: 20, bold: true, top: 20, bottom: 8)
         case .heading3: Style(size: 18, bold: true, top: 16, bottom: 6)
         case .bulletedListItem, .numberedListItem: Style(size: BodyText.size, bottom: BodyText.listGap)
-        case .toDo: Style(size: BodyText.size, top: 12, bottom: 12)
+        // 1行のとき、行の高さ48ptをほぼ埋める余白
+        case .toDo: Style(size: BodyText.size, top: 12.5, bottom: 12.5)
         case .quote: Style(size: BodyText.size, top: 6, bottom: 6)
         }
     }
