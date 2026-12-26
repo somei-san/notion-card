@@ -6,7 +6,7 @@ extension AppModel {
         try updateDatabase(dataSourceID) { $0.firstTag = option.map(FirstTag.init) }
     }
 
-    /// アプリを開いたとき：先頭のタグを決めてあるDBは、そのタグの一覧から始める。
+    /// アプリを起動し直したとき（裏から戻ったときは呼ばない）：先頭のタグを決めてあるDBは、そのタグの一覧から始める。
     func showFirstTags() {
         for index in settings.databases.indices {
             if let firstTag = settings.databases[index].firstTag {
