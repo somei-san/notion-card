@@ -759,6 +759,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     private lazy var linkTap = UITapGestureRecognizer(target: self, action: #selector(linkTapped))
     /// リンクの長押し：開かずに、押した所へカーソルを入れる
     private lazy var linkPress = UILongPressGestureRecognizer(target: self, action: #selector(linkPressed))
+    /// 書いていない行のタップ：押した文字の所にカーソルを入れて書き始める。
+    /// iOSの標準のタップは、書いていない欄では言葉や行の端にカーソルを寄せるので使わない
+    private lazy var focusTap = UITapGestureRecognizer(target: self, action: #selector(focusTapped))
+    /// `focusTap` を受け取っている途中。同じタップを標準のタップにも渡すと、カーソルが端へ動かされる
+    private var isPlacingCursor = false
     private var inputHost: UIHostingController<AnyView>?
     /// コードの文字の後ろに描く囲み
     var codeBoxes: [CALayer] = []
@@ -795,6 +800,8 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         addGestureRecognizer(dateTap)
         linkTap.delegate = self
         addGestureRecognizer(linkTap)
+        focusTap.delegate = self
+        addGestureRecognizer(focusTap)
         linkPress.delegate = self
         linkPress.minimumPressDuration = 0.4
         addGestureRecognizer(linkPress)
@@ -875,7 +882,13 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         if gestureRecognizer === linkTap { return isOnLink }
         // 書いている途中の長押しは、いつもの長押し（カーソルを動かす）に任せる
         if gestureRecognizer === linkPress { return isOnLink && !isFirstResponder }
-        if isOnDate || isOnLink, gestureRecognizer is UITapGestureRecognizer { return false }
+        if gestureRecognizer === focusTap {
+            guard !isOnDate, !isOnLink, !isFirstResponder else { return false }
+            isPlacingCursor = true
+            DispatchQueue.main.async { [weak self] in self?.isPlacingCursor = false }
+            return true
+        }
+        if isOnDate || isOnLink || !isFirstResponder || isPlacingCursor, gestureRecognizer is UITapGestureRecognizer { return false }
         if isOnLink, !isFirstResponder, gestureRecognizer is UILongPressGestureRecognizer { return false }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
@@ -888,15 +901,22 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         if let url = link(at: linkTap.location(in: self)) { onLinkTap?(url) }
     }
 
+    @objc private func focusTapped() {
+        placeCursor(at: focusTap.location(in: self))
+    }
+
     @objc private func linkPressed() {
         if linkPress.state == .began { placeCursor(at: linkPress.location(in: self)) }
     }
 
     /// 押した所にカーソルを入れて、書き始める。
     func placeCursor(at point: CGPoint) {
+        let position = closestPosition(to: point)
+        // カーソルを先に動かす。前に書いていた所のまま書き始めてから動かすと、キーボードがそこの言葉を確定したと見て、空白を足すことがある
+        if let position { selectedTextRange = textRange(from: position, to: position) }
+        let selection = selectedRange
         becomeFirstResponder()
-        guard let position = closestPosition(to: point) else { return }
-        selectedTextRange = textRange(from: position, to: position)
+        if position != nil, selectedRange != selection { selectedRange = selection }
     }
 
     /// 読み上げでも日付を変えたりリンクを開いたりできるように、行の操作に足す。
