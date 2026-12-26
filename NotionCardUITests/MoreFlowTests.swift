@@ -85,24 +85,26 @@ final class MoreFlowTests: UITestCase {
         launch()
         openNote("旅行の計画")
         // 本文は16ptの全角なので、1文字の幅も16pt。文字と文字の境目を押す
-        func tapBody(_ line: XCUIElement, after characters: CGFloat) {
+        let line = textLine("海")
+        func tapBody(after characters: CGFloat) {
             line.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 16 * characters, dy: 10)).tap()
             waitForFocus(line)
         }
-        tapBody(textLine("海の近くに"), after: 7)
+        wait(line)
+        tapBody(after: 7)
         type("1")
-        wait(textLine("海の近くに泊ま1って、"))
+        waitForValue(line, "海の近くに泊ま1って、朝は市場へ行く。帰りに温泉にも寄りたい。")
 
         closeKeyboard()
-        tapBody(textLine("海の近くに"), after: 3)
+        tapBody(after: 3)
         type("2")
-        wait(textLine("海の近2くに泊ま1って、"))
+        waitForValue(line, "海の近2くに泊ま1って、朝は市場へ行く。帰りに温泉にも寄りたい。")
 
         tap(titleField)
         waitForFocus(titleField)
-        tapBody(textLine("海の近2くに"), after: 1)
+        tapBody(after: 1)
         type("3")
-        wait(textLine("海3の近2くに泊ま1って、"))
+        waitForValue(line, "海3の近2くに泊ま1って、朝は市場へ行く。帰りに温泉にも寄りたい。")
     }
 
     /// 文字を選んで、太字・色・リンクを付ける → Notionに届く → 続けて書ける
