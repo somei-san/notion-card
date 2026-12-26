@@ -18,6 +18,8 @@ struct LineTextView: UIViewRepresentable {
     var struck = false
     var dimmed = false
     var placeholder: String?
+    /// 行の上下の余白。欄の外に `padding` で付けると、そこを押しても入力が始まらないので、欄の中に入れる
+    var verticalInsets = VerticalInsets()
     /// 今フォーカスがある行のID。ほかの行からこの行へ移すときにも使う。
     @Binding var focusedID: String?
     /// カーソルを置く位置の依頼（行のID、文字数）。受け取ったら nil に戻す。
@@ -49,6 +51,11 @@ struct LineTextView: UIViewRepresentable {
         var onCommit: (HashtagQuery) -> Void
     }
 
+    struct VerticalInsets: Equatable {
+        var top: CGFloat = 0
+        var bottom: CGFloat = 0
+    }
+
     struct CursorRequest: Equatable {
         var id: String
         var offset: Int
@@ -61,7 +68,7 @@ struct LineTextView: UIViewRepresentable {
         view.delegate = context.coordinator
         view.isScrollEnabled = false
         view.backgroundColor = .clear
-        view.textContainerInset = .zero
+        view.setVerticalInsets(verticalInsets)
         view.textContainer.lineFragmentPadding = 0
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.defaultHigh, for: .vertical)
@@ -86,6 +93,7 @@ struct LineTextView: UIViewRepresentable {
     func updateUIView(_ view: LineUITextView, context: Context) {
         context.coordinator.parent = self
         view.lineID = id
+        view.setVerticalInsets(verticalInsets)
         context.coordinator.isDark = context.environment.colorScheme == .dark
         context.coordinator.openURL = context.environment.openURL
         let attributes = textAttributes
@@ -115,7 +123,8 @@ struct LineTextView: UIViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: LineUITextView, context: Context) -> CGSize? {
         let width = proposal.width ?? 300
         let size = uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
-        return CGSize(width: width, height: max(size.height, (textAttributes[.font] as? UIFont)?.lineHeight ?? 20))
+        let lineHeight = (textAttributes[.font] as? UIFont)?.lineHeight ?? 20
+        return CGSize(width: width, height: max(size.height, lineHeight + verticalInsets.top + verticalInsets.bottom))
     }
 
     fileprivate var textAttributes: [NSAttributedString.Key: Any] {
@@ -763,6 +772,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     /// キーボードが出る直前
     var onWillFocus: (() -> Void)?
     let placeholderLabel = UILabel()
+    private lazy var placeholderTop = placeholderLabel.topAnchor.constraint(equalTo: topAnchor)
     lazy var toolbarHost = UIHostingController(rootView: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}))
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -775,7 +785,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         addSubview(placeholderLabel)
         NSLayoutConstraint.activate([
             placeholderLabel.leadingAnchor.constraint(equalTo: leadingAnchor),
-            placeholderLabel.topAnchor.constraint(equalTo: topAnchor),
+            placeholderTop,
         ])
         bar.autoresizingMask = .flexibleHeight
         bar.clipsToBounds = true
@@ -797,6 +807,13 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     override func layoutSubviews() {
         super.layoutSubviews()
         drawCodeBoxes()
+    }
+
+    func setVerticalInsets(_ insets: LineTextView.VerticalInsets) {
+        let inset = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
+        guard textContainerInset != inset else { return }
+        textContainerInset = inset
+        placeholderTop.constant = insets.top
     }
 
     // MARK: - 日付
