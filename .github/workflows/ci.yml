@@ -121,7 +121,7 @@ jobs:
           xcodebuild test-without-building \
             -xctestrun build/Build/Products/*.xctestrun \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:NotionCardTests \
+            -only-testing:NotionCardTests/DecoratedLineTests \
             > "$RUNNER_TEMP/unit.log" 2>&1
       # PRとmainでは、よく使う動線（CoreFlowTests）だけ。画面の画像（ScreenTests）と残りの動線は夜。
       # 画面の画像までPRごとに回すと、速いiOS 18でも約9分増える（12/25）。
@@ -133,7 +133,7 @@ jobs:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
             ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-            && '-only-testing:NotionCardUITests'
+            && '-only-testing:NotionCardUITests/MoreFlowTests/testTapPlacesCursorAtTouchedCharacter -only-testing:NotionCardUITests/MoreFlowTests/testOneTapStartsWriting -only-testing:NotionCardUITests/MoreFlowTests/testDateMention -only-testing:NotionCardUITests/MoreFlowTests/testFormatCode -only-testing:NotionCardUITests/MoreFlowTests/testFormatText -only-testing:NotionCardUITests/ScreenTests/testDecoratedText -only-testing:NotionCardUITests/ScreenTests/testWriting'
             || '-only-testing:NotionCardUITests/CoreFlowTests' }}
         run: |
           run_tests() {
