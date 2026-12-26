@@ -16,6 +16,22 @@ struct BlockContext {
     var loadImage: ((Block) async throws -> URL)?
 }
 
+/// 本文の文字の大きさと行間。iPhoneのNotionに合わせる（折り返した行の間は約24pt、次の項目までは約30pt）。
+/// 書ける行（`EditableLineRow`）と読むだけの行（`BlockView`）で同じ値を使う。
+enum BodyText {
+    static let size: CGFloat = 16
+    /// 折り返した行の間に足す高さ
+    static let lineSpacing: CGFloat = 4
+    /// 箇条書き・番号の項目の下の余白。折り返しより広くして、どこまでが1つの項目か分かるようにする
+    static let listGap: CGFloat = 10
+
+    /// 書ける行の文字の大きさ。iPhoneの文字サイズの設定が大きければ広げる。
+    /// 小さい設定でも縮めない（読むだけの行は設定で変わらず、Notionより小さくなるため）。
+    static func scaled(_ size: CGFloat, compatibleWith traits: UITraitCollection? = nil) -> CGFloat {
+        max(size, UIFontMetrics.default.scaledValue(for: size, compatibleWith: traits))
+    }
+}
+
 /// ブロックの並び。番号付きリストの番号は、続いている間だけ数える。
 struct BlockListView: View {
     let blocks: [StoredBlock]
@@ -113,8 +129,8 @@ struct BlockView: View {
             if text.richText.isEmpty {
                 Spacer().frame(height: 12)
             } else {
-                rich(text.richText, size: 16)
-                    .lineSpacing(8)
+                rich(text.richText, size: BodyText.size)
+                    .lineSpacing(BodyText.lineSpacing)
                     .padding(.bottom, 10)
             }
         case let .heading1(text):
@@ -132,17 +148,17 @@ struct BlockView: View {
         case let .bulletedListItem(text):
             HStack(alignment: .firstTextBaseline, spacing: 10) {
                 Text(depth % 2 == 0 ? "•" : "◦").foregroundStyle(Palette.sub)
-                rich(text.richText, size: 16).lineSpacing(6)
+                rich(text.richText, size: BodyText.size).lineSpacing(BodyText.lineSpacing)
             }
-            .padding(.bottom, 4)
+            .padding(.bottom, BodyText.listGap)
         case let .numberedListItem(text):
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("\(number ?? 1).")
                     .foregroundStyle(Palette.sub)
                     .monospacedDigit()
-                rich(text.richText, size: 16).lineSpacing(6)
+                rich(text.richText, size: BodyText.size).lineSpacing(BodyText.lineSpacing)
             }
-            .padding(.bottom, 4)
+            .padding(.bottom, BodyText.listGap)
         case let .toDo(toDo):
             let checked = context.justToggled[block.id] ?? toDo.checked
             ToDoRow(toDo: toDo, checked: checked, isPending: context.pendingIDs.contains(block.id)) {
@@ -151,8 +167,8 @@ struct BlockView: View {
         case let .quote(text):
             HStack(spacing: 12) {
                 Rectangle().fill(Palette.sub).frame(width: 3)
-                rich(text.richText, size: 15)
-                    .lineSpacing(6)
+                rich(text.richText, size: BodyText.size)
+                    .lineSpacing(BodyText.lineSpacing)
                     .foregroundStyle(Palette.sub)
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -173,10 +189,10 @@ struct BlockView: View {
                 .padding(.vertical, 18)
         case let .toggle(text):
             ToggleBlockView(children: stored.children.isEmpty ? nil : childList) {
-                rich(text.richText, size: 16).lineSpacing(6)
+                rich(text.richText, size: BodyText.size).lineSpacing(BodyText.lineSpacing)
             }
         case let .callout(callout):
-            CalloutBlockView(callout: callout, text: rich(callout.richText, size: 15), children: stored.children.isEmpty ? nil : childList)
+            CalloutBlockView(callout: callout, text: rich(callout.richText, size: BodyText.size), children: stored.children.isEmpty ? nil : childList)
         case let .table(table):
             TableBlockView(table: table, rows: stored.children.compactMap { child in
                 if case let .tableRow(row) = child.block.content { return row }
@@ -225,7 +241,7 @@ struct ToDoRow: View {
                     .font(.system(size: 22))
                     .foregroundStyle(checked ? Palette.faint : Palette.sub)
                     .frame(width: ToDoLayout.textOffset, alignment: .leading)
-                Text(RichTextRenderer.attributed(toDo.richText, baseSize: 17))
+                Text(RichTextRenderer.attributed(toDo.richText, baseSize: BodyText.size))
                     .strikethrough(checked)
                     .foregroundStyle(checked ? Palette.faint : Palette.text)
                     .frame(maxWidth: .infinity, alignment: .leading)

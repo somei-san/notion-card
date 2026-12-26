@@ -98,7 +98,7 @@ struct CalloutBlockView: View {
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: 6) {
-                text.lineSpacing(6)
+                text.lineSpacing(BodyText.lineSpacing)
                 if let children { children }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
