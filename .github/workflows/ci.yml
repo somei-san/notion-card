@@ -154,6 +154,7 @@ jobs:
               echo "WATCH $(date -u +%T) load=$(sysctl -n vm.loadavg) app: $(echo "$line" | cut -c1-40)"
               pid=$(echo "$line" | awk '{print $1}'); cpu=$(echo "$line" | awk '{print int($3)}')
               if [ -n "$pid" ] && [ "${cpu:-0}" -ge 80 ]; then hot=$((hot+1)); else hot=0; fi
+              n=$(grep -c 'idle notification not' "$RUNNER_TEMP/ui.log"); [ "${n:-0}" -gt "${seen:-0}" ] && { hot=9; seen=$n; }
               if [ $hot -ge 3 ] && [ $taken -lt 3 ]; then
                 taken=$((taken+1)); hot=0
                 echo "SAMPLE $pid"; sample "$pid" 2 -mayDie 2>/dev/null | head -130 | cut -c1-240
