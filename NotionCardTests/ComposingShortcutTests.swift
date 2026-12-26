@@ -28,7 +28,11 @@ final class ComposingShortcutTests: XCTestCase {
                 block: block,
                 number: 1,
                 text: Binding(get: { block.text }, set: {
-                    block = LineEditing.typing($0, in: block, canChangeKind: true)
+                    let draft = block.replacingText(with: $0)
+                    if let converted = LineEditing.applyingShortcut(draft) {
+                        block = converted
+                        cursorRequest = .init(id: "0", offset: 0)
+                    } else { block = draft }
                     mirror.block = block
                 }),
                 focusedID: $focusedID,

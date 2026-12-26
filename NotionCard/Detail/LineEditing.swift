@@ -21,12 +21,6 @@ enum LineEditing {
         return nil
     }
 
-    /// 行の文字が `text` に変わったあとの中身。行頭に記法があれば種類も変える。
-    static func typing(_ text: String, in block: EditableBlock, canChangeKind: Bool) -> EditableBlock {
-        let block = block.replacingText(with: text)
-        return (canChangeKind ? applyingShortcut(block) : nil) ?? block
-    }
-
     /// 改行したとき。
     enum ReturnResult: Equatable {
         /// 今の行をこの内容にして、後ろに新しい行を足す（カーソルは新しい行の先頭へ）。
