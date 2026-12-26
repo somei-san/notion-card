@@ -369,6 +369,7 @@ struct NoteDetailView: View {
                         fontSize: 24,
                         bold: true,
                         placeholder: "タイトル",
+                        verticalInsets: .init(top: 14, bottom: 4),
                         focusedID: $focusedID,
                         cursorRequest: $cursorRequest,
                         toolbar: toolbar,
@@ -381,11 +382,11 @@ struct NoteDetailView: View {
                         .font(.system(size: 24, weight: .bold))
                         .lineSpacing(4)
                         .textSelection(.enabled)
+                        .padding(.top, 14)
+                        .padding(.bottom, 4)
                 }
             }
-            .padding(.top, 14)
             NoteDateLineView(line: dateLine)
-                .padding(.top, 4)
                 .padding(.bottom, 16)
         }
     }
@@ -1246,25 +1247,23 @@ struct EditableLineRow: View {
     var body: some View {
         switch block.kind {
         case .paragraph:
-            field(size: 16).padding(.bottom, 10)
+            field(size: 16, bottom: 10)
         case .heading1:
-            field(size: 24, bold: true).padding(.top, 24).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+            field(size: 24, bold: true, top: 24, bottom: 8).accessibilityAddTraits(.isHeader)
         case .heading2:
-            field(size: 20, bold: true).padding(.top, 20).padding(.bottom, 8).accessibilityAddTraits(.isHeader)
+            field(size: 20, bold: true, top: 20, bottom: 8).accessibilityAddTraits(.isHeader)
         case .heading3:
-            field(size: 18, bold: true).padding(.top, 16).padding(.bottom, 6).accessibilityAddTraits(.isHeader)
+            field(size: 18, bold: true, top: 16, bottom: 6).accessibilityAddTraits(.isHeader)
         case .bulletedListItem:
             HStack(alignment: .top, spacing: 10) {
-                Text(depth % 2 == 0 ? "•" : "◦").font(.system(size: 16)).foregroundStyle(Palette.sub)
-                field(size: 16)
+                marker(Text(depth % 2 == 0 ? "•" : "◦"))
+                field(size: 16, bottom: 4)
             }
-            .padding(.bottom, 4)
         case .numberedListItem:
             HStack(alignment: .top, spacing: 8) {
-                Text("\(number ?? 1).").font(.system(size: 16)).foregroundStyle(Palette.sub).monospacedDigit()
-                field(size: 16)
+                marker(Text("\(number ?? 1).").monospacedDigit())
+                field(size: 16, bottom: 4)
             }
-            .padding(.bottom, 4)
         case .toDo:
             HStack(spacing: 0) {
                 // チェックは左の四角で。文字のタップは書き換え（docs/editing.md 2.2）
@@ -1281,8 +1280,7 @@ struct EditableLineRow: View {
                 .sensoryFeedback(.selection, trigger: block.checked)
                 .accessibilityLabel(block.text.isEmpty ? "空の項目" : DateLabel.display(block.text))
                 .accessibilityValue(block.checked ? "完了" : "未完了")
-                field(size: 17, struck: block.checked, dimmed: block.checked)
-                    .padding(.vertical, 12)
+                field(size: 17, struck: block.checked, dimmed: block.checked, top: 12, bottom: 12)
                 if isPending {
                     Text("未送信")
                         .font(.system(size: 11))
@@ -1290,17 +1288,33 @@ struct EditableLineRow: View {
                 }
             }
             .frame(minHeight: 48)
+            // 入力欄が行の高さより少し小さい分も、押したら書き始める
+            .background { Color.clear.contentShape(Rectangle()).onTapGesture { startWriting(at: block.text.count) } }
         case .quote:
             HStack(spacing: 12) {
-                Rectangle().fill(Palette.sub).frame(width: 3)
-                field(size: 15, dimmed: true)
+                Rectangle().fill(Palette.sub).frame(width: 3).padding(.vertical, 6)
+                field(size: 15, dimmed: true, top: 6, bottom: 6)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.vertical, 6)
         }
     }
 
-    private func field(size: CGFloat, bold: Bool = false, struck: Bool = false, dimmed: Bool = false) -> some View {
+    /// 「•」や番号。押したら行の先頭から書く
+    private func marker(_ text: Text) -> some View {
+        text.font(.system(size: 16)).foregroundStyle(Palette.sub)
+            .contentShape(Rectangle())
+            .onTapGesture { startWriting(at: 0) }
+    }
+
+    private func startWriting(at offset: Int) {
+        cursorRequest = .init(id: id, offset: offset)
+        focusedID = id
+    }
+
+    /// `top` と `bottom` は行の余白。そこを押しても書き始められるよう、入力欄の中に入れる
+    private func field(
+        size: CGFloat, bold: Bool = false, struck: Bool = false, dimmed: Bool = false, top: CGFloat = 0, bottom: CGFloat = 0
+    ) -> some View {
         LineTextView(
             id: id,
             text: $text,
@@ -1308,6 +1322,7 @@ struct EditableLineRow: View {
             bold: bold,
             struck: struck,
             dimmed: dimmed,
+            verticalInsets: .init(top: top, bottom: bottom),
             focusedID: $focusedID,
             cursorRequest: $cursorRequest,
             toolbar: toolbar,

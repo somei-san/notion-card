@@ -55,6 +55,31 @@ final class MoreFlowTests: UITestCase {
         XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
     }
 
+    /// 文字の上下の余白を押しても、1回で書き始められる。書いている途中でも、1回でほかの行へ移れる
+    func testOneTapStartsWriting() {
+        launch()
+        openNote("週末の買い物")
+        // チェックボックスの高さが、行の高さと同じ。その右の、文字の上下の余白を押す
+        func tapRow(_ name: String, _ y: CGFloat) {
+            let box = app.buttons[name]
+            wait(box)
+            box.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: y)).withOffset(CGVector(dx: 60, dy: 0)).tap()
+            let line = textLine(name)
+            let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: line)
+            XCTAssertEqual(XCTWaiter.wait(for: [focused], timeout: 5), .completed, "「\(name)」の行の高さ \(y) を押しても、書き始められない")
+        }
+        tapRow("牛乳", 0.1)
+        waitForKeyboard()
+        tapRow("卵", 0.9)
+        tapRow("食パン", 0.5)
+        tapRow("牛乳", 0.02)
+        tapRow("牛乳", 0.9)
+        tapRow("卵", 0.1)
+        closeKeyboard()
+        tapRow("食パン", 0.9)
+        waitForKeyboard()
+    }
+
     /// 文字を選んで、太字・色・リンクを付ける → Notionに届く → 続けて書ける
     func testFormatText() {
         launch()
