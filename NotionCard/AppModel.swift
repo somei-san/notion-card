@@ -578,14 +578,12 @@ final class AppModel {
 
     /// ノートでチェックを変えた項目を、チェック済みのまとまり（外したなら未チェックのまとまり）へ移す（issue #59）。
     /// 端末で動かして送信待ちに積むだけ。送るのは呼ぶ側か、次の同期。
-    /// まだ移してよいか聞いていなければ、動かさずに `sinkQuestion` で聞く。
+    /// 移してよいかをまだ聞いていなければ動かさない（聞くのはチェックしたとき。`askToSink`）。
     func groupToggled(pageID: String, blockIDs: Set<String>) async {
         guard settings.groupCheckedToDos, !blockIDs.isEmpty else { return }
         guard settings.sinksCheckedInNotion else {
-            if !settings.askedSinkChecked,
-               (try? await noteStore.needsGrouping(pageID: pageID, blockIDs: blockIDs)) == true {
-                sinkQuestion = SinkQuestion(pageID: pageID, blockIDs: blockIDs)
-            }
+            // 答える前にノートを閉じた：「移す」と答えたら、そのときに移す
+            if sinkQuestion != nil { sinkQuestion = SinkQuestion(pageID: pageID, blockIDs: blockIDs, closed: true) }
             return
         }
         let moved = (try? await noteStore.groupToggled(pageID: pageID, blockIDs: blockIDs)) ?? 0
@@ -594,11 +592,20 @@ final class AppModel {
         pendingRevision += 1
     }
 
-    /// 「Notionの本文でも下へ移しますか？」に答えたとき。移すなら、聞くきっかけになった項目も移す。
-    func answerSinkQuestion(_ question: SinkQuestion, moves: Bool) async {
+    /// 項目をチェックしたとき。Notionの本文でも移すことになる項目なら、移してよいかを1回だけ聞く。
+    func askToSink(pageID: String, blockID: String) async {
+        guard settings.groupCheckedToDos, !settings.sinksCheckedInNotion, !settings.askedSinkChecked, sinkQuestion == nil,
+              (try? await noteStore.needsGrouping(pageID: pageID, blockIDs: [blockID])) == true
+        else { return }
+        sinkQuestion = SinkQuestion(pageID: pageID, blockIDs: [blockID], closed: false)
+    }
+
+    /// 移してよいかに答えたとき。「移す」なら、開いているノートの分は、閉じたときに移す（`groupToggled`）。
+    func answerSinkQuestion(moves: Bool) async {
+        guard let question = sinkQuestion else { return }
         sinkQuestion = nil
         try? setSinksCheckedInNotion(moves)
-        guard moves else { return }
+        guard moves, question.closed else { return }
         await groupToggled(pageID: question.pageID, blockIDs: question.blockIDs)
         sendPendingEdits(after: .zero)
     }

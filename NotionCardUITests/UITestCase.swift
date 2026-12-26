@@ -181,6 +181,19 @@ class UITestCase: XCTestCase {
         element.tap()
     }
 
+    /// 動きが止まるまで待つ。一覧に戻る途中や、カードが並び替わる途中に押すと、隣のカードを押してしまう。
+    func waitUntilStill(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        wait(element, file: file, line: line)
+        var last = element.frame
+        for _ in 0..<20 {
+            Thread.sleep(forTimeInterval: 0.5)
+            let now = element.exists ? element.frame : .null
+            if now == last, element.isHittable { return }
+            last = now
+        }
+        XCTFail("動きが止まらない：\(element)", file: file, line: line)
+    }
+
     func button(containing text: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(format: "label CONTAINS %@", text)).firstMatch
     }
@@ -198,7 +211,9 @@ class UITestCase: XCTestCase {
     var titleField: XCUIElement { app.textViews["タイトル"] }
 
     func openNote(_ title: String) {
-        tap(card(title))
+        let card = self.card(title)
+        waitUntilStill(card)
+        card.tap()
         waitForValue(titleField, title)
     }
 

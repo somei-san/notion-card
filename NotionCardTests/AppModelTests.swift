@@ -285,17 +285,19 @@ final class AppModelTests: XCTestCase {
         await model.toggleToDo(pageID: "p1", blockID: "t1", checked: true)
         await model.sendAllNow()
 
+        await model.askToSink(pageID: "p1", blockID: "t1")
+        XCTAssertEqual(model.sinkQuestion?.closed, false, "チェックした直後に聞く")
         await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
         let before = await model.blocks(pageID: "p1").map(\.block.id)
-        XCTAssertEqual(before, ["t1", "t2"], "聞くまでは、行を作り直さない")
-        let question = try XCTUnwrap(model.sinkQuestion, "初めて移すときに聞く")
+        XCTAssertEqual(before, ["t1", "t2"], "答えるまでは、行を作り直さない")
+        XCTAssertEqual(model.sinkQuestion?.closed, true, "答える前に閉じたことを覚えておく")
 
         transport.stub("GET", "/v1/pages/p1", json: Samples.page(id: "p1", title: "カレー"))
         transport.stub("GET", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
         transport.stub("GET", "/v1/blocks/t2", json: Samples.toDo(id: "t2", text: "牛乳", checked: false))
         transport.stub("PATCH", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.toDo(id: "n1", text: "卵", checked: true))],"next_cursor":null,"has_more":false}"#)
         transport.stub("DELETE", "/v1/blocks/t1", json: Samples.toDo(id: "t1", text: "卵", checked: true))
-        await model.answerSinkQuestion(question, moves: true)
+        await model.answerSinkQuestion(moves: true)
         await model.sendAllNow()
 
         XCTAssertNil(model.sinkQuestion)
@@ -304,6 +306,28 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(after, ["牛乳", "卵"])
         XCTAssertTrue(transport.requests.contains { $0.httpMethod == "PATCH" && $0.url?.path == "/v1/blocks/p1/children" })
         XCTAssertTrue(transport.requests.contains { $0.httpMethod == "DELETE" && $0.url?.path == "/v1/blocks/t1" }, "足してから元を消す")
+    }
+
+    func testAcceptingToSinkMovesWhenNoteIsClosed() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let toDos = [Samples.toDo(id: "t1", text: "卵", checked: true), Samples.toDo(id: "t2", text: "牛乳", checked: false),
+                     Samples.toDo(id: "t3", text: "パン", checked: true)]
+        transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(toDos.joined(separator: ","))],"next_cursor":null,"has_more":false}"#)
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+
+        await model.askToSink(pageID: "p1", blockID: "t3")
+        XCTAssertNil(model.sinkQuestion, "もう下にある項目では聞かない")
+        await model.askToSink(pageID: "p1", blockID: "t1")
+        await model.answerSinkQuestion(moves: true)
+        let opened = await model.blocks(pageID: "p1").map(\.block.id)
+        XCTAssertEqual(opened, ["t1", "t2", "t3"], "ノートを開いている間は動かさない")
+
+        await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
+        let closed = await model.blocks(pageID: "p1").map(\.block.id)
+        XCTAssertEqual(closed, ["t2", "t1", "t3"])
     }
 
     func testDecliningToSinkIsAskedOnlyOnce() async throws {
@@ -315,9 +339,10 @@ final class AppModelTests: XCTestCase {
         try await model.addDatabase(dataSourceID: "ds-1")
         await model.syncNow(dataSourceID: "ds-1")
 
-        await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
-        let question = try XCTUnwrap(model.sinkQuestion)
-        await model.answerSinkQuestion(question, moves: false)
+        await model.askToSink(pageID: "p1", blockID: "t1")
+        XCTAssertNotNil(model.sinkQuestion)
+        await model.answerSinkQuestion(moves: false)
+        await model.askToSink(pageID: "p1", blockID: "t1")
         await model.groupToggled(pageID: "p1", blockIDs: ["t1"])
 
         XCTAssertNil(model.sinkQuestion, "「移さない」なら、もう聞かない")
