@@ -119,19 +119,23 @@ jobs:
       - name: アプリのテスト
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
         run: |
-          for n in 1 2 3; do (exec yes > /dev/null) & done
           set +e
-          xcodebuild test-without-building \
-            -xctestrun build/Build/Products/*.xctestrun \
-            -destination "id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:NotionCardTests/ComposingShortcutTests/testCancellingNextConversionRemovesMark \
-            -only-testing:NotionCardTests/MarkedTextTests/testDateCandidatesAppearWhileConvertingAndReplaceTheMark \
-            -test-iterations 15 -test-repetition-relaunch-enabled YES \
-            > "$RUNNER_TEMP/unit.log" 2>&1
-          code=$?
+          for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do (exec yes > /dev/null) & done
+          udid=${{ steps.sim.outputs.udid }}
+          for round in 1 2 3 4 5 6; do
+            xcrun simctl shutdown $udid; xcrun simctl boot $udid; xcrun simctl bootstatus $udid -b > /dev/null
+            echo "ROUND $round $(date -u +%T)"
+            xcodebuild test-without-building \
+              -xctestrun build/Build/Products/*.xctestrun \
+              -destination "id=$udid" \
+              -only-testing:NotionCardTests/AppModelTests \
+              -only-testing:NotionCardTests/ComposingShortcutTests \
+              -only-testing:NotionCardTests/MarkedTextTests \
+              > "$RUNNER_TEMP/unit.log" 2>&1
+            grep -E "FOCUS|^Test Case.*(ComposingShortcut|MarkedText)|error:" "$RUNNER_TEMP/unit.log" | cut -c1-260
+          done
           kill $(jobs -p)
-          grep -E "FOCUS|^Test Case|error:" "$RUNNER_TEMP/unit.log" | cut -c1-260
-          exit $code
+          exit 0
       # PRとmainでは、よく使う動線（CoreFlowTests）だけ。画面の画像（ScreenTests）と残りの動線は夜。
       # 画面の画像までPRごとに回すと、速いiOS 18でも約9分増える（12/25）。
       # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。

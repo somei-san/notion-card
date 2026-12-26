@@ -601,6 +601,7 @@ struct LineTextView: UIViewRepresentable {
                 if !view.isFirstResponder { view.becomeFirstResponder() }
             } else if view.isFirstResponder {
                 if parent.focusedID == nil {
+                    fputs("FOCUS sync-resign \(parent.id)\n", stderr)
                     view.resignFirstResponder()
                 } else {
                     // ほかの行へ移る途中。先にやめるとキーボードが一度隠れるので、移った先が受け取るのを待つ（issue #95）
@@ -634,6 +635,7 @@ struct LineTextView: UIViewRepresentable {
                 guard !textView.isFirstResponder else { return }
                 // 行の種類が変わると、同じ行の入力欄が作り直される。新しい欄で書き続けているなら、キーボードを閉じない
                 if LineUITextView.focused?.lineID == parent.id { return }
+                fputs("FOCUS end \(parent.id) focusedID=\(parent.focusedID ?? "nil")\n", stderr)
                 if parent.focusedID == parent.id { parent.focusedID = nil }
                 parent.onEndEditing?()
             }
