@@ -582,9 +582,10 @@ struct LineTextView: UIViewRepresentable {
             // まだ画面に載っていなければ、載ったときにやり直す
             guard view.window != nil else { return }
             if let request = parent.cursorRequest, request.id == parent.id {
-                if !view.isFirstResponder { view.becomeFirstResponder() }
+                // 先にカーソルを動かす。書き始めてから動かすと、前に書いていた所にキーボードが空白を足すことがある
                 let offset = min(view.utf16Offset(request.offset), (view.text as NSString).length)
                 view.selectedRange = NSRange(location: offset, length: 0)
+                if !view.isFirstResponder { view.becomeFirstResponder() }
                 parent.cursorRequest = nil
             } else if parent.focusedID == parent.id {
                 if !view.isFirstResponder { view.becomeFirstResponder() }
