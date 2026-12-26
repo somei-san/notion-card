@@ -414,11 +414,14 @@ struct NoteDetailView: View {
 
     // MARK: - 本文
 
-    /// 「＋」の行を出すか：チェックリスト専用の表示のとき。書いている間は出したり消したりしない。
-    /// 新しいノートだけは、書きながらチェックリストになった時点で出す。
-    private var showsAddItem: Bool {
-        canEdit && (isChecklist || (startsWriting && CheckedGrouping.isChecklist(lines.map(\.groupingItem))))
+    /// チェックリスト専用の表示にしているか。書いている間は切り替えない。
+    /// 新しいノートだけは、書きながらチェックリストになった時点で切り替える。
+    private var showsAsChecklist: Bool {
+        isChecklist || (startsWriting && CheckedGrouping.isChecklist(lines.map(\.groupingItem)))
     }
+
+    /// 「＋」の行を出すか。
+    private var showsAddItem: Bool { canEdit && showsAsChecklist }
 
     /// 足した項目が入る位置（本文の行の並びで）。
     private var addPosition: Int {
@@ -736,11 +739,11 @@ struct NoteDetailView: View {
             .accessibilityAction { appendLine() }
     }
 
-    /// 「3 / 7 完了」（仕様4.7）。ToDoが無ければ出さない。
+    /// 「3 / 7 完了」（仕様4.7）。ToDoだけのページでだけ出す。文章の中にToDoが混ざるページでは出さない（issue #96）。
     @ViewBuilder
     private var progress: some View {
         let count = lines.toDoCount
-        if count.total > 0 {
+        if showsAsChecklist, count.total > 0 {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(count.done) / \(count.total) 完了")
                     .font(.system(size: 13, weight: .medium))
@@ -1065,7 +1068,7 @@ struct NoteDetailView: View {
             guide = EditGuide(EditGuide.kindOfParent)
             return
         }
-        // 入力欄が作り直されるので、カーソルを今の位置に戻す
+        // 種類が変わると文字を入れ直すので、カーソルを今の位置に戻す
         if let field = LineUITextView.focused, field.lineID == id {
             cursorRequest = .init(id: id, offset: field.characterOffset(field.selectedRange.location))
         }
@@ -1244,58 +1247,88 @@ struct EditableLineRow: View {
     var onLink: ((Range<Int>, String?) -> Void)?
     var onCalendarOnly: ((Bool) -> Void)?
 
+    /// 種類が変わっても入力欄は同じものを使い続けるよう、どの種類も同じ形に並べる。
+    /// 種類ごとに `switch` で分けると入力欄が作り直されて、書いている間はキーボードが一度隠れる（issue #95）。
     var body: some View {
-        switch block.kind {
-        case .paragraph:
-            field(size: 16, bottom: 10)
-        case .heading1:
-            field(size: 24, bold: true, top: 24, bottom: 8).accessibilityAddTraits(.isHeader)
-        case .heading2:
-            field(size: 20, bold: true, top: 20, bottom: 8).accessibilityAddTraits(.isHeader)
-        case .heading3:
-            field(size: 18, bold: true, top: 16, bottom: 6).accessibilityAddTraits(.isHeader)
-        case .bulletedListItem:
-            HStack(alignment: .top, spacing: 10) {
-                marker(Text(depth % 2 == 0 ? "•" : "◦"))
-                field(size: 16, bottom: 4)
+        HStack(alignment: isList ? .top : .center, spacing: spacing) {
+            leading
+            field
+            if block.kind == .toDo, isPending {
+                Text("未送信")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.sub)
             }
-        case .numberedListItem:
-            HStack(alignment: .top, spacing: 8) {
-                marker(Text("\(number ?? 1).").monospacedDigit())
-                field(size: 16, bottom: 4)
-            }
-        case .toDo:
-            HStack(spacing: 0) {
-                // チェックは左の四角で。文字のタップは書き換え（docs/editing.md 2.2）
-                Button(action: onToggle) {
-                    Image(systemName: block.checked ? "checkmark.square.fill" : "square")
-                        .font(.system(size: 22))
-                        .foregroundStyle(block.checked ? Palette.faint : Palette.sub)
-                        .padding(.leading, tapOutset)
-                        .frame(width: tapOutset + ToDoLayout.textOffset, height: 48, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .padding(.leading, -tapOutset)
-                .sensoryFeedback(.selection, trigger: block.checked)
-                .accessibilityLabel(block.text.isEmpty ? "空の項目" : DateLabel.display(block.text))
-                .accessibilityValue(block.checked ? "完了" : "未完了")
-                field(size: 17, struck: block.checked, dimmed: block.checked, top: 12, bottom: 12)
-                if isPending {
-                    Text("未送信")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Palette.sub)
-                }
-            }
-            .frame(minHeight: 48)
+        }
+        // 引用の縦線は、文字の高さに合わせる
+        .fixedSize(horizontal: false, vertical: block.kind == .quote)
+        .frame(minHeight: block.kind == .toDo ? 48 : nil)
+        .background {
             // 入力欄が行の高さより少し小さい分も、押したら書き始める
-            .background { Color.clear.contentShape(Rectangle()).onTapGesture { startWriting(at: block.text.count) } }
-        case .quote:
-            HStack(spacing: 12) {
-                Rectangle().fill(Palette.sub).frame(width: 3).padding(.vertical, 6)
-                field(size: 15, dimmed: true, top: 6, bottom: 6)
+            if block.kind == .toDo {
+                Color.clear.contentShape(Rectangle()).onTapGesture { startWriting(at: block.text.count) }
             }
-            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var isList: Bool { block.kind == .bulletedListItem || block.kind == .numberedListItem }
+
+    private var spacing: CGFloat {
+        switch block.kind {
+        case .bulletedListItem: 10
+        case .numberedListItem: 8
+        case .quote: 12
+        default: 0
+        }
+    }
+
+    /// 文字の左に置くもの
+    @ViewBuilder
+    private var leading: some View {
+        switch block.kind {
+        case .bulletedListItem:
+            marker(Text(depth % 2 == 0 ? "•" : "◦"))
+        case .numberedListItem:
+            marker(Text("\(number ?? 1).").monospacedDigit())
+        case .toDo:
+            // チェックは左の四角で。文字のタップは書き換え（docs/editing.md 2.2）
+            Button(action: onToggle) {
+                Image(systemName: block.checked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 22))
+                    .foregroundStyle(block.checked ? Palette.faint : Palette.sub)
+                    .padding(.leading, tapOutset)
+                    .frame(width: tapOutset + ToDoLayout.textOffset, height: 48, alignment: .leading)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.leading, -tapOutset)
+            .sensoryFeedback(.selection, trigger: block.checked)
+            .accessibilityLabel(block.text.isEmpty ? "空の項目" : DateLabel.display(block.text))
+            .accessibilityValue(block.checked ? "完了" : "未完了")
+        case .quote:
+            Rectangle().fill(Palette.sub).frame(width: 3).padding(.vertical, 6)
+        case .paragraph, .heading1, .heading2, .heading3:
+            EmptyView()
+        }
+    }
+
+    /// 種類ごとの文字の見た目。
+    private struct Style {
+        var size: CGFloat
+        var bold = false
+        /// 行の上下の余白。そこを押しても書き始められるよう、入力欄の中に入れる
+        var top: CGFloat = 0
+        var bottom: CGFloat = 0
+    }
+
+    private var style: Style {
+        switch block.kind {
+        case .paragraph: Style(size: 16, bottom: 10)
+        case .heading1: Style(size: 24, bold: true, top: 24, bottom: 8)
+        case .heading2: Style(size: 20, bold: true, top: 20, bottom: 8)
+        case .heading3: Style(size: 18, bold: true, top: 16, bottom: 6)
+        case .bulletedListItem, .numberedListItem: Style(size: 16, bottom: 4)
+        case .toDo: Style(size: 17, top: 12, bottom: 12)
+        case .quote: Style(size: 15, top: 6, bottom: 6)
         }
     }
 
@@ -1311,18 +1344,17 @@ struct EditableLineRow: View {
         focusedID = id
     }
 
-    /// `top` と `bottom` は行の余白。そこを押しても書き始められるよう、入力欄の中に入れる
-    private func field(
-        size: CGFloat, bold: Bool = false, struck: Bool = false, dimmed: Bool = false, top: CGFloat = 0, bottom: CGFloat = 0
-    ) -> some View {
-        LineTextView(
+    private var field: some View {
+        let style = self.style
+        let isDone = block.kind == .toDo && block.checked
+        return LineTextView(
             id: id,
             text: $text,
-            fontSize: size,
-            bold: bold,
-            struck: struck,
-            dimmed: dimmed,
-            verticalInsets: .init(top: top, bottom: bottom),
+            fontSize: style.size,
+            bold: style.bold,
+            struck: isDone,
+            dimmed: isDone || block.kind == .quote,
+            verticalInsets: .init(top: style.top, bottom: style.bottom),
             focusedID: $focusedID,
             cursorRequest: $cursorRequest,
             toolbar: toolbar,
@@ -1336,6 +1368,7 @@ struct EditableLineRow: View {
             allowsDates: true,
             onCalendarOnly: onCalendarOnly
         )
+        .accessibilityAddTraits([.heading1, .heading2, .heading3].contains(block.kind) ? .isHeader : [])
     }
 }
 

@@ -55,6 +55,58 @@ final class TapAreaTests: XCTestCase {
         }
     }
 
+    @MainActor
+    private final class Box: ObservableObject {
+        @Published var block = EditableBlock(kind: .paragraph, text: "牛乳を買う")
+        @Published var focusedID: String?
+    }
+
+    private struct ChangingHost: View {
+        @ObservedObject var box: Box
+
+        var body: some View {
+            EditableLineRow(
+                id: "0",
+                block: box.block,
+                number: 1,
+                text: .constant("牛乳を買う"),
+                focusedID: $box.focusedID,
+                cursorRequest: .constant(nil),
+                toolbar: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}),
+                onToggle: {},
+                onReturn: { _ in },
+                onBackspaceAtStart: {}
+            )
+        }
+    }
+
+    /// 空の箇条書きで改行したときや、行頭に「- 」と打ったときなど、行の種類が変わってもキーボードが隠れない（issue #95）。
+    func testKeyboardStaysWhenKindChanges() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let box = Box()
+        window.rootViewController = UIHostingController(rootView: ChangingHost(box: box))
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0 ..< 100 where Self.fields(in: window).isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        let field = try XCTUnwrap(Self.fields(in: window).first)
+        XCTAssertTrue(field.becomeFirstResponder())
+        try await Task.sleep(for: .milliseconds(700))
+
+        var hides = 0
+        let observer = NotificationCenter.default.addObserver(
+            forName: UIResponder.keyboardWillHideNotification, object: nil, queue: nil
+        ) { _ in hides += 1 }
+        defer { NotificationCenter.default.removeObserver(observer) }
+        for kind in Self.kinds.dropFirst() + [.paragraph] {
+            box.block = box.block.converted(to: kind)
+            try await Task.sleep(for: .milliseconds(200))
+            XCTAssertTrue(Self.fields(in: window).first === field, "\(kind)：入力欄が同じまま")
+            XCTAssertTrue(field.isFirstResponder, "\(kind)：書いている途中のまま")
+        }
+        XCTAssertEqual(hides, 0, "キーボードが隠れた回数")
+    }
+
     private static func fields(in view: UIView) -> [LineUITextView] {
         ((view as? LineUITextView).map { [$0] } ?? []) + view.subviews.flatMap { fields(in: $0) }
     }
