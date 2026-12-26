@@ -107,6 +107,39 @@ final class TapAreaTests: XCTestCase {
         XCTAssertEqual(hides, 0, "キーボードが隠れた回数")
     }
 
+    /// 箇条書き・番号は、次の項目までが折り返した行の間より6pt広い（iPhoneのNotionと同じ）。
+    func testListItemsAreFartherApartThanWrappedLines() throws {
+        for kind in [EditableBlock.Kind.bulletedListItem, .numberedListItem] {
+            let one = rowHeight(kind, "牛乳を買う")
+            let two = rowHeight(kind, "牛乳を買う\n卵を買う")
+            XCTAssertEqual(one - (two - one), 6, accuracy: 1, "\(kind)")
+        }
+    }
+
+    /// iPhoneの文字サイズの設定が小さくても、本文は縮めない。大きければ広げる。
+    func testBodyTextNeverShrinks() {
+        let small = UITraitCollection(preferredContentSizeCategory: .small)
+        let large = UITraitCollection(preferredContentSizeCategory: .accessibilityLarge)
+        XCTAssertEqual(BodyText.scaled(16, compatibleWith: small), 16)
+        XCTAssertGreaterThan(BodyText.scaled(16, compatibleWith: large), 16)
+    }
+
+    private func rowHeight(_ kind: EditableBlock.Kind, _ text: String) -> CGFloat {
+        let row = EditableLineRow(
+            id: "0",
+            block: EditableBlock(kind: kind, text: text),
+            number: 1,
+            text: .constant(text),
+            focusedID: .constant(nil),
+            cursorRequest: .constant(nil),
+            toolbar: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}),
+            onToggle: {},
+            onReturn: { _ in },
+            onBackspaceAtStart: {}
+        )
+        return UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: 345, height: 2000)).height
+    }
+
     private static func fields(in view: UIView) -> [LineUITextView] {
         ((view as? LineUITextView).map { [$0] } ?? []) + view.subviews.flatMap { fields(in: $0) }
     }

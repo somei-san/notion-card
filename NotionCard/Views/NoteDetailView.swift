@@ -1311,19 +1311,21 @@ struct EditableLineRow: View {
 
     private var style: Style {
         switch block.kind {
-        case .paragraph: Style(size: 16, bottom: 10)
+        case .paragraph: Style(size: BodyText.size, bottom: 10)
         case .heading1: Style(size: 24, bold: true, top: 24, bottom: 8)
         case .heading2: Style(size: 20, bold: true, top: 20, bottom: 8)
         case .heading3: Style(size: 18, bold: true, top: 16, bottom: 6)
-        case .bulletedListItem, .numberedListItem: Style(size: 16, bottom: 4)
-        case .toDo: Style(size: 17, top: 12, bottom: 12)
-        case .quote: Style(size: 15, top: 6, bottom: 6)
+        case .bulletedListItem, .numberedListItem: Style(size: BodyText.size, bottom: BodyText.listGap)
+        case .toDo: Style(size: BodyText.size, top: 12, bottom: 12)
+        case .quote: Style(size: BodyText.size, top: 6, bottom: 6)
         }
     }
 
     /// 「•」や番号。押したら行の先頭から書く
     private func marker(_ text: Text) -> some View {
-        text.font(.system(size: 16)).foregroundStyle(Palette.sub)
+        text.font(.system(size: BodyText.size)).foregroundStyle(Palette.sub)
+            // 項目の下の余白でも、押したら書き始める
+            .padding(.bottom, style.bottom)
             .contentShape(Rectangle())
             .onTapGesture { startWriting(at: 0) }
     }
