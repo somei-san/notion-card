@@ -10,7 +10,8 @@ final class SearchTests: XCTestCase {
 
     override func setUp() async throws {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        store = try NoteStore(url: directory.appendingPathComponent("notes.sqlite"))
+        // 読みは環境で変わらないよう、決めたものを返す
+        store = try NoteStore(url: directory.appendingPathComponent("notes.sqlite"), searchIndex: SearchIndex(reader: Self.reader))
         notion = FakeNotion()
         engine = SyncEngine(
             client: NotionClient(
@@ -36,14 +37,14 @@ final class SearchTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    func testFindsTitleAndBodyWithTrigram() async throws {
+    func testFindsTitleAndBody() async throws {
         let results = try await store.search(dataSourceID: "ds-1", query: "鶏むね肉")
         XCTAssertEqual(results.map(\.id), ["p1", "p2"], "タイトルでも本文でも、新しい順")
         XCTAssertNil(results[0].snippet, "タイトルだけに見つかったときは本文の行を出さない")
         XCTAssertEqual(results[1].snippet, "鶏むね肉 1kg")
     }
 
-    func testShortTermsUseLike() async throws {
+    func testFindsOneCharacter() async throws {
         let results = try await store.search(dataSourceID: "ds-1", query: "卵")
         XCTAssertEqual(results.map(\.id), ["p2"])
     }
@@ -55,7 +56,7 @@ final class SearchTests: XCTestCase {
         XCTAssertTrue(none.isEmpty)
     }
 
-    func testLikeWildcardsAreLiteral() async throws {
+    func testSymbolsAreLiteral() async throws {
         let results = try await store.search(dataSourceID: "ds-1", query: "%")
         XCTAssertEqual(results.map(\.id), ["p3"])
     }
@@ -74,10 +75,124 @@ final class SearchTests: XCTestCase {
 
     func testSnippetTrimsLongLines() {
         let body = String(repeating: "あ", count: 80) + "目印" + String(repeating: "い", count: 80)
-        let snippet = SearchQuery.snippet(in: body, terms: ["目印"])
-        XCTAssertNotNil(snippet)
-        XCTAssertTrue(snippet!.contains("目印"))
-        XCTAssertTrue(snippet!.hasPrefix("…") && snippet!.hasSuffix("…"))
+        let snippet = SearchQuery.snippet(of: body, hits: [80..<82])
+        XCTAssertTrue(snippet.text.hasPrefix("…") && snippet.text.hasSuffix("…"))
+        XCTAssertEqual(snippet.hits.map { Self.cut(snippet.text, $0) }, ["目印"])
+    }
+
+    // MARK: - 表記の違いと打ち間違い
+
+    func testIgnoresKanaAndReadingDifferences() async throws {
+        for query in ["とりむねにく", "トリムネ", "鳥胸肉"] {
+            let results = try await search(query)
+            XCTAssertEqual(Set(results.map(\.id)), ["p1", "p2"], query)
+        }
+        let readings = try await search("トリムネ")
+        XCTAssertFalse(readings[0].isNear)
+        XCTAssertEqual(hits(in: readings.first { $0.id == "p1" }), ["鶏むね肉"], "読みで見つけた言葉の全体に色を付ける")
+        let otherKanji = try await search("鳥胸肉")
+        XCTAssertTrue(otherKanji.allSatisfy(\.isNear), "読みが同じだけの別の漢字は、近い言葉として出す")
+
+        for query in ["たまご", "タマゴ", "玉子"] {
+            let results = try await search(query)
+            XCTAssertTrue(results.contains { $0.id == "p2" }, query)
+        }
+    }
+
+    func testIgnoresLongVowelsAndSmallKana() async throws {
+        await addRamen()
+        for query in ["らーめん", "らめん", "ラアメン", "チャーシユー", "ﾗｰﾒﾝ"] {
+            let results = try await search(query)
+            XCTAssertEqual(results.first?.id, "r", query)
+        }
+        let results = try await search("らめん")
+        XCTAssertEqual(hits(in: results.first), ["ラーメン"])
+    }
+
+    func testFindsTypos() async throws {
+        await addRamen()
+        for query in ["チャーシヤ", "ちゃあしゅー", "スケジェール", "readble", "図書感"] {
+            let results = try await search(query)
+            XCTAssertEqual(results.first?.isNear, true, query)
+        }
+        let short = try await search("卯")
+        XCTAssertTrue(short.isEmpty, "短い言葉は補わない")
+        let number = try await search("20261")
+        XCTAssertTrue(number.isEmpty, "数字は補わない")
+    }
+
+    func testExactMatchesComeBeforeNearOnes() async throws {
+        notion.pages.append(.init(id: "old", title: "スケジュール", lastEdited: "2026-12-01T10:00:00.000Z"))
+        notion.pages.append(.init(id: "new", title: "スケジェール", lastEdited: "2026-12-19T10:00:00.000Z"))
+        try await engine.sync(dataSourceID: "ds-1")
+        let results = try await search("スケジュール")
+        XCTAssertEqual(results.map(\.id), ["old", "new"])
+        XCTAssertEqual(results.map(\.isNear), [false, true])
+    }
+
+    func testSplitsAtNo() async throws {
+        notion.pages.append(.init(id: "e", title: "展示会 会場レイアウトの相談", lastEdited: "2026-12-19T10:00:00.000Z"))
+        try await engine.sync(dataSourceID: "ds-1")
+        let results = try await search("展示会のレイアウト")
+        XCTAssertEqual(results.map(\.id), ["e"])
+        XCTAssertFalse(results[0].isNear)
+        XCTAssertEqual(hits(in: results[0]), ["展示会", "レイアウト"])
+    }
+
+    #if canImport(Darwin)
+    /// iPhoneの辞書で付ける、本物の読み。
+    func testSystemReadings() {
+        for (text, kana) in [("牛乳", "ぎゅうにゅう"), ("卵", "たまご"), ("図書館", "としょかん"), ("会議", "かいぎ")] {
+            XCTAssertEqual(SearchReading.system(text).map(\.kana).joined(), kana)
+        }
+        let line = SearchLine.lines(title: "", body: "明日は牛乳を買う", reader: SearchReading.system)[1]
+        let term = SearchTerm("ぎゅうにゅう", reader: SearchReading.system)!
+        XCTAssertEqual(line.find(term)?.hits, [3..<5])
+    }
+
+    /// 1,000件のノートに読みを付けて探しても、待たされない（1件300文字）。
+    func testManyNotes() async {
+        let body = String(repeating: "明日の会議で図書館の予約を確認する。スケジュールも共有する。\n", count: 10)
+        let documents = (0..<1000).map { SearchDocument(id: "\($0)", title: "会議のメモ \($0)", body: body + "\($0)") }
+        let index = SearchIndex()
+        let clock = ContinuousClock()
+        let prepared = await clock.measure { await index.prepare(documents) }
+        let searched = await clock.measure { _ = await index.matches(documents, query: "すけじぇーるひょう", limit: 200) }
+        print("検索の速さ：読み \(prepared)、探す \(searched)")
+        XCTAssertLessThan(prepared, .seconds(30))
+        XCTAssertLessThan(searched, .seconds(10))
+    }
+    #endif
+
+    private func search(_ query: String) async throws -> [SearchResult] {
+        try await store.search(dataSourceID: "ds-1", query: query)
+    }
+
+    private func addRamen() async {
+        notion.pages.append(.init(id: "r", title: "ラーメンとチャーシュー", lastEdited: "2026-12-10T10:00:00.000Z"))
+        notion.setBody("r", [.init(id: "r1", type: "paragraph", text: "スケジュールは2026年、図書館で確認")])
+        _ = try? await engine.sync(dataSourceID: "ds-1")
+    }
+
+    private func hits(in result: SearchResult?) -> [String] {
+        result.map { result in result.titleHits.map { Self.cut(result.note.title, $0) } } ?? []
+    }
+
+    private static func cut(_ text: String, _ range: Range<Int>) -> String {
+        String(text[String.Index(utf16Offset: range.lowerBound, in: text) ..< String.Index(utf16Offset: range.upperBound, in: text)])
+    }
+
+    private static let reader: SearchReading.Reader = { text in
+        let words = ["鶏むね肉": "とりむねにく", "鳥胸肉": "とりむねにく", "卵": "たまご", "玉子": "たまご", "図書館": "としょかん"]
+        var found: [SearchReading.Word] = []
+        for (word, kana) in words {
+            var start = text.startIndex
+            while let range = text.range(of: word, range: start..<text.endIndex) {
+                found.append(.init(range: range.lowerBound.utf16Offset(in: text) ..< range.upperBound.utf16Offset(in: text), kana: kana))
+                start = range.upperBound
+            }
+        }
+        return found.sorted { $0.range.lowerBound < $1.range.lowerBound }
     }
 
     /// トグルの中身やコールアウトも本文として探せる（M8）。

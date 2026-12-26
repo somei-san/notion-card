@@ -106,7 +106,6 @@ extension NoteStore {
                 .text(pageID), .text(dataSourceID), .text(title), .date(now), .date(now),
                 .blob(try encoder.encode(multiSelects)), .date(now), .blob(try encoder.encode([PreviewLine]()))
             )
-            try reindex(pageID: pageID)
             try enqueue(.createPage(.init(
                 pageID: pageID,
                 dataSourceID: dataSourceID,
@@ -256,7 +255,6 @@ extension NoteStore {
             try db.prepare("UPDATE pages SET title = ? WHERE id = ?").run(.text(title), .text(pageID))
             try enqueue(.setTitle(.init(pageID: pageID, before: before, after: title)))
             try touch(pageID: pageID, at: now)
-            try reindex(pageID: pageID)
         }
     }
 
@@ -515,7 +513,6 @@ extension NoteStore {
 
     func setLocalTitle(pageID: String, title: String) throws {
         try db.prepare("UPDATE pages SET title = ? WHERE id = ?").run(.text(title), .text(pageID))
-        try reindex(pageID: pageID)
     }
 
     /// 送っている間にタグを変えていたら（続きが送信待ちにある）、端末のタグを残す。
@@ -588,7 +585,6 @@ extension NoteStore {
             // 前からあるページは空でも残す
             guard isUnsent || isNew else { return false }
             try db.transaction {
-                try db.prepare("DELETE FROM notes_fts WHERE rowid = (SELECT rowid FROM pages WHERE id = ?)").run(.text(pageID))
                 for table in ["blocks", "pending_checks", "notices", "kept_edits"] {
                     try db.prepare("DELETE FROM \(table) WHERE page_id = ?").run(.text(pageID))
                 }
@@ -720,6 +716,5 @@ extension NoteStore {
         try db.prepare("UPDATE pages SET preview = ?, body_text = ? WHERE id = ?")
             .run(.blob(try encoder.encode(BodySummary.preview(of: topLevel))),
                  .text(BodySummary.searchText(of: rows.map(\.block))), .text(pageID))
-        try reindex(pageID: pageID)
     }
 }
