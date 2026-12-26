@@ -55,8 +55,10 @@ final class CoreFlowTests: UITestCase {
         let milk = app.buttons["牛乳"]
         waitForValue(milk, "未完了")
         milk.tap()
-        // 初めてチェックしたときだけ、Notionの本文でも移すか聞かれる
-        tap(app.alerts.buttons["移さない"])
+        // 初めてチェックしたときだけ、並び順をNotionにも反映するか聞かれる
+        let onlyInApp = button(containing: "このアプリの表示だけ")
+        tap(onlyInApp)
+        waitToDisappear(onlyInApp)
         wait(app.buttons["チェック済み 2件"])
         waitForValue(milk, "完了")
         waitForNotion("牛乳のチェック") {
