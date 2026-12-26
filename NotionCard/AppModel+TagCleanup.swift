@@ -94,6 +94,8 @@ extension AppModel {
                     await loadNotes()
                 }
             }
+        } else if currentDatabase?.firstTag?.name == name {
+            // 先頭に置いたタグは、0件になっても使い続けるので聞かない
         } else if await isUnused(name, in: tag), !tagCleanup.candidates.contains(tag) {
             tagCleanup.candidates.append(tag)
         }

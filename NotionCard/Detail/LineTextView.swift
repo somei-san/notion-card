@@ -72,7 +72,6 @@ struct LineTextView: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.defaultHigh, for: .vertical)
-        view.adjustsFontForContentSizeCategory = true
         view.onWillFocus = { [weak view] in
             if let view { context.coordinator.attachToolbar(to: view) }
         }
@@ -128,10 +127,9 @@ struct LineTextView: UIViewRepresentable {
     }
 
     fileprivate var textAttributes: [NSAttributedString.Key: Any] {
-        let base = UIFont.systemFont(ofSize: fontSize, weight: bold ? .bold : .regular)
-        let font = UIFontMetrics.default.scaledFont(for: base)
+        let font = UIFont.systemFont(ofSize: BodyText.scaled(fontSize), weight: bold ? .bold : .regular)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = fontSize >= 18 ? 4 : 6
+        paragraph.lineSpacing = BodyText.lineSpacing
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: dimmed ? UIColor(Palette.faint) : UIColor(Palette.text),
@@ -146,9 +144,9 @@ struct LineTextView: UIViewRepresentable {
         var attributes = textAttributes
         guard !style.isPlain else { return attributes }
         let weight: UIFont.Weight = bold || style.bold ? .bold : .regular
-        let font = UIFontMetrics.default.scaledFont(for: style.code
-            ? UIFont.monospacedSystemFont(ofSize: fontSize * 0.88, weight: weight)
-            : UIFont.systemFont(ofSize: fontSize, weight: weight))
+        let font = style.code
+            ? UIFont.monospacedSystemFont(ofSize: BodyText.scaled(fontSize * 0.88), weight: weight)
+            : UIFont.systemFont(ofSize: BodyText.scaled(fontSize), weight: weight)
         attributes[.font] = style.italic ? SlantedFont.italic(font) : font
         if style.italic { attributes[.uprightFont] = font }
         if style.strikethrough { attributes[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
@@ -182,7 +180,7 @@ struct LineTextView: UIViewRepresentable {
         let today: Date
 
         init(_ view: LineTextView, dark: Bool, selectedDate: Int?) {
-            fontSize = view.fontSize
+            fontSize = BodyText.scaled(view.fontSize)
             bold = view.bold
             struck = view.struck
             dimmed = view.dimmed
