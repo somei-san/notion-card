@@ -29,7 +29,15 @@ targets:
           - io.github.somei-san.NotionCard.refresh
         UIBackgroundModes:
           - fetch
+    entitlements:
+      path: NotionCard/NotionCard.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.github.somei-san.NotionCard
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.github.somei-san.NotionCard.shared
     dependencies:
+      - target: ShareExtension
       - package: NotionKit
         product: NotionKit
       - package: NotionKit
@@ -55,6 +63,34 @@ targets:
       testTargets:
         - NotionCardTests
         - NotionCardUITests
+  ShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - ShareExtension
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: NotionCard
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+    entitlements:
+      path: ShareExtension/ShareExtension.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.io.github.somei-san.NotionCard
+        keychain-access-groups:
+          - $(AppIdentifierPrefix)io.github.somei-san.NotionCard.shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.somei-san.NotionCard.Share
+        DEVELOPMENT_TEAM: ${NOTION_CARD_TEAM}
+        CODE_SIGN_STYLE: Automatic
   NotionCardTests:
     type: bundle.unit-test
     platform: iOS
