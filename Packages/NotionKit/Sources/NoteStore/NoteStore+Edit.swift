@@ -326,6 +326,7 @@ extension NoteStore {
     /// ほかで送っている途中なら nil。
     func beginSendingNext() throws -> EditQueue.Entry? {
         guard sendingSeq == nil else { return nil }
+        finishLeftNotes()
         let statement = try db.prepare("SELECT seq, page_id, payload, last_error FROM pending_edits ORDER BY seq")
         // 同じノートの中では順番を守る。止まっているノートがあっても、ほかのノートの分は送る
         var waiting = deferredPages
@@ -606,6 +607,21 @@ extension NoteStore {
             if !fallback.isEmpty { try setTitle(pageID: pageID, title: fallback, at: now) }
         }
         return false
+    }
+
+    static func unsentNewPages(_ db: SQLiteConnection) throws -> Set<String> {
+        let statement = try db.prepare("SELECT id FROM pages WHERE id LIKE '\(PendingEdit.localIDPrefix)%'")
+        var ids = Set<String>()
+        while try statement.step() { ids.insert(statement.text(0)) }
+        return ids
+    }
+
+    /// 新しいノートを開いたままアプリが終了していたら、画面を閉じたときと同じ片付けをする。
+    /// しないと、何も書いていないノートが「無題」で残り、Notionにも作られる。
+    func finishLeftNotes() {
+        let pageIDs = leftNewPages
+        leftNewPages = []
+        for pageID in pageIDs { _ = try? finishNewNote(pageID: pageID) }
     }
 
     /// タイトルが無いときのタイトル：本文の最初の、空でない行（最大40文字）。

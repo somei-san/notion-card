@@ -521,6 +521,47 @@ final class EditSenderTests: XCTestCase {
         XCTAssertEqual(notion.body(of: page.id).map(\.text), ["かに", "ごはん"])
     }
 
+    /// 新しいノートを開いたままアプリが終了し、次に起動したとき。
+    private func reopenStore() throws {
+        store = try NoteStore(url: directory.appendingPathComponent("notes.sqlite"))
+        let client = NotionClient(
+            tokenProvider: StaticTokenProvider("ntn_test"),
+            transport: notion,
+            rateLimiter: RateLimiter(minimumInterval: .zero),
+            sleep: { _ in }
+        )
+        sender = EditSender(client: client, store: store)
+    }
+
+    func testBlankNewNoteLeftOpenIsDiscardedOnNextLaunch() async throws {
+        let pageID = try await newOpenNote()
+        try await store.insertBlock(pageID: pageID, after: nil, block: EditableBlock(kind: .paragraph, text: ""))
+
+        // 一覧を出すより先に送り始めても、Notionに作らない
+        try reopenStore()
+        try await sender.flush()
+
+        XCTAssertNil(created)
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.map(\.id), ["p1"], "一覧にも残らない")
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testWrittenNewNoteLeftOpenIsKeptOnNextLaunch() async throws {
+        let pageID = try await newOpenNote()
+        try await store.insertBlock(pageID: pageID, after: nil, block: todo("かに"))
+
+        try reopenStore()
+        let notes = try await store.notes(dataSourceID: "ds-1")
+        XCTAssertEqual(notes.first?.title, "かに", "閉じたときと同じく、1行目をタイトルにする")
+        try await sender.flush()
+
+        let page = try XCTUnwrap(created)
+        XCTAssertEqual(page.title, "かに")
+        XCTAssertEqual(notion.body(of: page.id).map(\.text), ["かに"])
+    }
+
     func testBlankNewNoteDoesNotBlockOtherPages() async throws {
         _ = try await newOpenNote()
         try await store.setTitle(pageID: "p1", title: "新しい題")
