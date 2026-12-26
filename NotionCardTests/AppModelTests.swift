@@ -197,6 +197,44 @@ final class AppModelTests: XCTestCase {
         XCTAssertEqual(settingsStore.settings.databases.first?.selectedTag, "料理", "次に開いたときも同じ状態")
     }
 
+    func testStartsFromFirstTag() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+        let option = try XCTUnwrap(model.snapshot?.multiSelectProperties.first?.multiSelect?.options.first)
+        try model.setFirstTag(option, for: "ds-1")
+        XCTAssertNil(model.currentDatabase?.selectedTag, "決めただけでは、見ている一覧を変えない")
+
+        let reopened = makeModel()
+        XCTAssertEqual(reopened.currentDatabase?.selectedTag, option.name)
+        XCTAssertEqual(reopened.currentDatabase?.recentTags, [], "本人が選んだのではないので、選んだ順には入れない")
+        await reopened.loadNotes()
+        XCTAssertEqual(reopened.currentDatabase?.selectedTag, option.name)
+    }
+
+    func testFirstTagFollowsRenameAndIsForgottenWhenRemoved() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let model = makeModel()
+        try await model.addDatabase(dataSourceID: "ds-1")
+        await model.syncNow(dataSourceID: "ds-1")
+        let option = try XCTUnwrap(model.snapshot?.multiSelectProperties.first?.multiSelect?.options.first)
+
+        try model.setFirstTag(SelectOption(id: option.id, name: "前の名前", color: option.color), for: "ds-1")
+        try model.setSelectedTag("前の名前", for: "ds-1")
+        await model.loadNotes()
+        XCTAssertEqual(model.currentDatabase?.firstTag?.name, option.name)
+        XCTAssertEqual(model.currentDatabase?.selectedTag, option.name)
+
+        try model.setFirstTag(SelectOption(id: "gone", name: "消えたタグ", color: .blue), for: "ds-1")
+        try model.setSelectedTag("消えたタグ", for: "ds-1")
+        await model.loadNotes()
+        XCTAssertNil(model.currentDatabase?.firstTag)
+        XCTAssertNil(model.currentDatabase?.selectedTag)
+    }
+
     func testManualOrderStartsFromCurrentOrderAndKeepsNewNotesOnTop() async throws {
         try tokenStore.save("ntn_abc")
         stubNotesDatabase()
