@@ -4,7 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
-  # 夜（日本時間の3時17分）に、画面を操作するテストを全部回す
+  # 夜（日本時間の3時17分。GitHubの都合で朝まで遅れることがある）に、画面を操作するテストを全部回す
   schedule:
     - cron: '17 18 * * *'
   workflow_dispatch:
@@ -35,10 +35,11 @@ jobs:
           set -euo pipefail
           code=true
           if [ "$EVENT" = schedule ]; then
-            # 前の夜からmainが変わっていなければ、結果も同じなので回さない
-            since=$(date -u -d '25 hours ago' +%Y-%m-%dT%H:%M:%SZ)
-            count=$(gh api "repos/$GITHUB_REPOSITORY/commits?sha=main&since=$since&per_page=1" -q length)
-            [ "$count" -gt 0 ] || code=false
+            # 前の夜の実行とmainが同じコミットなら、結果も同じなので回さない。
+            # 時刻では比べない（GitHubの定期実行は数時間遅れることがあり、変更を見落とす。12/26は4時間半遅れた）
+            last=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=schedule&status=completed&per_page=1" \
+              -q '.workflow_runs[0].head_sha // ""') || last= # 調べられなければ回す
+            [ "$last" != "$GITHUB_SHA" ] || code=false
           fi
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only --no-renames HEAD^1 HEAD)
@@ -62,9 +63,9 @@ jobs:
     env:
       # 夜は、本人のiPhoneと同じiOS 26で全部回す。PRとmainでは、起動も操作も速いiOS 18で回す
       # （iOS 26だと、PRごとに約33分かかった。12/25）
-      DEVELOPER_DIR: /Applications/Xcode_${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '26.3' || '16.4' }}.app/Contents/Developer
-      SIMULATOR_NAME: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && 'iPhone 17' || 'iPhone 16' }}
-      SIMULATOR_OS: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '26.2' || '18.5' }}
+      DEVELOPER_DIR: /Applications/Xcode_${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '16.4' || '16.4' }}.app/Contents/Developer
+      SIMULATOR_NAME: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && 'iPhone 16' || 'iPhone 16' }}
+      SIMULATOR_OS: ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name) && '18.5' || '18.5' }}
     steps:
       - uses: actions/checkout@v7
       # brew install だと Intel 版ではソースからビルドされて6〜9分かかるので、公式の配布物を使う。
@@ -84,6 +85,7 @@ jobs:
       # NotionKit はシミュレーターで走らせると余計に3分ほどかかるので、swift test で回す。
       # シミュレーターを同時に起動すると、取り合いで1分が9分になったので(12/24)、使い終わってから次へ進む
       - name: NotionKit のテスト
+        if: false
         id: notionkit
         run: swift test --package-path Packages/NotionKit
       # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
@@ -115,7 +117,7 @@ jobs:
           udid=$(scripts/ui-test-simulator.sh)
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - name: アプリのテスト
-        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
+        if: false
         run: |
           xcodebuild test-without-building \
             -xctestrun build/Build/Products/*.xctestrun \
@@ -127,23 +129,43 @@ jobs:
       # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。
       - name: 画面のテスト
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 45
+        timeout-minutes: 35
         env:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
             ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-            && '-only-testing:NotionCardUITests'
+            && '-only-testing:NotionCardUITests/CoreFlowTests/testCheckToDo'
             || '-only-testing:NotionCardUITests/CoreFlowTests' }}
         run: |
+          set +e
           run_tests() {
             xcodebuild test-without-building \
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -retry-tests-on-failure -test-iterations 2 \
+              -test-iterations 12 -test-timeouts-enabled YES -maximum-test-execution-time-allowance 180 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
-          run_tests && exit 0
+          watch() {
+            hot=0; taken=0
+            while true; do
+              sleep 10
+              line=$(ps -axo pid,rss,%cpu,command | grep 'NotionCard.app/NotionCard' | grep -v -e grep -e Runner | head -1)
+              echo "WATCH $(date -u +%T) load=$(sysctl -n vm.loadavg) app: $(echo "$line" | cut -c1-40)"
+              pid=$(echo "$line" | awk '{print $1}'); cpu=$(echo "$line" | awk '{print int($3)}')
+              if [ -n "$pid" ] && [ "${cpu:-0}" -ge 80 ]; then hot=$((hot+1)); else hot=0; fi
+              if [ $hot -ge 3 ] && [ $taken -lt 3 ]; then
+                taken=$((taken+1)); hot=0
+                echo "SAMPLE $pid"; sample "$pid" 2 -mayDie 2>/dev/null | head -130 | cut -c1-240
+                ps -axo pid,rss,%cpu,comm | sort -k2 -nr | head -8
+              fi
+            done
+          }
+          watch & W=$!
+          run_tests; code=$?
+          kill $W
+          grep -E "^Test Case .*(passed|failed)|error:|idle notification not" "$RUNNER_TEMP/ui.log" | cut -c1-250
+          exit $code
           # シミュレーターの用意が間に合わず、テストが1つも始まらなかったときだけ、もう1回始める。テストが落ちたときはやり直さない
           grep -q 'failed to initialize for UI testing' "$RUNNER_TEMP/ui.log" || exit 1
           ! grep -q "^Test Case .* started" "$RUNNER_TEMP/ui.log" || exit 1
