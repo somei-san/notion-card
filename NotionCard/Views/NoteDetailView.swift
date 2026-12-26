@@ -364,7 +364,7 @@ struct NoteDetailView: View {
                     LineTextView(
                         id: Self.titleID,
                         text: Binding(get: { titleDraft }, set: { titleChanged($0) }),
-                        fontSize: 24,
+                        fontSize: BodyText.title,
                         bold: true,
                         placeholder: "タイトル",
                         verticalInsets: .init(top: 14, bottom: 4),
@@ -377,8 +377,8 @@ struct NoteDetailView: View {
                     .accessibilityLabel("タイトル")
                 } else {
                     Text(current.title.isEmpty ? "無題" : current.title)
-                        .font(.system(size: 24, weight: .bold))
-                        .lineSpacing(4)
+                        .font(.system(size: BodyText.title, weight: .bold))
+                        .lineSpacing(1)
                         .textSelection(.enabled)
                         .padding(.top, 14)
                         .padding(.bottom, 4)
@@ -463,7 +463,7 @@ struct NoteDetailView: View {
                 case let .line(index, _):
                     reorderable(shown[index]) {
                         lineRow(shown[index], number: numbers[index], context: context,
-                                followedByList: isListItem(rows, at: position + 1, in: shown),
+                                next: nextRow(rows, after: position, in: shown),
                                 handle: movable.contains(shown[index].id) ? handle(shown[index], movable: movable) : nil)
                     }
                 case .addItem:
@@ -475,9 +475,9 @@ struct NoteDetailView: View {
         }
     }
 
-    private func isListItem(_ rows: [CheckedGrouping.Row], at position: Int, in shown: [EditLine]) -> Bool {
-        guard position < rows.count, case let .line(index, _) = rows[position] else { return false }
-        return shown[index].isListItem
+    private func nextRow(_ rows: [CheckedGrouping.Row], after position: Int, in shown: [EditLine]) -> BodyText.Next {
+        guard position + 1 < rows.count, case let .line(index, _) = rows[position + 1] else { return .text }
+        return shown[index].asNext
     }
 
     // MARK: - つまんで並び替える（docs/editing.md 2.6、issue #58）
@@ -623,9 +623,9 @@ struct NoteDetailView: View {
 
     @ViewBuilder
     private func lineRow(_ line: EditLine, number: Int?, context: BlockContext, depth: Int = 0,
-                         followedByList: Bool = false, handle: AnyView? = nil) -> some View {
+                         next: BodyText.Next = .text, handle: AnyView? = nil) -> some View {
         // 中に行があれば、その先頭がすぐ下の行になる
-        let nextIsList = line.children.first?.isListItem ?? followedByList
+        let below = line.isColumnList ? next : line.children.first?.asNext ?? next
         Group {
             if let draft = line.draft {
                 EditableLineRow(
@@ -639,7 +639,7 @@ struct NoteDetailView: View {
                     cursorRequest: $cursorRequest,
                     toolbar: toolbar,
                     isPending: unsentIDs.contains(line.id),
-                    followedByList: nextIsList,
+                    next: below,
                     tapOutset: depth == 0 && showsAddItem ? ToDoLayout.tapOutsetBesideHandle : ToDoLayout.tapOutset,
                     onToggle: { toggle(line.id, !draft.checked) },
                     onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
@@ -659,7 +659,7 @@ struct NoteDetailView: View {
             } else if let stored = line.stored {
                 // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
                 BlockView(stored: line.children.isEmpty ? stored : StoredBlock(block: stored.block, children: []),
-                          number: number, context: context, depth: depth, followedByList: nextIsList)
+                          number: number, context: context, depth: depth, next: below)
                     .contentShape(Rectangle())
                     // 中のボタンやリンク（チェック、トグルの開閉など）は、そちらが先に受け取る
                     .onTapGesture {
@@ -669,7 +669,7 @@ struct NoteDetailView: View {
         }
         .overlay(alignment: .leading) { handle }
         if !line.children.isEmpty, !line.isColumnList {
-            childRows(line.children, context: context, depth: depth + 1, followedByList: followedByList)
+            childRows(line.children, context: context, depth: depth + 1, next: next)
                 .padding(.leading, line.isListItem ? ListLayout.childIndent : ListLayout.otherChildIndent)
         }
     }
@@ -683,14 +683,14 @@ struct NoteDetailView: View {
 
     /// 字下げした行や、段組みの列の中の行。外側の行と同じように、文字をタップしてそのまま書ける。
     private func childRows(_ children: [EditLine], context: BlockContext, depth: Int,
-                           followedByList: Bool = false) -> AnyView {
+                           next: BodyText.Next = .text) -> AnyView {
         let numbers = BlockNumbering.numbers(kinds: children.map(\.numberingKind))
         // 行の中に行が入る形なので、型を消さないと書けない
         return AnyView(
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
                     lineRow(child, number: numbers[index], context: context, depth: depth,
-                            followedByList: index + 1 < children.count ? children[index + 1].isListItem : followedByList)
+                            next: index + 1 < children.count ? children[index + 1].asNext : next)
                 }
             }
         )
@@ -1201,6 +1201,13 @@ struct EditLine: Identifiable, Equatable {
         return stored?.block.isListItem ?? false
     }
 
+    /// 前の行から見た、この行の種類
+    var asNext: BodyText.Next {
+        if isListItem { return .list }
+        if let draft { return draft.kind == .toDo ? .toDo : .text }
+        return stored?.block.asNext ?? .text
+    }
+
     /// 番号付きリストの番号を数えるための種類。
     var numberingKind: Bool {
         if let draft { return draft.kind == .numberedListItem }
@@ -1242,8 +1249,8 @@ struct EditableLineRow: View {
     @Binding var cursorRequest: LineTextView.CursorRequest?
     let toolbar: KeyboardToolbar
     var isPending = false
-    /// すぐ下に、箇条書き・番号が続くか
-    var followedByList = false
+    /// すぐ下に来るもの
+    var next = BodyText.Next.text
     /// チェックを押せる範囲を、行の左端より外へ広げる幅
     var tapOutset = ToDoLayout.tapOutset
     var onToggle: () -> Void
@@ -1283,7 +1290,7 @@ struct EditableLineRow: View {
     private var isList: Bool { block.kind == .bulletedListItem || block.kind == .numberedListItem }
 
     private var spacing: CGFloat {
-        block.kind == .quote ? 12 : 0
+        block.kind == .quote ? ListLayout.quoteSpacing : 0
     }
 
     /// 文字の左に置くもの
@@ -1310,7 +1317,7 @@ struct EditableLineRow: View {
             .accessibilityLabel(block.text.isEmpty ? "空の項目" : DateLabel.display(block.text))
             .accessibilityValue(block.checked ? "完了" : "未完了")
         case .quote:
-            Rectangle().fill(Palette.sub).frame(width: 3).padding(.vertical, 6)
+            Rectangle().fill(Palette.text).frame(width: ListLayout.quoteBar).padding(.bottom, style.bottom)
         case .paragraph, .heading1, .heading2, .heading3:
             EmptyView()
         }
@@ -1326,16 +1333,14 @@ struct EditableLineRow: View {
     }
 
     private var style: Style {
-        switch block.kind {
-        case .paragraph: Style(size: BodyText.size, bottom: BodyText.paragraphGap)
-        case .heading1: Style(size: 24, bold: true, top: 14, bottom: 8)
-        case .heading2: Style(size: 20, bold: true, top: 10, bottom: 8)
-        case .heading3: Style(size: 18, bold: true, top: 6, bottom: 6)
-        case .bulletedListItem, .numberedListItem:
-            Style(size: BodyText.size, bottom: BodyText.listBottom(followedByList: followedByList))
+        let bottom = BodyText.gap(isList: isList, next: next)
+        return switch block.kind {
+        case .paragraph, .bulletedListItem, .numberedListItem, .quote: Style(size: BodyText.size, bottom: bottom)
+        case .heading1: Style(size: BodyText.heading1, bold: true, top: BodyText.heading1Top, bottom: bottom)
+        case .heading2: Style(size: BodyText.heading2, bold: true, top: BodyText.heading2Top, bottom: bottom)
+        case .heading3: Style(size: BodyText.heading3, bold: true, top: BodyText.heading3Top, bottom: bottom)
         // 1行のとき、行の高さ48ptをほぼ埋める余白
         case .toDo: Style(size: BodyText.size, top: 12, bottom: 12)
-        case .quote: Style(size: BodyText.size, top: 6, bottom: 6)
         }
     }
 
@@ -1362,7 +1367,7 @@ struct EditableLineRow: View {
             fontSize: style.size,
             bold: style.bold,
             struck: isDone,
-            dimmed: isDone || block.kind == .quote,
+            dimmed: isDone,
             verticalInsets: .init(top: style.top, bottom: style.bottom),
             focusedID: $focusedID,
             cursorRequest: $cursorRequest,
@@ -1391,7 +1396,7 @@ enum ToDoLayout {
 
     // 並び替えのつまみがある表示（チェックリスト専用の表示。issue #58）
     /// 本文の左右の余白
-    static let pageMargin: CGFloat = 24
+    static let pageMargin: CGFloat = 26
     /// つまみの分だけ、チェックボックスを右へずらす幅
     static let handleInset: CGFloat = 25
     /// つまめる幅：画面の左端から、チェックボックスの押せる範囲の手前まで

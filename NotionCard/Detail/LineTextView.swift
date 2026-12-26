@@ -129,7 +129,7 @@ struct LineTextView: UIViewRepresentable {
     fileprivate var textAttributes: [NSAttributedString.Key: Any] {
         let font = UIFont.systemFont(ofSize: BodyText.scaled(fontSize), weight: bold ? .bold : .regular)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = BodyText.lineSpacing
+        paragraph.lineSpacing = BodyText.lineSpacing(for: fontSize)
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: dimmed ? UIColor(Palette.faint) : UIColor(Palette.text),

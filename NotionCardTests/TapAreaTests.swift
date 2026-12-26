@@ -109,14 +109,14 @@ final class TapAreaTests: XCTestCase {
 
     /// 行の間隔は、iPhoneのNotionの画像から測った値に合わせる。
     func testLineSpacingMatchesNotion() {
-        for (kind, followedByList, next) in [
-            (EditableBlock.Kind.paragraph, false, 40.2), (.bulletedListItem, true, 30), (.numberedListItem, true, 30),
-            (.bulletedListItem, false, 40.2),
+        for (kind, next, distance) in [
+            (EditableBlock.Kind.paragraph, BodyText.Next.text, 40.2), (.paragraph, .list, 40.2), (.quote, .text, 40.2),
+            (.bulletedListItem, .list, 30), (.numberedListItem, .list, 30), (.bulletedListItem, .text, 40.2),
         ] {
-            let one = rowHeight(kind, "牛乳を買う", followedByList: followedByList)
-            let two = rowHeight(kind, "牛乳を買う\n卵を買う", followedByList: followedByList)
+            let one = rowHeight(kind, "牛乳を買う", next: next)
+            let two = rowHeight(kind, "牛乳を買う\n卵を買う", next: next)
             XCTAssertEqual(two - one, 24, accuracy: 0.7, "\(kind)：折り返した行の間")
-            XCTAssertEqual(one, next, accuracy: 0.7, "\(kind)：次の行まで")
+            XCTAssertEqual(one, distance, accuracy: 0.7, "\(kind)：次の行まで")
         }
     }
 
@@ -136,7 +136,7 @@ final class TapAreaTests: XCTestCase {
         XCTAssertEqual(ListText.scaled(13, for: .accessibility5), ListText.scaled(13, for: .xxxLarge))
     }
 
-    private func rowHeight(_ kind: EditableBlock.Kind, _ text: String, followedByList: Bool) -> CGFloat {
+    private func rowHeight(_ kind: EditableBlock.Kind, _ text: String, next: BodyText.Next) -> CGFloat {
         let row = EditableLineRow(
             id: "0",
             block: EditableBlock(kind: kind, text: text),
@@ -145,7 +145,7 @@ final class TapAreaTests: XCTestCase {
             focusedID: .constant(nil),
             cursorRequest: .constant(nil),
             toolbar: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}),
-            followedByList: followedByList,
+            next: next,
             onToggle: {},
             onReturn: { _ in },
             onBackspaceAtStart: {}
