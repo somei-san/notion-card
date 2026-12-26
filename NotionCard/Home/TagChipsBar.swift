@@ -2,6 +2,7 @@ import NotionKit
 import SwiftUI
 
 /// 一覧の上のタグ（仕様4.2）。先頭は「すべて」。1つだけ選べる。
+/// 左端の「#」は動かさず、その右でチップだけを横に送る。
 struct TagChipsBar: View {
     let options: [SelectOption]
     let selected: String?
@@ -9,14 +10,24 @@ struct TagChipsBar: View {
     let onShowAll: () -> Void
 
     var body: some View {
-        ScrollViewReader { proxy in
-            chips
-                .onChange(of: selected) { _, tag in
-                    // タグの一覧で選んだとき、最近選んだ順で前へ動いたときも、選んだタグが見えるようにする
-                    withAnimation { proxy.scrollTo(tag ?? Self.allID) }
-                }
+        HStack(spacing: 0) {
+            if !options.isEmpty {
+                showAllButton
+                    .padding(.leading, 20)
+            }
+            ScrollViewReader { proxy in
+                chips
+                    .onChange(of: selected) { _, tag in
+                        // タグの一覧で選んだとき、最近選んだ順で前へ動いたときも、選んだタグが見えるようにする
+                        withAnimation { proxy.scrollTo(tag ?? Self.allID) }
+                    }
+            }
         }
+        .padding(.vertical, 6)
     }
+
+    /// 「#」とチップの間。送ったチップは、ここで薄れて消える
+    private static let gap: CGFloat = 8
 
     /// 「すべて」のチップのID。タグの名前と重ならないように、Notionのタグに使えないコンマを入れる
     private static let allID = ",all"
@@ -24,9 +35,6 @@ struct TagChipsBar: View {
     private var chips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if !options.isEmpty {
-                    showAllButton
-                }
                 chip(label: "すべて", dot: nil, isSelected: selected == nil) {
                     onSelect(nil)
                 }
@@ -38,8 +46,16 @@ struct TagChipsBar: View {
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.vertical, 6)
+        }
+        // 余白ではなくマージンにして、選んだチップまで送ったときも、薄れる所にかからないようにする
+        .contentMargins(.leading, options.isEmpty ? 20 : Self.gap, for: .scrollContent)
+        .contentMargins(.trailing, 20, for: .scrollContent)
+        .mask {
+            HStack(spacing: 0) {
+                LinearGradient(colors: [options.isEmpty ? .black : .clear, .black], startPoint: .leading, endPoint: .trailing)
+                    .frame(width: Self.gap)
+                Color.black
+            }
         }
     }
 

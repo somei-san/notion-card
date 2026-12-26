@@ -73,6 +73,35 @@ final class MoreFlowTests: UITestCase {
         XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
     }
 
+    /// 段組みの中を書く：改行した行は同じ列に入り、列の先頭で消しても前の列とつながらない
+    func testEditColumns() {
+        launch()
+        wait(card("基本のカレー"))
+        tap(app.buttons["データベースを切り替え：ノート"])
+        tap(button(containing: "仕事メモ"))
+        openNote("打ち合わせのメモ")
+
+        let left = textLine("会場を探す")
+        wait(left)
+        left.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.4)).tap()
+        waitForFocus(left)
+        type("\n")
+        type("予約する")
+        waitForNotion("左の列に足した行") {
+            notionLines(of: "minutes-left").map(\.text) == ["会場を探す", "予約する"]
+        }
+
+        let right = textLine("案内を送る")
+        right.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 1, dy: 10)).tap()
+        waitForFocus(right)
+        type(XCUIKeyboardKey.delete.rawValue)
+        type("早めに")
+        closeKeyboard()
+        waitForNotion("右の列の行") { notionLines(of: "minutes-right").map(\.text) == ["早めに案内を送る"] }
+        XCTAssertEqual(notionLines(of: "minutes-left").map(\.text), ["会場を探す", "予約する"])
+        XCTAssertEqual(notionLines(of: "minutes").count, 2, "ページのすぐ下には足さない")
+    }
+
     /// 文字の上下の余白を押しても、1回で書き始められる。書いている途中でも、1回でほかの行へ移れる
     func testOneTapStartsWriting() {
         launch()
@@ -214,6 +243,21 @@ final class MoreFlowTests: UITestCase {
         wait(app.buttons["タグ：なし"])
         waitForNotion("外したタグ") { notionPages().first { $0.id == "trip" }?.tags == [] }
         XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
+    }
+
+    /// タグを横に送っても、左端の「#」は同じ場所に残って押せる
+    func testTagListButtonStays() {
+        launch()
+        let button = app.buttons["タグの一覧"]
+        let first = app.buttons["すべて"]
+        wait(first)
+        let frame = button.frame
+        let firstX = first.frame.minX
+        app.buttons["#買い物"].firstMatch.swipeLeft()
+        XCTAssertLessThan(first.frame.minX, firstX, "タグは動く")
+        XCTAssertEqual(button.frame, frame, "「#」は動かない")
+        tap(button)
+        wait(app.buttons["並べ替え"])
     }
 
     /// タグの並べ替え：左の点は触ってすぐ、行の文字は少し長く押すと動く。なぞるだけでは動かない

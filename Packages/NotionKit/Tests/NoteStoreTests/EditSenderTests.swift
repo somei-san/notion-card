@@ -273,6 +273,35 @@ final class EditSenderTests: XCTestCase {
         XCTAssertEqual(notion.body(of: "p1").count, 2)
     }
 
+    /// 段組みの中の行を書き換え・足し・消し・種類を変えても、同じ列に残る。
+    func testLinesInColumnsStayInTheirColumn() async throws {
+        notion.setBody("p1", [
+            .init(id: "cl", type: "column_list", children: [
+                .init(id: "left", type: "column", children: [.init(id: "l1", type: "paragraph", text: "会場")]),
+                .init(id: "right", type: "column", children: [
+                    .init(id: "r1", type: "paragraph", text: "案内"), .init(id: "r2", type: "paragraph", text: "名札"),
+                ]),
+            ]),
+        ])
+        notion.pages[0].lastEdited = "2026-12-18T11:00:00.000Z"
+        try await engine.sync(dataSourceID: "ds-1")
+
+        try await store.updateBlock(pageID: "p1", blockID: "l1", to: todo("会場を探す"))
+        try await store.insertBlock(pageID: "p1", after: "l1", block: todo("予約する"))
+        try await store.updateBlock(pageID: "p1", blockID: "r1", to: EditableBlock(kind: .paragraph, text: "案内を送る"))
+        try await store.deleteBlock(pageID: "p1", blockID: "r2")
+        try await sender.flush()
+
+        XCTAssertEqual(notion.body(of: "p1").map(\.type), ["column_list"], "ページのすぐ下には足さない")
+        XCTAssertEqual(notion.findBlock("left")?.children.map(\.text), ["会場を探す", "予約する"])
+        XCTAssertEqual(notion.findBlock("left")?.children.map(\.type), ["to_do", "to_do"])
+        XCTAssertEqual(notion.findBlock("right")?.children.map(\.text), ["案内を送る"])
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertTrue(kept.isEmpty)
+    }
+
     func testKindOfLineWithNestedLinesIsNotChanged() async throws {
         try await syncNested()
         try await store.updateBlock(pageID: "p1", blockID: "t1", to: todo("野菜"))
