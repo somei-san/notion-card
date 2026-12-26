@@ -101,7 +101,7 @@ struct LineTextView: UIViewRepresentable {
         if view.markedTextRange != nil {
             // 確定したら textViewDidChange で書き込まれる
         } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey {
-            context.coordinator.show(text, in: view)
+            context.coordinator.showWritten(text, in: view)
         } else if context.coordinator.shownRuns != context.coordinator.block(for: text).runs {
             context.coordinator.restyle(view)
         } else {
@@ -198,6 +198,9 @@ struct LineTextView: UIViewRepresentable {
         var lastQuery: HashtagQuery?
         /// 変換中の文字があって、まだ `text` に書き込んでいない
         private var hasUnwrittenText = false
+        /// 行の種類を変えて `text` からは消えたのに、入力欄にはまだ見えている記法（「・」など）。
+        /// 確定と同時に次の変換が始まると、変換が終わるまで入力欄から消せない
+        private var staleShortcut = ""
         var isDark = false
         var openURL: OpenURLAction?
         /// 入力欄に出している文字の装飾
@@ -297,6 +300,15 @@ struct LineTextView: UIViewRepresentable {
             shownRuns = block.runs
             updateTypingAttributes(view)
             lastAttributes = attributesKey
+        }
+
+        /// 書き込んだあとの `text` を出す。消えた記法の分だけカーソルも前へ動かし、打っていた所に残す。
+        func showWritten(_ text: String, in view: LineUITextView) {
+            let removed = view.textWithDates == staleShortcut + text ? staleShortcut.utf16.count : 0
+            let location = max(view.selectedRange.location - removed, 0)
+            staleShortcut = ""
+            show(text, in: view)
+            if removed > 0 { view.selectedRange = NSRange(location: location, length: 0) }
         }
 
         // MARK: 文字の装飾（issue #18）
@@ -663,11 +675,24 @@ struct LineTextView: UIViewRepresentable {
 
         private func writeText(_ textView: UITextView) {
             hasUnwrittenText = false
-            let newText = DateAttachment.text(of: textView.attributedText).replacingOccurrences(of: "\n", with: " ")
-            if parent.text != newText { parent.text = newText }
+            var newText = DateAttachment.text(of: textView.attributedText).replacingOccurrences(of: "\n", with: " ")
+            if newText.hasPrefix(staleShortcut) {
+                newText.removeFirst(staleShortcut.count)
+            } else {
+                staleShortcut = ""
+            }
+            if parent.text != newText {
+                parent.text = newText
+                if let shortcut = LineEditing.shortcuts.first(where: { $0.prefix + parent.text == newText }) {
+                    staleShortcut = shortcut.prefix
+                }
+            }
             // 確定の途中に見た目を触らないよう、入力が済む次の回で付け直す
             DispatchQueue.main.async { [weak self, weak textView] in
-                if let textView { self?.restyle(textView) }
+                guard let self, let view = textView as? LineUITextView else { return }
+                // 続けて始めた変換を取り消したときは `text` が変わらず、画面の更新では記法が消えない
+                if !staleShortcut.isEmpty, view.markedTextRange == nil { showWritten(parent.text, in: view) }
+                restyle(view)
             }
         }
 
