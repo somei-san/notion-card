@@ -6,6 +6,10 @@ import SwiftUI
 struct NoteCardView: View {
     let note: NoteSummary
     let tagPropertyID: String?
+    /// 本文を何行まで出すか。超えた分は、下をぼかして切る
+    let maxLines: Int
+    /// ToDoだけのノートで、まだの項目を先に出す
+    let openToDosFirst: Bool
     /// Notionへ送れていない変更がある（docs/editing.md 2.4）
     var isUnsent = false
     /// Notionの内容に合わせた（競合。issue #25）
@@ -33,8 +37,19 @@ struct NoteCardView: View {
                     .foregroundStyle(Palette.faint)
             }
 
-            ForEach(Array(note.preview.enumerated()), id: \.offset) { _, line in
-                PreviewLineView(line: line)
+            if !note.preview.isEmpty {
+                let lines = NoteListLogic.cardLines(note.preview, openToDosFirst: openToDosFirst)
+                FadingCutLayout(maxLines: maxLines) {
+                    VStack(alignment: .leading, spacing: PreviewMetrics.lineSpacing) {
+                        // 切れる所より先は並べない。1つ多く並べて、続きがあることを伝える
+                        ForEach(Array(lines.prefix(maxLines + 1).enumerated()), id: \.offset) { _, line in
+                            PreviewLineView(line: line, lineLimit: maxLines + 1)
+                        }
+                    }
+                    LinearGradient(colors: [Palette.card.opacity(0), Palette.card], startPoint: .top, endPoint: .bottom)
+                        .accessibilityHidden(true)
+                }
+                .clipped()
             }
 
             let tags = tagPropertyID.map { note.tags(propertyID: $0) } ?? []
@@ -73,17 +88,63 @@ struct NoteCardView: View {
     }
 }
 
+/// カードの本文の文字の寸法。
+enum PreviewMetrics {
+    static let fontSize: CGFloat = 13
+    /// 折り返した行の間も、段落の間も同じにして、行数と高さをそろえる
+    static let lineSpacing: CGFloat = 3
+    static let lineHeight = UIFont.systemFont(ofSize: fontSize).lineHeight
+
+    static func height(lines: Int) -> CGFloat {
+        CGFloat(lines) * lineHeight + CGFloat(max(lines - 1, 0)) * lineSpacing
+    }
+}
+
+/// 1つ目（本文）が `maxLines` 行に収まればそのまま出し、超えたらその高さで切って、2つ目（ぼかし）を下の2行に重ねる。
+/// 切れているかは並べるときに分かるので、測ってから描き直さなくて済む。はみ出した分は、使う側で `clipped()` する。
+struct FadingCutLayout: Layout {
+    let maxLines: Int
+
+    /// 出す高さ。`isCut` なら続きがある。
+    static func fit(contentHeight: CGFloat, maxLines: Int) -> (height: CGFloat, isCut: Bool) {
+        let limit = PreviewMetrics.height(lines: maxLines)
+        // チェックの印などで行が少し高くなっても、ちょうど収まる本文は切らない
+        guard contentHeight > limit + PreviewMetrics.lineHeight / 2 else { return (contentHeight, false) }
+        return (limit, true)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let size = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        let height = Self.fit(contentHeight: size.height, maxLines: maxLines).height
+        return CGSize(width: proposal.width ?? size.width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        let size = subviews[0].sizeThatFits(ProposedViewSize(width: bounds.width, height: nil))
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: size.height))
+        let isCut = Self.fit(contentHeight: size.height, maxLines: maxLines).isCut
+        let fade = isCut ? min(PreviewMetrics.height(lines: 2), bounds.height) : 0
+        subviews[1].place(
+            at: CGPoint(x: bounds.minX, y: bounds.maxY - fade),
+            proposal: ProposedViewSize(width: bounds.width, height: fade)
+        )
+    }
+}
+
 /// 本文の冒頭の1行。ToDoはチェックボックスつき（カードの上ではタップしても切り替えない：仕様4.7）。
 private struct PreviewLineView: View {
     let line: PreviewLine
+    let lineLimit: Int
 
     var body: some View {
         switch line {
         case let .text(text):
-            Text(text.isEmpty ? " " : RichTextRenderer.attributed(text, font: .system(size: 13)))
-                .font(.system(size: 13))
-                .lineSpacing(3)
-                .lineLimit(3)
+            Text(text.isEmpty ? " " : RichTextRenderer.attributed(text, font: .system(size: PreviewMetrics.fontSize)))
+                .font(.system(size: PreviewMetrics.fontSize))
+                .lineSpacing(PreviewMetrics.lineSpacing)
+                .lineLimit(lineLimit)
                 .foregroundStyle(Palette.sub)
         case let .toDo(text, checked):
             HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -91,10 +152,10 @@ private struct PreviewLineView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(checked ? Palette.faint : Palette.sub)
                     .accessibilityLabel(checked ? "完了" : "未完了")
-                Text(RichTextRenderer.attributed(text, font: .system(size: 13)))
-                    .font(.system(size: 13))
-                    .lineSpacing(3)
-                    .lineLimit(3)
+                Text(RichTextRenderer.attributed(text, font: .system(size: PreviewMetrics.fontSize)))
+                    .font(.system(size: PreviewMetrics.fontSize))
+                    .lineSpacing(PreviewMetrics.lineSpacing)
+                    .lineLimit(lineLimit)
                     .strikethrough(checked)
                     .foregroundStyle(checked ? Palette.faint : Palette.sub)
             }

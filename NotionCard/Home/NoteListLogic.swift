@@ -52,6 +52,18 @@ enum NoteListLogic {
         return merged + Array(next)
     }
 
+    /// カードに出す本文の行。ToDoだけのノートは、まだの項目を先に並べる（全文で「チェック済み」を下にまとめるのと同じ）。
+    static func cardLines(_ preview: [PreviewLine], openToDosFirst: Bool) -> [PreviewLine] {
+        guard openToDosFirst else { return preview }
+        var open: [PreviewLine] = []
+        var done: [PreviewLine] = []
+        for line in preview {
+            guard case let .toDo(_, checked) = line else { return preview }
+            if checked { done.append(line) } else { open.append(line) }
+        }
+        return open + done
+    }
+
     static let untitled = "無題"
 
     /// タイトルも本文の冒頭の文字も無い
@@ -117,7 +129,7 @@ enum NoteListLogic {
 
     /// メイソンリーの列に分ける。高さは中身から見積もり、いちばん低い列に足していく。
     /// 実際の高さを測らないので、どの列も遅延読み込み（LazyVStack）にできる。
-    static func columns(_ notes: [NoteSummary], count: Int, tagPropertyID: String?) -> [[NoteSummary]] {
+    static func columns(_ notes: [NoteSummary], count: Int, tagPropertyID: String?, maxLines: Int) -> [[NoteSummary]] {
         guard count > 1 else { return [notes] }
         var columns = Array(repeating: [NoteSummary](), count: count)
         var heights = Array(repeating: 0.0, count: count)
@@ -125,25 +137,26 @@ enum NoteListLogic {
             // 同じ高さなら左の列から埋める
             let shortest = heights.indices.min { heights[$0] < heights[$1] } ?? 0
             columns[shortest].append(note)
-            heights[shortest] += estimatedHeight(note, tagPropertyID: tagPropertyID)
+            heights[shortest] += estimatedHeight(note, tagPropertyID: tagPropertyID, maxLines: maxLines)
         }
         return columns
     }
 
     /// カードの高さの見積もり（pt）。列の幅は全角11文字くらいとして数える。
-    static func estimatedHeight(_ note: NoteSummary, tagPropertyID: String?) -> Double {
+    static func estimatedHeight(_ note: NoteSummary, tagPropertyID: String?, maxLines: Int) -> Double {
         let charsPerLine = 11.0
         func lines(_ text: String, max: Double) -> Double {
             min(max, Swift.max(1, (Double(text.count) / charsPerLine).rounded(.up)))
         }
         var height = 26.0 + 16 // 上下の余白、すき間
         height += lines(note.title, max: 3) * 21
-        for line in note.preview {
+        let bodyLines = note.preview.reduce(0.0) { total, line in
             switch line {
-            case let .text(text): height += lines(DateLabel.display(text), max: 3) * 21
-            case let .toDo(text, _): height += lines(DateLabel.display(text), max: 3) * 21
+            case let .text(text), let .toDo(text, _):
+                total + lines(DateLabel.display(text), max: Double(maxLines))
             }
         }
+        height += min(bodyLines, Double(maxLines)) * 19
         if let tagPropertyID, !note.tags(propertyID: tagPropertyID).isEmpty {
             height += 30
         }

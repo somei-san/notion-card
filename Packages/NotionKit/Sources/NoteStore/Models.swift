@@ -108,7 +108,8 @@ public struct SyncStatus: Equatable, Sendable {
 
 /// 本文から、カードの冒頭と検索用の文字列を作る。
 enum BodySummary {
-    static let maxPreviewLines = 8
+    /// カードに出す行数のいちばん長い設定（12行）より1つ多く持ち、続きがあることが分かるようにする。
+    static let maxPreviewLines = 13
 
     /// カードの冒頭に使うブロック。段組みは、左の列から順に中身へ開く（全文の並びと同じ）。
     /// - Parameter rows: 1ページ分のブロック。同じ親の中では並び順になっていること。
@@ -126,6 +127,7 @@ enum BodySummary {
     }
 
     static func preview(of topLevel: [Block]) -> [PreviewLine] {
+        if let checklist = checklistPreview(of: topLevel) { return checklist }
         var lines: [PreviewLine] = []
         for block in topLevel {
             guard lines.count < maxPreviewLines else { break }
@@ -149,6 +151,30 @@ enum BodySummary {
         }
         while lines.last == .text("") { lines.removeLast() }
         return lines
+    }
+
+    /// ToDoだけのノート（空の行は数えない）の冒頭。ほかのものがあれば nil。
+    /// 先頭からの分に加えて、まだの項目も同じ数まで持つ。カードで「まだ」を先に並べても、本文の順のままでも足りるように。
+    private static func checklistPreview(of topLevel: [Block]) -> [PreviewLine]? {
+        var lines: [PreviewLine] = []
+        var count = 0
+        var openCount = 0
+        for block in topLevel {
+            switch block.content {
+            case let .toDo(toDo):
+                if count < maxPreviewLines || (!toDo.checked && openCount < maxPreviewLines) {
+                    lines.append(.toDo(toDo.richText.textWithDates, checked: toDo.checked))
+                }
+                count += 1
+                if !toDo.checked { openCount += 1 }
+            case .divider, .table, .tableRow, .image, .columnList, .column, .unsupported:
+                return nil
+            default:
+                let isBlank = block.textWithDates.allSatisfy(\.isWhitespace) && !block.hasChildren
+                guard isBlank else { return nil }
+            }
+        }
+        return lines.isEmpty ? nil : lines
     }
 
     static func searchText(of blocks: [Block]) -> String {
