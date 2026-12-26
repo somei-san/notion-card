@@ -644,6 +644,8 @@ struct NoteDetailView: View {
                     },
                     onCalendarOnly: { isCalendarOnly = $0 }
                 )
+            } else if line.isColumnList {
+                columnRows(line, context: context, depth: depth)
             } else if let stored = line.stored {
                 // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
                 BlockView(stored: line.children.isEmpty ? stored : StoredBlock(block: stored.block, children: []),
@@ -656,12 +658,20 @@ struct NoteDetailView: View {
             }
         }
         .overlay(alignment: .leading) { handle }
-        if !line.children.isEmpty {
+        if !line.children.isEmpty, !line.isColumnList {
             childRows(line.children, context: context, depth: depth + 1)
+                .padding(.leading, 20)
         }
     }
 
-    /// 字下げした行。外側の行と同じように、文字をタップしてそのまま書ける。
+    /// 段組み：左の列から順に縦に並べる。中の行は、外の行と同じように書ける。
+    private func columnRows(_ line: EditLine, context: BlockContext, depth: Int) -> some View {
+        ColumnStack(columns: line.children.filter { !$0.children.isEmpty }) { column in
+            childRows(column.children, context: context, depth: depth)
+        }
+    }
+
+    /// 字下げした行や、段組みの列の中の行。外側の行と同じように、文字をタップしてそのまま書ける。
     private func childRows(_ children: [EditLine], context: BlockContext, depth: Int) -> AnyView {
         let numbers = BlockNumbering.numbers(kinds: children.map(\.numberingKind))
         // 行の中に行が入る形なので、型を消さないと書けない
@@ -671,7 +681,6 @@ struct NoteDetailView: View {
                     lineRow(child, number: numbers[index], context: context, depth: depth)
                 }
             }
-            .padding(.leading, 20)
         )
     }
 
@@ -971,8 +980,9 @@ struct NoteDetailView: View {
         let previous: EditLine?
         let previousEditable: EditableBlock?
         if let parentID = place.parentID, let parent = lines.line(parentID) {
-            // 字下げした行：同じ字下げの1つ前。先頭の行なら、すぐ上に見えている親の行
-            previous = place.index > 0 ? parent.children[place.index - 1] : parent
+            // 字下げした行：同じ字下げの1つ前。先頭の行なら、すぐ上に見えている親の行。
+            // 段組みの列の先頭では、前の列とつなげない（列の最後の1行も消えずに残る）
+            previous = place.index > 0 ? parent.children[place.index - 1] : parent.isColumn ? nil : parent
             previousEditable = place.index == 0 || previous?.children.isEmpty == true ? previous?.draft : nil
         } else {
             // チェック済みを下にまとめているときは、見えている並び（同じまとまり）の1つ前
@@ -1139,12 +1149,21 @@ struct EditLine: Identifiable, Equatable {
     let id: String
     var draft: EditableBlock?
     var stored: StoredBlock?
-    /// 字下げした行。トグルや表のように自分の中に子を出すブロックでは空（`stored` の中にある）
+    /// 字下げした行。段組みでは列で、その `children` が列の中の行。
+    /// トグルや表のように自分の中に子を出すブロックでは空（`stored` の中にある）
     var children: [EditLine] = []
 
     /// 種類を変えられるか。Notionでは新しいブロックを足して古い方を消すことになり、
     /// 字下げした行も一緒に消えるので、字下げした行を持つ行は変えない。
     var canChangeKind: Bool { children.isEmpty }
+
+    /// 段組み（中身のある列が1つも無ければ、今までどおり `stored` を表示する）
+    var isColumnList: Bool {
+        stored?.block.content == .columnList && children.contains { !$0.children.isEmpty }
+    }
+
+    /// 段組みの列
+    var isColumn: Bool { stored?.block.content == .column }
 
     /// 書けないToDo（人へのメンションなどを含む）のチェック。ToDoでなければ nil
     var storedChecked: Bool?
@@ -1176,7 +1195,7 @@ struct EditLine: Identifiable, Equatable {
         id = stored.block.id
         self.stored = stored
         draft = editable ? EditableBlock(stored.block) : nil
-        if BlockView.showsChildrenBelow(stored.block) {
+        if BlockView.showsChildrenBelow(stored.block) || [.columnList, .column].contains(stored.block.content) {
             children = stored.children.map { EditLine(stored: $0, editable: editable) }
         }
         if draft == nil, case let .toDo(toDo) = stored.block.content { storedChecked = toDo.checked }
