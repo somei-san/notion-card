@@ -72,6 +72,10 @@ final class AppModel {
     /// チェックした項目をNotionの本文でも移してよいか、聞いているところ（docs/editing.md 2.8）。
     var sinkQuestion: SinkQuestion?
     @ObservationIgnored var tagTasks = TagCleanupTasks()
+    /// 共有の拡張とやり取りするフォルダー（AppModel+Share.swift）。
+    @ObservationIgnored let shareContainer: ShareContainer?
+    /// 共有ボタンから受け取って、まだNotionへ送っていないもの。
+    var pendingShares: [SharedNote] = []
 
     init(
         tokenStore: TokenStore = KeychainTokenStore(),
@@ -79,12 +83,14 @@ final class AppModel {
         noteStore: NoteStore = AppModel.openDefaultNoteStore(),
         imageCache: ImageCache = ImageCache(directory: AppModel.notesDirectory.appendingPathComponent("Images", isDirectory: true)),
         imageTransport: HTTPTransport = URLSessionTransport(),
+        shareContainer: ShareContainer? = nil,
         makeClient: @escaping (NotionTokenProvider) -> NotionClient = { NotionClient(tokenProvider: $0) }
     ) {
         self.tokenStore = tokenStore
         self.settingsStore = settingsStore
         self.noteStore = noteStore
         self.imageCache = imageCache
+        self.shareContainer = shareContainer
         self.makeClient = makeClient
         client = makeClient(tokenStore)
         imageLoader = ImageLoader(cache: imageCache, client: client, transport: imageTransport)
@@ -158,6 +164,8 @@ final class AppModel {
         try settingsStore.save(settings)
         try await noteStore.deleteAll()
         await imageCache.removeAll()
+        shareContainer?.removeAll()
+        pendingShares = []
         syncStatuses = [:]
         syncErrorMessage = nil
         editSendFailed = false
@@ -376,6 +384,8 @@ final class AppModel {
     private func performSync(dataSourceID: String) async {
         let engine = SyncEngine(client: client, store: noteStore)
         do {
+            // 先に送ると、このあとの同期で一覧にも出る
+            try await sendShares()
             try await engine.sync(dataSourceID: dataSourceID) { [weak self] status in
                 await self?.setSyncStatus(status, for: dataSourceID)
             }
@@ -386,6 +396,7 @@ final class AppModel {
             checkSendFailed = false
             pendingRevision += 1
             if dataSourceID == currentDatabase?.dataSourceID { await loadNotes() }
+            await saveShareContext()
             await pruneImages()
         } catch {
             if !Task.isCancelled && !(error is CancellationError) {
@@ -437,6 +448,7 @@ final class AppModel {
     func backgroundRefresh() async {
         guard tokenStore.hasToken else { return }
         let engine = SyncEngine(client: client, store: noteStore)
+        try? await sendShares()
         for database in settings.databases {
             if Task.isCancelled { break }
             do {
@@ -446,6 +458,7 @@ final class AppModel {
             }
         }
         await loadNotes()
+        await saveShareContext()
     }
 
     // MARK: - 全文（仕様4.6）
@@ -717,6 +730,10 @@ final class AppModel {
         editFailure = nil
         failedEditPageCount = 0
         sendPendingEdits(after: .zero)
+        if shareFailure != nil {
+            try? await sendShares(retriesFailures: true)
+            startSync()
+        }
     }
 
     /// 送信待ちの編集を裏で送る。書いている途中（キーボードが出ている間）でも送る。

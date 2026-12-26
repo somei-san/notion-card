@@ -104,6 +104,8 @@ final class DemoNotion: HTTPTransport, @unchecked Sendable {
             return query(id, input)
         case ("POST", "pages", nil):
             return createPage(input)
+        case ("POST", "file_uploads", _):
+            return ["object": "file_upload", "id": path.count > 1 ? id : newID("upload"), "status": "uploaded"]
         case ("GET", "pages", nil):
             return list("pages").first { $0["id"] as? String == id }
         case ("PATCH", "pages", nil):
@@ -176,6 +178,7 @@ final class DemoNotion: HTTPTransport, @unchecked Sendable {
             "properties": properties,
         ]
         state["pages"] = list("pages") + [page]
+        if input["children"] != nil { _ = appendBlocks(to: id, input) }
         return updatePage(id, input)
     }
 

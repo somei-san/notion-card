@@ -14,12 +14,17 @@ extension NotionClient {
     }
 
     /// データソースにページを作る。`POST /v1/pages`
-    /// - Parameter properties: プロパティのIDか名前をキーにした値（タイトルは `"title"`）。
-    public func createPage(dataSourceID: String, properties: [String: Any]) async throws -> NotionPage {
-        let body: [String: Any] = [
+    /// - Parameters:
+    ///   - properties: プロパティのIDか名前をキーにした値（タイトルは `"title"`）。
+    ///   - children: 最初から入れておく本文（100個まで）。
+    public func createPage(
+        dataSourceID: String, properties: [String: Any], children: [[String: Any]] = []
+    ) async throws -> NotionPage {
+        var body: [String: Any] = [
             "parent": ["type": "data_source_id", "data_source_id": dataSourceID],
             "properties": properties,
         ]
+        if !children.isEmpty { body["children"] = children }
         return try await send(Endpoint(method: "POST", path: "pages", body: try jsonBody(body)))
     }
 
@@ -69,6 +74,15 @@ extension NotionClient {
         } catch {
             throw NotionError.decoding(String(describing: error))
         }
+    }
+
+    /// ページの末尾に子ブロックを足す。`PATCH /v1/blocks/{id}/children`
+    public func appendBlocksAtEnd(parentID: String, children: [[String: Any]]) async throws {
+        _ = try await sendData(Endpoint(
+            method: "PATCH",
+            path: "blocks/\(parentID)/children",
+            body: try jsonBody(["children": children, "position": ["type": "end"]])
+        ))
     }
 
     /// ブロックを消す（Notionのゴミ箱に入る）。`DELETE /v1/blocks/{id}`

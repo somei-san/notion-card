@@ -76,6 +76,31 @@ struct KeychainTokenStore: TokenStore {
         }
     }
 
+    /// 共有の拡張からも読める場所（共有のアクセスグループ）へ、前の版が保存したトークンを移す。
+    /// 新しい場所に書けてから元を消すので、途中で止まってもトークンは失くならない。
+    func moveToSharedGroup() {
+        guard let token = (try? read()) ?? nil else { return }
+        var query = baseQuery
+        query[kSecValueData as String] = Data(token.utf8)
+        query[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        query[kSecReturnAttributes as String] = true
+        var item: CFTypeRef?
+        // グループを指定しないと、エンタイトルメントの先頭（共有のグループ）に入る。もう入っていれば重複で失敗する
+        guard SecItemAdd(query as CFDictionary, &item) == errSecSuccess,
+              let shared = (item as? [String: Any])?[kSecAttrAccessGroup as String] as? String else { return }
+
+        var all = baseQuery
+        all[kSecReturnAttributes as String] = true
+        all[kSecMatchLimit as String] = kSecMatchLimitAll
+        var items: CFTypeRef?
+        guard SecItemCopyMatching(all as CFDictionary, &items) == errSecSuccess else { return }
+        for case let group as String in (items as? [[String: Any]] ?? []).map({ $0[kSecAttrAccessGroup as String] }) where group != shared {
+            var old = baseQuery
+            old[kSecAttrAccessGroup as String] = group
+            SecItemDelete(old as CFDictionary)
+        }
+    }
+
     func delete() throws {
         let status = SecItemDelete(baseQuery as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else {
