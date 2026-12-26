@@ -211,7 +211,7 @@ class UITestCase: XCTestCase {
     var titleField: XCUIElement { app.textViews["タイトル"] }
 
     func openNote(_ title: String) {
-        let card = card(title)
+        let card = self.card(title)
         waitUntilStill(card)
         card.tap()
         waitForValue(titleField, title)
