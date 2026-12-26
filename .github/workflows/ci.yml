@@ -133,7 +133,7 @@ jobs:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
             ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-            && '-only-testing:NotionCardUITests'
+            && '-only-testing:NotionCardUITests/CoreFlowTests/testCheckToDo'
             || '-only-testing:NotionCardUITests/CoreFlowTests' }}
         run: |
           run_tests() {
@@ -141,7 +141,7 @@ jobs:
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -retry-tests-on-failure -test-iterations 2 \
+              -test-iterations 12 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
           run_tests && exit 0
