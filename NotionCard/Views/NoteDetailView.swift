@@ -888,13 +888,8 @@ struct NoteDetailView: View {
             writeBlank(text)
             return
         }
-        guard let line = lines.line(id), var draft = line.draft, draft.text != text else { return }
-        draft = draft.replacingText(with: text)
-        if line.canChangeKind, let converted = LineEditing.applyingShortcut(draft) {
-            draft = converted
-            cursorRequest = .init(id: id, offset: 0)
-        }
-        save(draft, to: id)
+        guard let line = lines.line(id), let draft = line.draft, draft.text != text else { return }
+        save(LineEditing.typing(text, in: draft, canChangeKind: line.canChangeKind), to: id)
     }
 
     /// 空の項目に文字を書いたら、本文の行にする。IDはそのまま使う（入力欄が作り直されず、続けて打てる）。
@@ -1061,14 +1056,12 @@ struct NoteDetailView: View {
     }
 
     private func changeKind(to kind: EditableBlock.Kind) {
+        // 変換中の文字は、ここで確定して本文に入れる
+        LineUITextView.commitMarkedTextInFocus()
         guard let id = focusedID, let line = lines.line(id), let draft = line.draft, draft.kind != kind else { return }
         guard line.canChangeKind else {
             guide = EditGuide(EditGuide.kindOfParent)
             return
-        }
-        // 種類が変わると文字を入れ直すので、カーソルを今の位置に戻す
-        if let field = LineUITextView.focused, field.lineID == id {
-            cursorRequest = .init(id: id, offset: field.characterOffset(field.selectedRange.location))
         }
         save(draft.converted(to: kind), to: id)
     }
