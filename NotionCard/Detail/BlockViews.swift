@@ -16,14 +16,22 @@ struct BlockContext {
     var loadImage: ((Block) async throws -> URL)?
 }
 
-/// 本文の文字の大きさと行間。iPhoneのNotionに合わせる（折り返した行の間は約24pt、次の項目までは約30pt）。
+/// 本文の文字の大きさと行間。iPhoneのNotionに合わせる
+/// （折り返した行の間は24pt、箇条書きの次の項目までは30pt、次の段落までは40pt）。
 /// 書ける行（`EditableLineRow`）と読むだけの行（`BlockView`）で同じ値を使う。
 enum BodyText {
-    static let size: CGFloat = 16
+    static let size: CGFloat = 17
     /// 折り返した行の間に足す高さ
-    static let lineSpacing: CGFloat = 4
-    /// 箇条書き・番号の項目の下の余白。折り返しより広くして、どこまでが1つの項目か分かるようにする
+    static let lineSpacing: CGFloat = 3.7
+    /// 段落の下の余白
+    static let paragraphGap: CGFloat = 20
+    /// 箇条書き・番号の、次の項目までの余白。折り返しより広くして、どこまでが1つの項目か分かるようにする
     static let listGap: CGFloat = 10
+
+    /// 箇条書き・番号の項目の下の余白。並びの最後は、段落と同じだけ空ける
+    static func listBottom(followedByList: Bool) -> CGFloat {
+        followedByList ? listGap : paragraphGap
+    }
 
     /// 書ける行の文字の大きさ。iPhoneの文字サイズの設定が大きければ広げる。
     /// 小さい設定でも縮めない（読むだけの行は設定で変わらず、Notionより小さくなるため）。
@@ -32,17 +40,76 @@ enum BodyText {
     }
 }
 
+/// 箇条書き・番号の寸法。iPhoneのNotionに合わせる。
+enum ListLayout {
+    /// 行の左端から文字までの幅
+    static let textOffset: CGFloat = 30
+    /// 行の左端から「•」の中心まで
+    static let bulletCenter: CGFloat = 12
+    static let bulletSize: CGFloat = 6.3
+    /// 項目の中の行を右へずらす幅
+    static let childIndent: CGFloat = 32
+    /// 箇条書き・番号でない行の中の行を右へずらす幅
+    static let otherChildIndent: CGFloat = 20
+}
+
+/// 項目の頭の「•」や番号。文字の1行目と高さをそろえる。
+struct ListMarker: View {
+    /// 番号。箇条書きなら nil
+    let number: Int?
+    var depth = 0
+
+    var body: some View {
+        let font = UIFont.systemFont(ofSize: BodyText.scaled(BodyText.size))
+        Group {
+            if let number {
+                Text("\(number).").font(Font(font)).monospacedDigit()
+                    .padding(.trailing, 4)
+            } else {
+                bullet
+                    .frame(width: ListLayout.bulletSize, height: ListLayout.bulletSize)
+                    .padding(.leading, ListLayout.bulletCenter - ListLayout.bulletSize / 2)
+                    .accessibilityElement()
+                    .accessibilityLabel("•")
+            }
+        }
+        .foregroundStyle(Palette.text)
+        .fixedSize()
+        .frame(minWidth: ListLayout.textOffset, minHeight: font.lineHeight, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private var bullet: some View {
+        if depth % 2 == 0 { Circle() } else { Circle().strokeBorder(lineWidth: 1.2) }
+    }
+}
+
 /// ブロックの並び。番号付きリストの番号は、続いている間だけ数える。
 struct BlockListView: View {
     let blocks: [StoredBlock]
     let context: BlockContext
     var depth = 0
+    /// この並びのすぐ下に、箇条書き・番号が続くか
+    var followedByList = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(BlockNumbering.numbers(for: blocks.map(\.block)).enumerated()), id: \.offset) { index, number in
-                BlockView(stored: blocks[index], number: number, context: context, depth: depth)
+                BlockView(
+                    stored: blocks[index], number: number, context: context, depth: depth,
+                    followedByList: index + 1 < blocks.count ? blocks[index + 1].block.isListItem : followedByList
+                )
             }
+        }
+    }
+}
+
+extension Block {
+    /// 箇条書きか番号付きリスト
+    var isListItem: Bool {
+        switch content {
+        case .bulletedListItem, .numberedListItem: true
+        default: false
         }
     }
 }
@@ -76,8 +143,16 @@ struct BlockView: View {
     let number: Int?
     let context: BlockContext
     let depth: Int
+    /// この行（と、その中の行）のすぐ下に、箇条書き・番号が続くか
+    var followedByList = false
 
     private var block: Block { stored.block }
+
+    /// 箇条書き・番号の下の余白。中に行があれば、その先頭が次の行になる
+    private var listBottom: CGFloat {
+        let next = depth < 8 ? stored.children.first?.block.isListItem : nil
+        return BodyText.listBottom(followedByList: next ?? followedByList)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -85,8 +160,8 @@ struct BlockView: View {
             // 対応しているブロックの中の子だけ字下げして表示する（仕様4.6）。
             // トグル・コールアウト・表・段組みは、子を自分の中に出す。
             if !stored.children.isEmpty, Self.showsChildrenBelow(block), depth < 8 {
-                BlockListView(blocks: stored.children, context: context, depth: depth + 1)
-                    .padding(.leading, 20)
+                BlockListView(blocks: stored.children, context: context, depth: depth + 1, followedByList: followedByList)
+                    .padding(.leading, block.isListItem ? ListLayout.childIndent : ListLayout.otherChildIndent)
             }
         }
     }
@@ -131,34 +206,32 @@ struct BlockView: View {
             } else {
                 rich(text.richText, size: BodyText.size)
                     .lineSpacing(BodyText.lineSpacing)
-                    .padding(.bottom, 10)
+                    .padding(.bottom, BodyText.paragraphGap)
             }
         case let .heading1(text):
             rich(text.richText, size: 24, bold: true)
-                .padding(.top, 24).padding(.bottom, 8)
+                .padding(.top, 14).padding(.bottom, 8)
                 .accessibilityAddTraits(.isHeader)
         case let .heading2(text):
             rich(text.richText, size: 20, bold: true)
-                .padding(.top, 20).padding(.bottom, 8)
+                .padding(.top, 10).padding(.bottom, 8)
                 .accessibilityAddTraits(.isHeader)
         case let .heading3(text):
             rich(text.richText, size: 18, bold: true)
-                .padding(.top, 16).padding(.bottom, 6)
+                .padding(.top, 6).padding(.bottom, 6)
                 .accessibilityAddTraits(.isHeader)
         case let .bulletedListItem(text):
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(depth % 2 == 0 ? "•" : "◦").foregroundStyle(Palette.sub)
+            HStack(alignment: .top, spacing: 0) {
+                ListMarker(number: nil, depth: depth)
                 rich(text.richText, size: BodyText.size).lineSpacing(BodyText.lineSpacing)
             }
-            .padding(.bottom, BodyText.listGap)
+            .padding(.bottom, listBottom)
         case let .numberedListItem(text):
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("\(number ?? 1).")
-                    .foregroundStyle(Palette.sub)
-                    .monospacedDigit()
+            HStack(alignment: .top, spacing: 0) {
+                ListMarker(number: number ?? 1)
                 rich(text.richText, size: BodyText.size).lineSpacing(BodyText.lineSpacing)
             }
-            .padding(.bottom, BodyText.listGap)
+            .padding(.bottom, listBottom)
         case let .toDo(toDo):
             let checked = context.justToggled[block.id] ?? toDo.checked
             ToDoRow(toDo: toDo, checked: checked, isPending: context.pendingIDs.contains(block.id)) {
