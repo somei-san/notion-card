@@ -166,6 +166,26 @@ final class AppModelTests: XCTestCase {
         transport.stub("GET", "/v1/blocks/p1/children", json: #"{"object":"list","results":[\#(Samples.paragraph(id: "b1", text: "スパイスから"))],"next_cursor":null,"has_more":false}"#)
     }
 
+    /// 開いた直後、保存済みのノートを読み終わる前に「ノートがありません」と出さない。
+    func testNotesAreNotReportedEmptyUntilLoaded() async throws {
+        try tokenStore.save("ntn_abc")
+        stubNotesDatabase()
+        let first = makeModel()
+        try await first.addDatabase(dataSourceID: "ds-1")
+        await first.syncNow(dataSourceID: "ds-1")
+
+        // 起動し直したとき
+        let model = makeModel()
+        XCTAssertFalse(model.hasLoadedNotes(dataSourceID: "ds-1"), "まだ読んでいない")
+
+        await model.loadNotes()
+        XCTAssertFalse(model.hasLoadedNotes(dataSourceID: "ds-1"), "同期の状態が分かるまでは、取り込み前かもしれない")
+
+        await model.refreshSyncStatus(dataSourceID: "ds-1")
+        XCTAssertTrue(model.hasLoadedNotes(dataSourceID: "ds-1"))
+        XCTAssertEqual(model.notes.map(\.title), ["カレー"])
+    }
+
     func testSyncStoresNotesAndUpdatesStatus() async throws {
         try tokenStore.save("ntn_abc")
         stubNotesDatabase()

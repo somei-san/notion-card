@@ -263,7 +263,10 @@ struct HomeView: View {
     @ViewBuilder
     private func emptyState(_ database: RegisteredDatabase, filtered: Bool) -> some View {
         let isSyncing = model.syncingDataSourceID == database.dataSourceID
-        if filtered {
+        if !model.hasLoadedNotes(dataSourceID: database.dataSourceID) {
+            // 端末から読み終わるまでは、ノートが無いとは言わない
+            Color.clear
+        } else if filtered {
             ContentUnavailableView("このタグのノートはありません", systemImage: "number")
         } else if isSyncing {
             ContentUnavailableView {

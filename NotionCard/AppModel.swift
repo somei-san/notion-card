@@ -814,6 +814,11 @@ final class AppModel {
 
     // MARK: - 一覧（仕様4.1）
 
+    /// 端末のノートと同期の状態を読み終えたか。読む前は `notes` が空でも、ノートが無いとは限らない。
+    func hasLoadedNotes(dataSourceID: String) -> Bool {
+        notesLoadedFor == dataSourceID && syncStatuses[dataSourceID] != nil
+    }
+
     /// いま見ているDBのノートを端末から読む。
     func loadNotes() async {
         guard let id = currentDatabase?.dataSourceID else {
