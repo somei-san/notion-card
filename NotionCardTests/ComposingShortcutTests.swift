@@ -45,6 +45,7 @@ final class ComposingShortcutTests: XCTestCase {
     private var window: UIWindow!
     private var mirror: Mirror!
     private var field: LineUITextView!
+    private var focus: FocusRecorder!
 
     private func start(_ text: String = "") async throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -55,6 +56,7 @@ final class ComposingShortcutTests: XCTestCase {
         window.makeKeyAndVisible()
         for _ in 0 ..< 100 where Self.find(in: window) == nil { try await Task.sleep(for: .milliseconds(100)) }
         field = try XCTUnwrap(Self.find(in: window))
+        focus = FocusRecorder(field)
         XCTAssertTrue(field.becomeFirstResponder())
         field.selectedRange = NSRange(location: 0, length: 0)
         // カーソルを動かした直後に変換を始めると、iOSのキーボードが変換を取り消すことがある
@@ -62,6 +64,7 @@ final class ComposingShortcutTests: XCTestCase {
     }
 
     override func tearDown() async throws {
+        focus = nil
         window?.isHidden = true
         window = nil
     }
@@ -80,7 +83,7 @@ final class ComposingShortcutTests: XCTestCase {
         XCTAssertEqual(mirror.block, EditableBlock(kind: kind, text: text), "行の中身", line: line)
         XCTAssertEqual(field.text, text, "見えている文字", line: line)
         XCTAssertEqual(field.selectedRange, NSRange(location: cursor, length: 0), "カーソル", line: line)
-        XCTAssertTrue(field.isFirstResponder, "書いている途中のまま", line: line)
+        focus.assertFocused("書いている途中のまま", line: line)
     }
 
     func testCommittingMarkAndTextTogetherKeepsCursorAtEnd() async throws {
