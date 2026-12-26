@@ -83,7 +83,7 @@ final class ShareTests: XCTestCase {
 
     func testContextListsNotesNewestFirst() throws {
         let json = Samples.dataSource(id: "ds-1", title: "ノート", multiSelects: [Samples.multiSelect(id: "tag", name: "タグ", options: ["料理"])])
-        let source = try NotionJSON.decoder.decode(DataSource.self, from: Data(json.utf8))
+        let source = try JSONDecoder().decode(DataSource.self, from: Data(json.utf8))
         func note(_ id: String, _ title: String, _ time: TimeInterval) -> NoteSummary {
             NoteSummary(
                 id: id, title: title, url: nil, createdTime: .distantPast, lastEditedTime: Date(timeIntervalSince1970: time),
