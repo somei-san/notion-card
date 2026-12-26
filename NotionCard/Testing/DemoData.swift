@@ -81,7 +81,16 @@ enum DemoData {
             ],
             "trip": [line("trip-1", "paragraph", "海の近くに泊まって、朝は市場へ行く。帰りに温泉にも寄りたい。")],
             "toast": [line("toast-1", "paragraph", "バターは焼く前にぬる。"), toDo("butter", "バターを買う")],
-            "minutes": [line("minutes-1", "paragraph", "来月の予定を決めた。")],
+            "minutes": [
+                line("minutes-1", "paragraph", "来月の予定を決めた。"),
+                block("minutes-columns", "column_list", [:], hasChildren: true),
+            ],
+            "minutes-columns": [
+                block("minutes-left", "column", [:], hasChildren: true),
+                block("minutes-right", "column", [:], hasChildren: true),
+            ],
+            "minutes-left": [line("minutes-left-1", "bulleted_list_item", "会場を探す")],
+            "minutes-right": [line("minutes-right-1", "paragraph", "案内を送る")],
         ]
     }
 
