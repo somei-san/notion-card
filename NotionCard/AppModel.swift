@@ -286,6 +286,13 @@ final class AppModel {
         try settingsStore.save(settings)
     }
 
+    /// カードに出す本文の長さ。DBごとに覚える。
+    func setCardLength(_ length: CardLength, for dataSourceID: String) throws {
+        guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }
+        settings.databases[index].cardLength = length
+        try settingsStore.save(settings)
+    }
+
     /// ノートの並び順（issue #39）。DBごとに覚える。
     func setNoteSort(_ sort: NoteSort, for dataSourceID: String) throws {
         guard let index = settings.databases.firstIndex(where: { $0.dataSourceID == dataSourceID }) else { return }

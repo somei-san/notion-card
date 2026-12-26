@@ -35,6 +35,30 @@ enum CardLayout: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 一覧のカードに出す本文の長さ。
+enum CardLength: String, Codable, CaseIterable, Identifiable {
+    case short, standard, long
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .short: return "短め"
+        case .standard: return "標準"
+        case .long: return "長め"
+        }
+    }
+
+    /// 本文の合計の行数。`BodySummary.maxPreviewLines` より少なくする
+    var lineCount: Int {
+        switch self {
+        case .short: return 4
+        case .standard: return 6
+        case .long: return 12
+        }
+    }
+}
+
 /// 一覧のノートの並び順（issue #39）。
 enum NoteSort: String, Codable, CaseIterable, Identifiable {
     case lastEdited, created, title
@@ -94,6 +118,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     /// 一覧で選んでいるタグ。nil は「すべて」。
     private(set) var selectedTag: String?
     var cardLayout: CardLayout = .grid
+    var cardLength: CardLength = .standard
     var noteSort: NoteSort = .lastEdited
     var tagSort: TagSort = .notion
     /// 「すべて」より前に置くタグ。アプリを開いたときに、その一覧から始める
@@ -124,6 +149,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         tagProperty = try container.decode(TagProperty.self, forKey: .tagProperty)
         selectedTag = try container.decodeIfPresent(String.self, forKey: .selectedTag)
         cardLayout = try container.decodeIfPresent(CardLayout.self, forKey: .cardLayout) ?? .grid
+        cardLength = try container.decodeIfPresent(CardLength.self, forKey: .cardLength) ?? .standard
         noteSort = try container.decodeIfPresent(NoteSort.self, forKey: .noteSort) ?? .lastEdited
         tagSort = try container.decodeIfPresent(TagSort.self, forKey: .tagSort) ?? .notion
         firstTag = try container.decodeIfPresent(FirstTag.self, forKey: .firstTag)
