@@ -64,8 +64,6 @@ struct NoteDetailView: View {
     @State private var linkEdit: LinkEdit?
     /// 窓を出してから、元の行に戻るまで。書いている途中として扱い、行を読み直さない（送り終えて行のIDが替わると、付ける先を見失う）
     @State private var isEditingLink = false
-    /// リマインドが消えることを知らせた行。同じ行では、ノートを開いている間に1回だけ知らせる（docs/editing.md 2.5）
-    @State private var remindedIDs: Set<String> = []
 
     private static let titleID = "title"
 
@@ -194,9 +192,9 @@ struct NoteDetailView: View {
             }
         }
         .onChange(of: focusedID) { old, new in
-            if let new, !remindedIDs.contains(new), let line = lines.line(new), EditGuide.warnsAboutReminder(line) {
-                remindedIDs.insert(new)
-                guide = EditGuide(EditGuide.reminder)
+            if let new, !model.settings.toldAboutReminder, let line = lines.line(new), EditGuide.warnsAboutReminder(line) {
+                try? model.setToldAboutReminder()
+                guide = EditGuide(EditGuide.reminder, isLong: true)
             }
             if new != nil, old == nil {
                 chain.enqueue { [model, pageID = pageID] in await model.beginEditing(pageID: pageID) }
