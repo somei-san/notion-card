@@ -17,7 +17,7 @@ final class ShareModel {
         var isEmpty: Bool { content.isEmpty && images.isEmpty }
     }
 
-    /// nil なら、まだアプリをNotionとつないでいない。
+    /// nil なら、まだアプリをNotionとつないでいないか、入れてから一度も開いていない。
     let context: ShareContext?
     private(set) var received = Received()
     private(set) var isLoading = true

@@ -15,8 +15,8 @@ struct ShareSheetView: View {
             Group {
                 if model.context == nil {
                     ContentUnavailableView(
-                        "まだNotionとつながっていません", systemImage: "link",
-                        description: Text("先に NotionCard を開いて、Notionとつないでください。")
+                        "NotionCard を一度開いてください", systemImage: "arrow.up.forward.app",
+                        description: Text("ノートの一覧が出たら、もう一度共有してください。")
                     )
                 } else {
                     form
