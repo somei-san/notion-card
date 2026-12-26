@@ -196,6 +196,7 @@ struct ShareSheetView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("#\(tag.name)")
+        .accessibilityIdentifier("share-tag-\(tag.name)")
         .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 }
@@ -238,6 +239,7 @@ private struct ShareDestinationView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("share-note-\(note.title)")
             }
             if notes.isEmpty {
                 Text("ノートが見つかりません")

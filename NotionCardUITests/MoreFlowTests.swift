@@ -31,7 +31,7 @@ final class MoreFlowTests: UITestCase {
     /// 共有ボタンから：新しいノートにする、今あるノートの末尾に写真を足す
     func testShare() {
         launch(share: "page")
-        tap(app.buttons["#料理"])
+        tap(app.buttons["share-tag-料理"])
         tap(app.buttons["完了"])
         waitForNotion("共有したページ") {
             notionPages().contains { $0.title == "基本のカレーの作り方" && $0.tags == ["料理"] }
@@ -40,7 +40,7 @@ final class MoreFlowTests: UITestCase {
 
         launch(share: "photo")
         tap(app.buttons["入れる先：新しいノート"])
-        tap(button(containing: "旅行の計画"))
+        tap(app.buttons["share-note-旅行の計画"])
         wait(app.buttons["入れる先：旅行の計画"])
         tap(app.buttons["完了"])
         waitForNotion("足した写真") { notionLines(of: "trip").last?.type == "image" }
