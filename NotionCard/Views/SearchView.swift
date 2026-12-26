@@ -68,6 +68,19 @@ struct SearchView: View {
         .navigationTitle("検索")
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $query, isPresented: $isFieldActive, placement: .navigationBarDrawer(displayMode: .always), prompt: "タイトルと本文を検索")
+        .overlay(alignment: .leading) {
+            // 欄を選んでいる間は、上のバーと一緒に標準の「端からなぞって戻る」も無くなるので、代わりに受ける
+            if isFieldActive {
+                Color.clear
+                    .frame(width: 20)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 10).onEnded { drag in
+                        let move = drag.translation
+                        if move.width > 60, move.width > abs(move.height) * 2 { dismiss() }
+                    })
+                    .accessibilityHidden(true)
+            }
+        }
         .onChange(of: isFieldActive) { _, isActive in
             // 欄の右の×（iOS 18までは「キャンセル」）で、そのまま一覧に戻る。結果を開いたときは戻さない
             if !isActive, openedNote == nil { dismiss() }
