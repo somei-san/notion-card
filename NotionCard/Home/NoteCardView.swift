@@ -10,8 +10,6 @@ struct NoteCardView: View {
     var isUnsent = false
     /// Notionの内容に合わせた（競合。issue #25）
     var isMerged = false
-    /// 作成順に並べているときは、並びと合うように作成日を出す
-    var showsCreatedDate = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,6 +20,11 @@ struct NoteCardView: View {
                     .lineLimit(3)
                     .foregroundStyle(Palette.text)
                     .padding(.bottom, 6)
+            } else if note.isBodyStored && NoteListLogic.isBlank(note) {
+                // 何も書いていないノートが、真っ白なカードにならないように
+                Text(NoteListLogic.untitled)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Palette.faint)
             }
 
             if note.preview.isEmpty && !note.isBodyStored {
@@ -35,10 +38,19 @@ struct NoteCardView: View {
             }
 
             let tags = tagPropertyID.map { note.tags(propertyID: $0) } ?? []
-            if !tags.isEmpty {
+            if !tags.isEmpty || isUnsent {
                 FlowLayout(spacing: 4) {
                     ForEach(tags, id: \.name) { tag in
                         SmallTagChip(option: tag)
+                    }
+                    if isUnsent {
+                        // 全文の日付の右と同じアイコン。タグの右に、タグと高さをそろえて出す
+                        Image(systemName: "icloud.slash")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Palette.sub)
+                            .padding(.leading, tags.isEmpty ? 0 : 2)
+                            .frame(height: 20)
+                            .accessibilityLabel("まだNotionへ送れていません")
                     }
                 }
                 .padding(.top, 10)
@@ -51,19 +63,6 @@ struct NoteCardView: View {
                     .foregroundStyle(Palette.infoAccent)
                     .padding(.top, 8)
             }
-
-            HStack(spacing: 6) {
-                Text(NoteListLogic.dateLabel(showsCreatedDate ? note.createdTime : note.lastEditedTime))
-                if isUnsent {
-                    // 全文の日付の右と同じアイコン
-                    Image(systemName: "icloud.slash")
-                        .font(.system(size: 12))
-                        .accessibilityLabel("まだNotionへ送れていません")
-                }
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(Palette.sub)
-            .padding(.top, 6)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(EdgeInsets(top: 14, leading: 14, bottom: 12, trailing: 14))
