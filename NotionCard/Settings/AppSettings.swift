@@ -166,6 +166,8 @@ struct AppSettings: Codable, Equatable {
     var askedSinkChecked = false
     /// 並び替えるときの確認を出さない（「動かして、今後は表示しない」を選んだ。issue #58）。
     var skipsMoveWarning = false
+    /// 日付のリマインドが解除されることを、もう知らせた（アプリ全体で1回だけ知らせる。issue #51）。
+    var toldAboutReminder = false
     /// 検索した言葉。新しい順（issue #42）。
     private(set) var recentSearches: [String] = []
 
@@ -184,6 +186,7 @@ struct AppSettings: Codable, Equatable {
         sinksCheckedInNotion = try container.decodeIfPresent(Bool.self, forKey: .sinksCheckedInNotion) ?? false
         askedSinkChecked = try container.decodeIfPresent(Bool.self, forKey: .askedSinkChecked) ?? false
         skipsMoveWarning = try container.decodeIfPresent(Bool.self, forKey: .skipsMoveWarning) ?? false
+        toldAboutReminder = try container.decodeIfPresent(Bool.self, forKey: .toldAboutReminder) ?? false
         recentSearches = try container.decodeIfPresent([String].self, forKey: .recentSearches) ?? []
     }
 

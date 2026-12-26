@@ -38,6 +38,7 @@ final class AppSettingsCompatibilityTests: XCTestCase {
         XCTAssertTrue(settings.groupCheckedToDos, "チェック済みをまとめるのは、はじめはオン")
         XCTAssertFalse(settings.sinksCheckedInNotion, "Notionの行を作り直す設定は、はじめはオフ")
         XCTAssertFalse(settings.skipsMoveWarning, "並び替えの確認は、はじめは出す")
+        XCTAssertFalse(settings.toldAboutReminder, "リマインドの知らせは、まだ出していない")
     }
 
     func testAppearanceAndLockRoundTrip() throws {
@@ -45,6 +46,7 @@ final class AppSettingsCompatibilityTests: XCTestCase {
         settings.appearance = .dark
         settings.lockEnabled = true
         settings.groupCheckedToDos = false
+        settings.toldAboutReminder = true
         let decoded = try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings))
         XCTAssertEqual(decoded, settings)
     }
