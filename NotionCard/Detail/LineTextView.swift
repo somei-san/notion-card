@@ -69,6 +69,10 @@ struct LineTextView: UIViewRepresentable {
         view.onWillFocus = { [weak view] in
             if let view { context.coordinator.attachToolbar(to: view) }
         }
+        // 作られたばかりの欄は、まだ画面に載っていない。載ってからカーソルを入れる（改行で行を足したとき、Aa で行の種類を変えたとき）
+        view.onMoveToWindow = { [weak view] in
+            if let view { context.coordinator.scheduleFocus(view) }
+        }
         view.onBackspaceAtStart = { context.coordinator.parent.onBackspaceAtStart?() }
         view.onDateTap = { [weak view] location in
             if let view { context.coordinator.openCalendar(at: location, in: view) }
@@ -105,28 +109,7 @@ struct LineTextView: UIViewRepresentable {
             context.coordinator.attachToolbar(to: view)
         }
 
-        if let request = cursorRequest, request.id == id {
-            DispatchQueue.main.async {
-                if !view.isFirstResponder { view.becomeFirstResponder() }
-                let length = (view.text as NSString).length
-                let offset = (view.text.prefix(request.offset) as Substring).utf16.count
-                view.selectedRange = NSRange(location: min(offset, length), length: 0)
-                if cursorRequest == request { cursorRequest = nil }
-            }
-        } else if (focusedID == id) != view.isFirstResponder {
-            let coordinator = context.coordinator
-            // 作られたばかりの欄は、まだ画面に載っていない。載ってからカーソルを入れる（Aa で行の種類を変えたとき）
-            DispatchQueue.main.async {
-                guard view.window != nil else { return }
-                // 待つ間にほかの行へ移っていることがあるので、今の状態で決め直す（前の状態のままだと、移った先から入力を奪う）
-                let shouldFocus = coordinator.parent.focusedID == coordinator.parent.id
-                if shouldFocus, !view.isFirstResponder {
-                    view.becomeFirstResponder()
-                } else if !shouldFocus, view.isFirstResponder {
-                    view.resignFirstResponder()
-                }
-            }
-        }
+        context.coordinator.scheduleFocus(view)
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: LineUITextView, context: Context) -> CGSize? {
@@ -575,6 +558,45 @@ struct LineTextView: UIViewRepresentable {
             if !closing.returnsToKeyboard { parent.onCalendarOnly?(false) }
         }
 
+        // MARK: 書き始める・やめる
+
+        /// `cursorRequest` と `focusedID` に合わせて、書き始める・やめる。画面の更新中には変えられないので、次の回で行う。
+        func scheduleFocus(_ view: LineUITextView) {
+            guard parent.cursorRequest?.id == parent.id || (parent.focusedID == parent.id) != view.isFirstResponder else { return }
+            // 待つ間にほかの行へ移っていることがあるので、そのときの状態で決め直す（前の状態のままだと、移った先から入力を奪う）
+            DispatchQueue.main.async { [weak self, weak view] in
+                if let self, let view { syncFocus(view) }
+            }
+        }
+
+        private func syncFocus(_ view: LineUITextView) {
+            // まだ画面に載っていなければ、載ったときにやり直す
+            guard view.window != nil else { return }
+            if let request = parent.cursorRequest, request.id == parent.id {
+                if !view.isFirstResponder { view.becomeFirstResponder() }
+                let offset = min(view.utf16Offset(request.offset), (view.text as NSString).length)
+                view.selectedRange = NSRange(location: offset, length: 0)
+                parent.cursorRequest = nil
+            } else if parent.focusedID == parent.id {
+                if !view.isFirstResponder { view.becomeFirstResponder() }
+            } else if view.isFirstResponder {
+                if parent.focusedID == nil {
+                    view.resignFirstResponder()
+                } else {
+                    // ほかの行へ移る途中。先にやめるとキーボードが一度隠れるので、移った先が受け取るのを待つ（issue #95）
+                    resignIfNotTakenOver(view)
+                }
+            }
+        }
+
+        /// 移った先の行が無くなっていたときなどに、書いていない行へ入力が続かないようにする。
+        private func resignIfNotTakenOver(_ view: LineUITextView) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self, weak view] in
+                guard let self, let view, view.isFirstResponder, parent.focusedID != parent.id else { return }
+                view.resignFirstResponder()
+            }
+        }
+
         func textViewDidBeginEditing(_ textView: UITextView) {
             if parent.focusedID != parent.id { parent.focusedID = parent.id }
             // 入力がいったん途切れて戻ったとき、選んだ文字は残っていても、選び直しの知らせは来ない
@@ -736,6 +758,8 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     /// いま書いている入力欄
     static var focused: LineUITextView? { lastFocused.flatMap { $0.isFirstResponder ? $0 : nil } }
     private static weak var lastFocused: LineUITextView?
+    /// 画面に載った
+    var onMoveToWindow: (() -> Void)?
     /// キーボードが出る直前
     var onWillFocus: (() -> Void)?
     let placeholderLabel = UILabel()
@@ -763,6 +787,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         linkPress.delegate = self
         linkPress.minimumPressDuration = 0.4
         addGestureRecognizer(linkPress)
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil { onMoveToWindow?() }
     }
 
     override func layoutSubviews() {
