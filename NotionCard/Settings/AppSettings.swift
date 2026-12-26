@@ -67,6 +67,21 @@ enum TagSort: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// 「すべて」より前に置いたタグ。名前が変わっても追えるように、IDも覚える。
+struct FirstTag: Codable, Equatable {
+    let id: String?
+    let name: String
+
+    init(_ option: SelectOption) {
+        id = option.id
+        name = option.name
+    }
+
+    func find(in options: [SelectOption]) -> SelectOption? {
+        options.first { id != nil && $0.id == id } ?? options.first { $0.name == name }
+    }
+}
+
 /// アプリに登録したDB（正確にはNotionのデータソース）。
 struct RegisteredDatabase: Codable, Equatable, Identifiable {
     var id: String { dataSourceID }
@@ -81,6 +96,8 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
     var cardLayout: CardLayout = .grid
     var noteSort: NoteSort = .lastEdited
     var tagSort: TagSort = .notion
+    /// 「すべて」より前に置くタグ。アプリを開いたときに、その一覧から始める
+    var firstTag: FirstTag?
     /// 自分で並べたノートのID。並べたことが無ければ空
     var manualOrder: [String] = []
     /// 一覧で選んだタグの名前。新しい順。
@@ -109,8 +126,14 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         cardLayout = try container.decodeIfPresent(CardLayout.self, forKey: .cardLayout) ?? .grid
         noteSort = try container.decodeIfPresent(NoteSort.self, forKey: .noteSort) ?? .lastEdited
         tagSort = try container.decodeIfPresent(TagSort.self, forKey: .tagSort) ?? .notion
+        firstTag = try container.decodeIfPresent(FirstTag.self, forKey: .firstTag)
         manualOrder = try container.decodeIfPresent([String].self, forKey: .manualOrder) ?? []
         recentTags = try container.decodeIfPresent([String].self, forKey: .recentTags) ?? []
+    }
+
+    /// タグの一覧に切り替える（nil は「すべて」）。本人が選んだのではないので、選んだ順には入れない。
+    mutating func showTag(_ tag: String?) {
+        selectedTag = tag
     }
 
     /// 一覧でタグを選ぶ（nil は「すべて」）。並び順の設定によらず、選んだ順は覚えておく。
@@ -132,6 +155,7 @@ struct RegisteredDatabase: Codable, Equatable, Identifiable {
         guard newValue != tagProperty else { return }
         tagProperty = newValue
         selectedTag = nil
+        firstTag = nil
         recentTags = []
     }
 }

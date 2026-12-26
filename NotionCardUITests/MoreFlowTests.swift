@@ -271,6 +271,31 @@ final class MoreFlowTests: UITestCase {
         waitForNotion("変えたタグの並び") { notionTagOrder() == ["読書", "買い物", "仕事", "料理"] }
     }
 
+    /// タグを「すべて」の上へ動かすと、開き直したときにその一覧から始まる。Notionの並びは変えない
+    func testFirstTag() {
+        launch()
+        tap(app.buttons["タグの一覧"])
+        tap(app.buttons["並べ替え"])
+        func row(_ name: String) -> XCUIElement { app.descendants(matching: .any)["並べ替え：\(name)"].firstMatch }
+        wait(row("#仕事"))
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let from = origin.withOffset(CGVector(dx: 28, dy: row("#仕事").frame.midY))
+        let to = origin.withOffset(CGVector(dx: 28, dy: row("すべて").frame.midY))
+        from.press(forDuration: 0.05, thenDragTo: to, withVelocity: 200, thenHoldForDuration: 0.3)
+        XCTAssertLessThan(row("#仕事").frame.midY, row("すべて").frame.midY)
+        tap(app.buttons["完了"])
+
+        let first = app.buttons["#仕事"].firstMatch
+        waitUntilStill(first)
+        XCTAssertLessThan(first.frame.minX, app.buttons["すべて"].frame.minX)
+        XCTAssertEqual(notionTagOrder(), ["料理", "買い物", "仕事", "読書"])
+
+        launch()
+        wait(card("定例の準備"))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(card("週末の買い物").exists)
+    }
+
     /// `@` で今日の日付を入れる
     func testDateMention() {
         launch()
