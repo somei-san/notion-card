@@ -67,8 +67,12 @@ final class BackspaceFocusTests: XCTestCase {
         try await wait("本文が出る") { field("books-2")?.text == "はじめての編み物" }
         let line = try XCTUnwrap(field("books-2"))
         line.selectedRange = NSRange(location: 0, length: 0)
+        // シミュレーターの起動後、最初のキーボードは出るまでに1分以上かかることがある。
+        // 出る途中で行を移ると、iOSが入力を終わらせてしまうので、出きってから始める
+        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
         XCTAssertTrue(line.becomeFirstResponder())
-        try await Task.sleep(for: .seconds(1))
+        await fulfillment(of: [shown], timeout: 180)
+        XCTAssertTrue(line.isFirstResponder)
         // 箇条書きを、まず普通の本文に戻す
         line.deleteBackward()
         try await Task.sleep(for: .milliseconds(700))
