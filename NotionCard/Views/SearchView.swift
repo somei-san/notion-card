@@ -56,9 +56,9 @@ struct SearchView: View {
             guard !isActive, openedNote == nil else { return }
             let isDelay = ProcessInfo.processInfo.environment["CLOSE_MODE"] == "delay"
             // 元のまま（同じ更新の中で戻る）と、1回あとに回すのを比べる
-            if !isDelay { dismiss() }
+            if !isDelay { shown = false }
             Task { @MainActor in
-                if isDelay { dismiss() }
+                if isDelay { shown = false }
                 note("dismiss1 delay=\(isDelay) shown=\(shown)")
                 try? await Task.sleep(for: .milliseconds(1500))
                 note("after1 onScreen=\(onScreen) shown=\(shown)")
