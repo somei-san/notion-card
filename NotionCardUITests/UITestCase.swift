@@ -8,7 +8,7 @@ class UITestCase: XCTestCase {
     lazy var app = XCUIApplication()
 
     /// アプリの保存先。テストごとに新しく作り、起動し直しても同じものを渡す。
-    private let directory = FileManager.default.temporaryDirectory
+    let directory = FileManager.default.temporaryDirectory
         .appendingPathComponent("ui-\(UUID().uuidString)", isDirectory: true)
 
     // async にすると、落ちて途中でやめるときにテストのプロセスごと止まり、やり直しも効かなくなる
@@ -50,6 +50,7 @@ class UITestCase: XCTestCase {
         app.launchEnvironment = [
             "UITEST_DIRECTORY": directory.path,
             "TZ": "Asia/Tokyo",
+            "CLOSE_MODE": name.contains("Delay") ? "delay" : "",
             // システムのログを写さない。写すと、読むのが遅れたときにアプリが待たされる
             "OS_ACTIVITY_DT_MODE": "NO",
         ]

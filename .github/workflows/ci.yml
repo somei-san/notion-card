@@ -132,14 +132,14 @@ jobs:
         env:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
-            -only-testing:NotionCardUITests/MoreFlowTests/testCloseSearch
+            -only-testing:NotionCardUITests/MoreFlowTests/testCloseSearch -only-testing:NotionCardUITests/MoreFlowTests/testCloseSearchDelay
         run: |
           run_tests() {
             xcodebuild test-without-building \
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -test-iterations 15 \
+              -test-iterations 25 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
           run_tests && exit 0

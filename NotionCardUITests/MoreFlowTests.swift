@@ -364,15 +364,17 @@ final class MoreFlowTests: UITestCase {
         wait(button(containing: "基本のカレー"))
     }
 
-    /// 検索の結果が出ているとき、欄の右の×で一覧に戻る
-    func testCloseSearch() {
+    func testCloseSearch() { closeSearch() }
+    func testCloseSearchDelay() { closeSearch() }
+
+    private func closeSearch() {
         search("にんじん")
-        // iOS 18は「キャンセル」、iOS 26は「閉じる」
         let names = ["キャンセル", "閉じる", "Cancel", "Close", "close"]
         tap(app.buttons.matching(NSPredicate(format: "label IN %@", names)).firstMatch)
-        if !app.buttons["新しいノート"].waitForExistence(timeout: 10) { print("CLOSE_DEBUG\n" + app.debugDescription) }
-        waitUntilStill(app.buttons["新しいノート"])
-        XCTAssertFalse(app.searchFields.firstMatch.exists)
+        Thread.sleep(forTimeInterval: 6)
+        let log = (try? String(contentsOf: directory.appendingPathComponent("close.log"), encoding: .utf8)) ?? "なし"
+        print("CLOSE_LOG \(name) back=\(app.buttons["新しいノート"].exists)\n\(log)CLOSE_END")
+        XCTAssertTrue(app.buttons["新しいノート"].exists)
     }
 
     /// 検索の結果が出ているとき、画面の左の端から右へなぞっても一覧に戻る

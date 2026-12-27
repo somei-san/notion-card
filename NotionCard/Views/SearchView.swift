@@ -6,6 +6,8 @@ import SwiftUI
 struct SearchView: View {
     let dataSourceID: String
     let tagPropertyID: String?
+    @Binding var shown: Bool
+    @State private var onScreen = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -50,7 +52,35 @@ struct SearchView: View {
         }
         .onChange(of: isFieldActive) { _, isActive in
             // 欄の右の×（iOS 18までは「キャンセル」）で、そのまま一覧に戻る。結果を開いたときは戻さない
-            if !isActive, openedNote == nil { dismiss() }
+            note("active=\(isActive) opened=\(openedNote != nil)")
+            guard !isActive, openedNote == nil else { return }
+            Task { @MainActor in
+                if ProcessInfo.processInfo.environment["CLOSE_MODE"] == "delay" {
+                    try? await Task.sleep(for: .milliseconds(500))
+                    dismiss()
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    note("delay onScreen=\(onScreen) shown=\(shown)")
+                    return
+                }
+                dismiss()
+                note("dismiss1 shown=\(shown)")
+                try? await Task.sleep(for: .milliseconds(1500))
+                note("after1 onScreen=\(onScreen) shown=\(shown)")
+                guard onScreen else { return }
+                dismiss()
+                try? await Task.sleep(for: .milliseconds(1500))
+                note("after2 onScreen=\(onScreen) shown=\(shown)")
+                guard onScreen else { return }
+                shown = true
+                try? await Task.sleep(for: .milliseconds(300))
+                shown = false
+                try? await Task.sleep(for: .milliseconds(1500))
+                note("after3 onScreen=\(onScreen) shown=\(shown)")
+            }
+        }
+        .onAppear { onScreen = true; note("appear") }
+        .onDisappear { onScreen = false; note("disappear") }
+        .onChange(of: shown) { _, value in note("shown=\(value)")
         }
         .task { await model.prepareSearch(in: dataSourceID) }
         .task(id: query) {
@@ -65,6 +95,13 @@ struct SearchView: View {
         .navigationDestination(item: $openedNote) { note in
             NoteDetailView(note: note, tagPropertyID: tagPropertyID)
         }
+    }
+
+    private func note(_ text: String) {
+        guard let folder = ProcessInfo.processInfo.environment["UITEST_DIRECTORY"] else { return }
+        let url = URL(fileURLWithPath: folder).appendingPathComponent("close.log")
+        let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        try? (old + "\(Date().timeIntervalSince1970) \(text)\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     /// 見つかったノート。1件も無ければ見出しも出さない。

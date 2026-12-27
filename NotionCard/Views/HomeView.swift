@@ -42,7 +42,7 @@ struct HomeView: View {
             }
             .navigationDestination(isPresented: $isShowingSearch) {
                 if let database = model.currentDatabase {
-                    SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID)
+                    SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID, shown: $isShowingSearch)
                 }
             }
             .navigationDestination(item: $openedNote) { note in
