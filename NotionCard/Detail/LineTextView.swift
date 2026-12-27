@@ -129,7 +129,7 @@ struct LineTextView: UIViewRepresentable {
     fileprivate var textAttributes: [NSAttributedString.Key: Any] {
         let font = UIFont.systemFont(ofSize: BodyText.scaled(fontSize), weight: bold ? .bold : .regular)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = BodyText.lineSpacing
+        paragraph.lineSpacing = BodyText.lineSpacing(for: fontSize)
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: dimmed ? UIColor(Palette.faint) : UIColor(Palette.text),
@@ -594,7 +594,8 @@ struct LineTextView: UIViewRepresentable {
             if let request = parent.cursorRequest, request.id == parent.id {
                 // 先にカーソルを動かす。書き始めてから動かすと、前に書いていた所にキーボードが空白を足すことがある
                 let offset = min(view.utf16Offset(request.offset), (view.text as NSString).length)
-                view.selectedRange = NSRange(location: offset, length: 0)
+                let cursor = NSRange(location: offset, length: 0)
+                if view.selectedRange != cursor { view.selectedRange = cursor }
                 if !view.isFirstResponder { view.becomeFirstResponder() }
                 parent.cursorRequest = nil
             } else if parent.focusedID == parent.id {
@@ -1042,6 +1043,20 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     /// カーソルのある行に変換中の文字があれば、確定して書き込む。
     static func commitMarkedTextInFocus() {
         UIApplication.shared.sendAction(#selector(LineUITextView.commitMarkedText), to: nil, from: nil, for: nil)
+    }
+
+    /// 書いている行から `lineID` の行へ、その場でカーソルを移す。書いていなければ何もしない。
+    /// 書いている行を消すときに使う。画面の更新で行が消えてから移ると、その間にキーボードが一度隠れる。
+    static func moveFocus(to lineID: String, offset: Int) {
+        guard let window = focused?.window, let next = find(lineID, in: window) else { return }
+        // 先にカーソルを動かす（`syncFocus` と同じ理由）
+        next.selectedRange = NSRange(location: min(next.utf16Offset(offset), (next.text as NSString).length), length: 0)
+        next.becomeFirstResponder()
+    }
+
+    private static func find(_ lineID: String, in view: UIView) -> LineUITextView? {
+        if let field = view as? LineUITextView { return field.lineID == lineID ? field : nil }
+        return view.subviews.lazy.compactMap { find(lineID, in: $0) }.first
     }
 
     /// カーソルのある行が、下の帯などに隠れないようにスクロールする。

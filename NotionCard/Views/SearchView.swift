@@ -6,8 +6,6 @@ import SwiftUI
 struct SearchView: View {
     let dataSourceID: String
     let tagPropertyID: String?
-    @Binding var shown: Bool
-    @State private var onScreen = false
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -17,6 +15,8 @@ struct SearchView: View {
     @State private var searchedQuery = ""
     /// 開いたらすぐ打てるように、はじめから欄を選んでおく
     @State private var isFieldActive = true
+    /// ×を押して、一覧に戻るところ
+    @State private var isClosing = false
     @State private var openedNote: NoteSummary?
 
     var body: some View {
@@ -52,31 +52,21 @@ struct SearchView: View {
         }
         .onChange(of: isFieldActive) { _, isActive in
             // 欄の右の×（iOS 18までは「キャンセル」）で、そのまま一覧に戻る。結果を開いたときは戻さない
-            note("active=\(isActive) opened=\(openedNote != nil)")
-            guard !isActive, openedNote == nil else { return }
-            let isDelay = ProcessInfo.processInfo.environment["CLOSE_MODE"] == "delay"
-            // 元のまま（同じ更新の中で戻る）と、1回あとに回すのを比べる
-            if !isDelay { shown = false }
-            Task { @MainActor in
-                if isDelay { shown = false }
-                note("dismiss1 delay=\(isDelay) shown=\(shown)")
-                try? await Task.sleep(for: .milliseconds(1500))
-                note("after1 onScreen=\(onScreen) shown=\(shown)")
-                guard onScreen else { return }
-                dismiss()
-                try? await Task.sleep(for: .milliseconds(1500))
-                note("after2 onScreen=\(onScreen) shown=\(shown)")
-                guard onScreen else { return }
-                shown = true
-                try? await Task.sleep(for: .milliseconds(300))
-                shown = false
-                try? await Task.sleep(for: .milliseconds(1500))
-                note("after3 onScreen=\(onScreen) shown=\(shown)")
+            if !isActive, openedNote == nil {
+                if ProcessInfo.processInfo.environment["CLOSE_MODE"] == "delay" { Task { dismiss() } } else { dismiss() }
+                isClosing = true
             }
         }
-        .onAppear { onScreen = true; note("appear") }
-        .onDisappear { onScreen = false; note("disappear") }
-        .onChange(of: shown) { _, value in note("shown=\(value)")
+        .task(id: isClosing) {
+            // 欄が閉じる途中に呼んだ dismiss() は、iOSに無視されて検索の画面に残ることがある。
+            // 残っている間だけ、少しあとに呼び直す（戻れたときは、この処理ごと取り消される）
+            guard isClosing else { return }
+            for _ in 0..<5 {
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled, !isFieldActive, openedNote == nil else { break }
+                dismiss()
+            }
+            isClosing = false
         }
         .task { await model.prepareSearch(in: dataSourceID) }
         .task(id: query) {
@@ -91,13 +81,6 @@ struct SearchView: View {
         .navigationDestination(item: $openedNote) { note in
             NoteDetailView(note: note, tagPropertyID: tagPropertyID)
         }
-    }
-
-    private func note(_ text: String) {
-        guard let folder = ProcessInfo.processInfo.environment["UITEST_DIRECTORY"] else { return }
-        let url = URL(fileURLWithPath: folder).appendingPathComponent("close.log")
-        let old = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
-        try? (old + "\(Date().timeIntervalSince1970) \(text)\n").write(to: url, atomically: true, encoding: .utf8)
     }
 
     /// 見つかったノート。1件も無ければ見出しも出さない。

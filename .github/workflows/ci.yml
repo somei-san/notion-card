@@ -139,7 +139,7 @@ jobs:
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -test-iterations 20 \
+              -test-iterations 25 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
           code=0; run_tests || code=$?

@@ -16,7 +16,7 @@ struct ColumnStack<Column: Identifiable, Content: View>: View {
             ForEach(Array(columns.enumerated()), id: \.element.id) { index, column in
                 if index > 0 {
                     Rectangle().fill(Palette.line).frame(height: 1)
-                        .padding(.vertical, 14)
+                        .padding(.top, 4).padding(.bottom, 16)
                         .accessibilityHidden(true)
                 }
                 content(column)
@@ -52,16 +52,18 @@ struct ToggleBlockView<Label: View>: View {
             Button {
                 withAnimation(.easeOut(duration: 0.15)) { isOpen.toggle() }
             } label: {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Palette.sub)
+                HStack(alignment: .firstTextBaseline, spacing: ListLayout.textOffset - ListLayout.bulletCenter * 2) {
+                    Image(systemName: "arrowtriangle.right.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Palette.text)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
-                        .frame(width: 14)
+                        .frame(width: ListLayout.bulletCenter * 2)
                     label()
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: 36)
+                // 開くと、中身は見出しに近づき、次の行からは離れる
+                .padding(.bottom, isOpen ? 6 : BodyText.gap(next: .toggle))
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -70,17 +72,16 @@ struct ToggleBlockView<Label: View>: View {
 
             if isOpen {
                 if let children {
-                    children.padding(.leading, 22)
+                    children.padding(.leading, ListLayout.childIndent).padding(.bottom, 6)
                 } else {
                     Text("中身はありません")
                         .font(.system(size: 14))
                         .foregroundStyle(Palette.faint)
-                        .padding(.leading, 22)
-                        .padding(.vertical, 4)
+                        .padding(.leading, ListLayout.childIndent)
+                        .padding(.bottom, BodyText.gap(next: .text))
                 }
             }
         }
-        .padding(.bottom, 4)
     }
 }
 
@@ -91,21 +92,22 @@ struct CalloutBlockView: View {
     let children: BlockListView?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 8) {
             if let emoji = callout.emoji {
                 Text(emoji)
                     .font(.system(size: 18))
                     .accessibilityHidden(true)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: BodyText.gap(next: .text)) {
                 text.lineSpacing(BodyText.lineSpacing)
                 if let children { children }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(14)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 22.5)
         .background(Self.background(callout.color), in: RoundedRectangle(cornerRadius: 10))
-        .padding(.vertical, 6)
+        .padding(.bottom, BodyText.boxGap)
     }
 
     /// 背景色。Notionの「〜の背景」はその色、文字色や指定なしは薄いグレー。
@@ -146,7 +148,7 @@ struct TableBlockView: View {
                 .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.line))
                 .clipShape(RoundedRectangle(cornerRadius: 6))
             }
-            .padding(.vertical, 8)
+            .padding(.bottom, BodyText.boxGap)
         }
     }
 
@@ -222,7 +224,7 @@ struct ImageBlockView: View {
                     .foregroundStyle(Palette.sub)
             }
         }
-        .padding(.vertical, 8)
+        .padding(.bottom, BodyText.boxGap)
         .task(id: "\(block.id)-\(attempt)") { await load() }
     }
 
