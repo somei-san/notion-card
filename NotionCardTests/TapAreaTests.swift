@@ -107,12 +107,16 @@ final class TapAreaTests: XCTestCase {
         XCTAssertEqual(hides, 0, "キーボードが隠れた回数")
     }
 
-    /// 箇条書き・番号は、次の項目までが折り返した行の間より6pt広い（iPhoneのNotionと同じ）。
-    func testListItemsAreFartherApartThanWrappedLines() throws {
-        for kind in [EditableBlock.Kind.bulletedListItem, .numberedListItem] {
-            let one = rowHeight(kind, "牛乳を買う")
-            let two = rowHeight(kind, "牛乳を買う\n卵を買う")
-            XCTAssertEqual(one - (two - one), 6, accuracy: 1, "\(kind)")
+    /// 行の間隔は、iPhoneのNotionの画像から測った値に合わせる。
+    func testLineSpacingMatchesNotion() {
+        for (kind, next, distance) in [
+            (EditableBlock.Kind.paragraph, BodyText.Next.text, 40.2), (.paragraph, .list, 40.2), (.quote, .text, 40.2),
+            (.bulletedListItem, .list, 30), (.numberedListItem, .list, 30), (.bulletedListItem, .text, 40.2),
+        ] {
+            let one = rowHeight(kind, "牛乳を買う", next: next)
+            let two = rowHeight(kind, "牛乳を買う\n卵を買う", next: next)
+            XCTAssertEqual(two - one, 24, accuracy: 0.7, "\(kind)：折り返した行の間")
+            XCTAssertEqual(one, distance, accuracy: 0.7, "\(kind)：次の行まで")
         }
     }
 
@@ -132,7 +136,7 @@ final class TapAreaTests: XCTestCase {
         XCTAssertEqual(ListText.scaled(13, for: .accessibility5), ListText.scaled(13, for: .xxxLarge))
     }
 
-    private func rowHeight(_ kind: EditableBlock.Kind, _ text: String) -> CGFloat {
+    private func rowHeight(_ kind: EditableBlock.Kind, _ text: String, next: BodyText.Next) -> CGFloat {
         let row = EditableLineRow(
             id: "0",
             block: EditableBlock(kind: kind, text: text),
@@ -141,6 +145,7 @@ final class TapAreaTests: XCTestCase {
             focusedID: .constant(nil),
             cursorRequest: .constant(nil),
             toolbar: KeyboardToolbar(current: .paragraph, onPick: { _ in }, onDone: {}),
+            next: next,
             onToggle: {},
             onReturn: { _ in },
             onBackspaceAtStart: {}
