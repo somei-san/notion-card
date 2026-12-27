@@ -75,6 +75,26 @@ final class MoreFlowTests: UITestCase {
         XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
     }
 
+    /// 「Aa」のメニューは、文字を大きくしていても6つとも一度に見える
+    func testKindMenuFitsLargeText() {
+        for size in ["XL", "XXL", "XXXL", "AccessibilityM", "AccessibilityXL", "AccessibilityXXXL"] {
+            launch(textSize: size)
+            openNote("読みたい本")
+            startNewLine()
+            tap(app.buttons["行の種類"])
+            let first = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "本文")).firstMatch
+            waitUntilStill(first)
+            for label in ["本文", "見出し", "箇条書き", "番号付きリスト", "ToDo", "引用"] {
+                let item = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+                XCTAssertTrue(item.exists && item.isHittable, "\(size) で「\(label)」が見えない")
+            }
+            let screen = XCTAttachment(screenshot: app.screenshot())
+            screen.name = "kind-menu-\(size)"
+            screen.lifetime = .keepAlways
+            add(screen)
+        }
+    }
+
     /// 段組みの中を書く：改行した行は同じ列に入り、列の先頭で消しても前の列とつながらない
     func testEditColumns() {
         launch()

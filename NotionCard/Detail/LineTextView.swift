@@ -1102,6 +1102,12 @@ struct KeyboardToolbar: View {
     /// 文字を選んでいる間は、書式のボタンを出す（2.10）
     var formatting: Formatting?
 
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    /// これより大きい文字では、種類のメニューに記法の説明を出さない。標準のメニューは続きがあることを見せられず、
+    /// はみ出した「ToDo」に気づけないため、6つが一度に見えるようにする
+    private static let largestWithMarks: DynamicTypeSize = .xLarge
+
     struct Formatting {
         /// 選んでいる文字に共通する装飾
         var style: TextStyle
@@ -1272,7 +1278,7 @@ struct KeyboardToolbar: View {
                         } else {
                             Text(item.label)
                         }
-                        if let mark = item.mark {
+                        if let mark = item.mark, typeSize <= Self.largestWithMarks {
                             Text("行頭に「\(mark)」と打っても変わります")
                         }
                     }

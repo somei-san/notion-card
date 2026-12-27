@@ -40,13 +40,15 @@ class UITestCase: XCTestCase {
     }
 
     /// 起動する。起動中なら終わらせてから起動し直す（保存した内容は残る）。
-    func launch(_ start: Start = .ready, offline: Bool = false, dark: Bool = false, share: String? = nil) {
+    /// `textSize` はiPhoneの文字サイズの設定（「XL」「AccessibilityXL」など）。
+    func launch(_ start: Start = .ready, offline: Bool = false, dark: Bool = false, share: String? = nil, textSize: String? = nil) {
         if app.state != .notRunning { app.terminate() }
         app.launchArguments = ["-uiTesting", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"]
         if start == .fresh { app.launchArguments.append("-uiTestingFresh") }
         if offline { app.launchArguments.append("-uiTestingOffline") }
         if dark { app.launchArguments.append("-uiTestingDark") }
         if let share { app.launchArguments += ["-uiTestingShare", share] }
+        if let textSize { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategory\(textSize)"] }
         app.launchEnvironment = [
             "UITEST_DIRECTORY": directory.path,
             "TZ": "Asia/Tokyo",
