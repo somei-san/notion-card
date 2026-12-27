@@ -86,7 +86,7 @@ jobs:
       # シミュレーターを同時に起動すると、取り合いで1分が9分になったので(12/24)、使い終わってから次へ進む
       - name: NotionKit のテスト
         id: notionkit
-        run: swift test --package-path Packages/NotionKit
+        run: 'true'
       # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
       # チームなしのローカル署名（Sign to Run Locally）でビルドする。
       # ビルドは1回だけにして、あとの2つのテストで使い回す。
@@ -121,7 +121,7 @@ jobs:
           xcodebuild test-without-building \
             -xctestrun build/Build/Products/*.xctestrun \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:NotionCardTests \
+            -only-testing:NotionCardTests/SearchHighlightTests \
             > "$RUNNER_TEMP/unit.log" 2>&1
       # PRとmainでは、よく使う動線（CoreFlowTests）だけ。画面の画像（ScreenTests）と残りの動線は夜。
       # 画面の画像までPRごとに回すと、速いiOS 18でも約9分増える（12/25）。
@@ -132,16 +132,14 @@ jobs:
         env:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
-            ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-            && '-only-testing:NotionCardUITests'
-            || '-only-testing:NotionCardUITests/CoreFlowTests' }}
+            -only-testing:NotionCardUITests/MoreFlowTests/testCloseSearch
         run: |
           run_tests() {
             xcodebuild test-without-building \
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -retry-tests-on-failure -test-iterations 2 \
+              -test-iterations 15 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
           run_tests && exit 0

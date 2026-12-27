@@ -370,6 +370,7 @@ final class MoreFlowTests: UITestCase {
         // iOS 18は「キャンセル」、iOS 26は「閉じる」
         let names = ["キャンセル", "閉じる", "Cancel", "Close", "close"]
         tap(app.buttons.matching(NSPredicate(format: "label IN %@", names)).firstMatch)
+        if !app.buttons["新しいノート"].waitForExistence(timeout: 10) { print("CLOSE_DEBUG\n" + app.debugDescription) }
         waitUntilStill(app.buttons["新しいノート"])
         XCTAssertFalse(app.searchFields.firstMatch.exists)
     }
