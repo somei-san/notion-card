@@ -104,6 +104,8 @@ struct LineTextView: UIViewRepresentable {
             // 続けて打った文字を、遅れて来た前の更新で消さない。新しい更新がすぐあとに来る
             context.coordinator.scheduleCatchUp(view)
         } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey {
+            // 同じ文字のまま見た目だけが変わるとき（チェック、行の種類）は、行の動きに合わせて溶けるように変える
+            if context.transaction.animation != nil, view.textWithDates == text { SwitchMotion.fade(view) }
             context.coordinator.showWritten(text, in: view)
         } else if context.coordinator.shownRuns != context.coordinator.block(for: text).runs {
             context.coordinator.restyle(view)
@@ -371,6 +373,7 @@ struct LineTextView: UIViewRepresentable {
             let changed = block.restyled(in: range, change)
             if changed != block { parent.onStyle?(changed) }
             // 文字は入れ直さないので、選んだ範囲はそのまま残る（続けてほかの書式も付けられる）
+            SwitchMotion.fade(view)
             restyle(view)
             updateSelectedStyle(view)
         }

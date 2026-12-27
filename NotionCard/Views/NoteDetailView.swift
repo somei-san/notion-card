@@ -455,6 +455,7 @@ struct NoteDetailView: View {
             hidden: hiddenIDs
         )
         let movable = movableIDs(rows)
+        let checkedStart = rows.firstIndex(where: \.isCheckedHeader).map { $0 + 1 } ?? rows.count
         // 1つの ForEach に並べる。上下のまとまりを別の ForEach に分けると、チェックで移るたびに
         // 入力欄が作り直されて、反応が遅れ、キーボードも閉じる
         return VStack(alignment: .leading, spacing: 0) {
@@ -466,6 +467,8 @@ struct NoteDetailView: View {
                                 next: nextRow(rows, after: position, in: shown),
                                 handle: movable.contains(shown[index].id) ? handle(shown[index], movable: movable) : nil)
                     }
+                    // 付ける・付けないを行ごとに分けると、チェックで移るときに入力欄が作り直されるので、全部の行に付ける
+                    .transition(.unroll(index: max(position - checkedStart, 0), count: max(rows.count - checkedStart, 1)))
                 case .addItem:
                     addItemRow.padding(.leading, handleInset)
                 case let .checkedHeader(count):
@@ -715,7 +718,7 @@ struct NoteDetailView: View {
     /// 「チェック済み 3件」：押すと折りたたむ・開く（Google Keepと同じ。issue #32）。
     private func checkedHeader(count: Int) -> some View {
         Button {
-            isCheckedExpanded.toggle()
+            withAnimation(switchAnimation) { isCheckedExpanded.toggle() }
             // 書いている行が畳まれて見えなくなるなら、キーボードも閉じる
             if !isCheckedExpanded, let id = focusedID, lines.outermost(containing: id)?.isCheckedToDo == true {
                 focusedID = nil
@@ -738,6 +741,8 @@ struct NoteDetailView: View {
         .overlay(alignment: .top) {
             Rectangle().fill(Palette.line).frame(height: 0.5).padding(.top, 4)
         }
+        // 無いと、件数が変わった文字だけが先に移り先へ出て、すべっている矢印と離れる
+        .geometryGroup()
         .accessibilityLabel("チェック済み \(count)件")
         .accessibilityValue(isCheckedExpanded ? "開いている" : "閉じている")
     }
@@ -963,6 +968,8 @@ struct NoteDetailView: View {
         }
     }
 
+    private var switchAnimation: Animation? { SwitchMotion.animation(reduceMotion: reduceMotion) }
+
     private func save(_ draft: EditableBlock, to id: String) {
         lines.updateLine(id) { $0.draft = draft }
         chain.enqueue { [model, pageID = pageID] in await model.editBlock(pageID: pageID, blockID: id, to: draft) }
@@ -1101,7 +1108,7 @@ struct NoteDetailView: View {
             guide = EditGuide(EditGuide.kindOfParent)
             return
         }
-        save(draft.converted(to: kind), to: id)
+        withAnimation(switchAnimation) { save(draft.converted(to: kind), to: id) }
     }
 
     private func toggle(_ blockID: String, _ checked: Bool) {
@@ -1110,16 +1117,19 @@ struct NoteDetailView: View {
             focusedID = blankID
             return
         }
-        if lines.line(blockID)?.draft != nil {
-            lines.updateLine(blockID) { $0.draft?.checked = checked }
-        } else {
-            justToggled[blockID] = checked
-            lines.updateLine(blockID) { $0.storedChecked = checked }
-        }
-        // 新しいノートはキーボードが出たまま使うので、ここでも決め直す
-        if model.settings.groupCheckedToDos, CheckedGrouping.applies(lines.map(\.groupingItem)) {
-            groupsChecked = true
-            isChecklist = true
+        // チェックが付くのと同時に、「チェック済み」へ移る
+        withAnimation(switchAnimation) {
+            if lines.line(blockID)?.draft != nil {
+                lines.updateLine(blockID) { $0.draft?.checked = checked }
+            } else {
+                justToggled[blockID] = checked
+                lines.updateLine(blockID) { $0.storedChecked = checked }
+            }
+            // 新しいノートはキーボードが出たまま使うので、ここでも決め直す
+            if model.settings.groupCheckedToDos, CheckedGrouping.applies(lines.map(\.groupingItem)) {
+                groupsChecked = true
+                isChecklist = true
+            }
         }
         if groupsChecked, checked, !isCheckedExpanded, let focusedID,
            lines.outermost(containing: focusedID)?.id == blockID { self.focusedID = nil }
@@ -1332,6 +1342,7 @@ struct EditableLineRow: View {
             // チェックは左の四角で。文字のタップは書き換え（docs/editing.md 2.2）
             Button(action: onToggle) {
                 Image(systemName: block.checked ? "checkmark.square.fill" : "square")
+                    .contentTransition(.opacity)
                     .font(.system(size: 22))
                     .foregroundStyle(block.checked ? Palette.faint : Palette.sub)
                     .padding(.leading, tapOutset)
@@ -1466,6 +1477,11 @@ enum CheckedGrouping {
         case addItem
         /// 「チェック済み n件」
         case checkedHeader(count: Int)
+
+        var isCheckedHeader: Bool {
+            if case .checkedHeader = self { return true }
+            return false
+        }
 
         var id: String {
             switch self {

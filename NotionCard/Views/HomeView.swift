@@ -22,6 +22,9 @@ struct HomeView: View {
     @State private var isShowingReorder = false
     /// 一覧の幅。列の数を決めるのに使う
     @State private var listWidth: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// 絞り込みで残ったカードを、別の列へ移るときもすべらせる
+    @Namespace private var cards
 
     var body: some View {
         NavigationStack {
@@ -115,7 +118,9 @@ struct HomeView: View {
                 }
                 if tagPropertyID != nil {
                     TagChipsBar(tags: tags, selected: selectedTag) { tag in
-                        try? model.setSelectedTag(tag, for: database.dataSourceID)
+                        withAnimation(SwitchMotion.animation(reduceMotion: reduceMotion)) {
+                            try? model.setSelectedTag(tag, for: database.dataSourceID)
+                        }
                     } onShowAll: {
                         isShowingTagList = true
                     }
@@ -137,6 +142,8 @@ struct HomeView: View {
                         .listFont(12)
                         .foregroundStyle(Palette.sub)
                         .padding(.vertical, 12)
+                        // 無いと、件数が変わった文字だけが先に移り先へ出て、前の件数と離れて二重に見える
+                        .geometryGroup()
                 }
             }
             .padding(.bottom, 88)
@@ -237,6 +244,7 @@ struct HomeView: View {
                         isMerged: model.mergedPageIDs.contains(note.id))
                 }
                 .buttonStyle(.plain)
+                .matchedGeometryEffect(id: note.id, in: cards, properties: .position)
                 .contextMenu {
                     if model.currentDatabase?.noteSort == .manual {
                         Button {
