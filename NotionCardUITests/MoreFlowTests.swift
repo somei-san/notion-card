@@ -365,6 +365,32 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(card("週末の買い物").exists)
     }
 
+    /// 設定の「最初に開くタグ」で決めても、そのタグの一覧から始まる。「決めない」でやめる
+    func testFirstTagInSettings() {
+        launch()
+        wait(card("週末の買い物"))
+        tap(app.buttons["設定"])
+        tap(button(containing: "最初に開くタグ"))
+        // 後ろの一覧のチップではなく、開いたメニューの項目を押す
+        tap(app.collectionViews.buttons["#仕事"].firstMatch)
+        tap(app.buttons["閉じる"])
+        let first = app.buttons["#仕事"].firstMatch
+        waitUntilStill(first)
+        XCTAssertLessThan(first.frame.minX, app.buttons["すべて"].frame.minX)
+
+        launch()
+        wait(card("定例の準備"))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(card("週末の買い物").exists)
+
+        tap(app.buttons["設定"])
+        tap(button(containing: "最初に開くタグ"))
+        tap(app.collectionViews.buttons["決めない"].firstMatch)
+        tap(app.buttons["閉じる"])
+        waitUntilStill(app.buttons["すべて"])
+        XCTAssertLessThan(app.buttons["すべて"].frame.minX, first.frame.minX)
+    }
+
     /// `@` で今日の日付を入れる
     func testDateMention() {
         launch()
