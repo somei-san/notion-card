@@ -285,6 +285,7 @@ struct LineTextView: UIViewRepresentable {
 
         /// 入力欄の文字を入れ直す。カーソルは同じ位置に置く。
         func show(_ text: String, in view: LineUITextView) {
+            trace("show[\(text)] was \(view.text ?? "") sel=\(view.selectedRange)", stack: true)
             let selection = view.selectedRange
             let block = block(for: text)
             view.attributedText = DateAttachment.attributed(
@@ -591,6 +592,7 @@ struct LineTextView: UIViewRepresentable {
         private func syncFocus(_ view: LineUITextView) {
             // まだ画面に載っていなければ、載ったときにやり直す
             guard view.window != nil else { return }
+            trace("sync req=\(String(describing: parent.cursorRequest)) focused=\(String(describing: parent.focusedID)) me=\(parent.id) sel=\(view.selectedRange)")
             if let request = parent.cursorRequest, request.id == parent.id {
                 // 先にカーソルを動かす。書き始めてから動かすと、前に書いていた所にキーボードが空白を足すことがある
                 let offset = min(view.utf16Offset(request.offset), (view.text as NSString).length)
@@ -619,12 +621,14 @@ struct LineTextView: UIViewRepresentable {
         }
 
         func textViewDidBeginEditing(_ textView: UITextView) {
+            trace("begin \(parent.id) \(ObjectIdentifier(textView))")
             if parent.focusedID != parent.id { parent.focusedID = parent.id }
             // 入力がいったん途切れて戻ったとき、選んだ文字は残っていても、選び直しの知らせは来ない
             updateSelectedStyle(textView)
         }
 
         func textViewDidEndEditing(_ textView: UITextView) {
+            trace("end \(parent.id) \(ObjectIdentifier(textView))")
             // 変換中のままキーボードを閉じた・ほかの行へ移ったときも、見えている文字を残す
             if hasUnwrittenText { writeText(textView) }
             if let view = textView as? LineUITextView { finishCalendar(in: view) }
@@ -641,6 +645,7 @@ struct LineTextView: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            trace("should \(range) [\(text)] in [\(textView.text ?? "")] \(ObjectIdentifier(textView)) marked=\(textView.markedTextRange != nil)", stack: true)
             // 日本語の変換中の確定の改行は、文字の入力として扱わない
             guard textView.markedTextRange == nil else { return true }
             let prefix = (textView.text as NSString).substring(to: range.location)
@@ -657,6 +662,7 @@ struct LineTextView: UIViewRepresentable {
         }
 
         func textViewDidChange(_ textView: UITextView) {
+            trace("didChange[\(textView.text ?? "")] sel=\(textView.selectedRange) marked=\(textView.markedTextRange != nil)")
             // 変換中の文字は `text` に入らないので、薄い見本の文字は見えている文字で出し分ける
             (textView as? LineUITextView)?.updatePlaceholder()
             // 変換中の文字は確定してから書き込む
@@ -696,6 +702,7 @@ struct LineTextView: UIViewRepresentable {
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {
+            trace("selection=\(textView.selectedRange) [\(textView.text ?? "")] marked=\(textView.markedTextRange != nil)", stack: true)
             guard textView.markedTextRange == nil else { return }
             // 変換を始める・確定する途中にも、変換中の印が無いまま呼ばれる。そこで見た目を触ると、打った文字が消えることがある
             if !hasUnwrittenText, (textView as? LineUITextView)?.textWithDates == parent.text { updateTypingAttributes(textView) }
@@ -1309,4 +1316,13 @@ struct KeyboardToolbar: View {
         if kind == .heading2 { return [.heading1, .heading2, .heading3].contains(current) }
         return current == kind
     }
+}
+
+/// 調査用
+func trace(_ message: String, stack: Bool = false) {
+    var text = String(format: "%.3f ", Date().timeIntervalSince1970) + message.replacingOccurrences(of: "\n", with: "⏎") + "\n"
+    if stack { text += Thread.callStackSymbols.dropFirst(2).prefix(22).map { "      " + $0 + "\n" }.joined() }
+    guard let file = fopen("/tmp/cursor-trace.log", "a") else { return }
+    fputs(text, file)
+    fclose(file)
 }
