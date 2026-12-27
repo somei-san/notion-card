@@ -1,0 +1,9 @@
+{
+  "scheme": "NotionCard",
+  "container": ["-project", "NotionCard.xcodeproj"],
+  "before_build": ["xcodegen", "generate"],
+  "device_type": "iPhone 17",
+  "arguments": ["-uiTesting", "-AppleLanguages", "(ja)", "-AppleLocale", "ja_JP"],
+  "environment": {"UITEST_DIRECTORY": "{data}", "TZ": "Asia/Tokyo"},
+  "offline_arguments": ["-uiTestingOffline"]
+}
