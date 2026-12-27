@@ -120,8 +120,30 @@ struct DatabaseSettingsView: View {
                 )) {
                     ForEach(TagSort.allCases) { Text($0.label).tag($0) }
                 }
+                let tags = firstTagOptions(database)
+                Picker("最初に開くタグ", selection: Binding(
+                    get: { database.firstTag?.find(in: tags)?.name },
+                    set: { name in try? model.setFirstTag(tags.first { $0.name == name }, for: dataSourceID) }
+                )) {
+                    Text("決めない").tag(String?.none)
+                    ForEach(tags, id: \.name) { Text("#\($0.name)").tag(Optional($0.name)) }
+                }
             }
         }
+    }
+
+    /// 「最初に開くタグ」に選べるタグ。今のDBは端末に保存したもの、ほかのDBはNotionから取り直したものを使う。
+    private func firstTagOptions(_ database: RegisteredDatabase) -> [SelectOption] {
+        guard case let .property(id, _) = database.tagProperty else { return [] }
+        var options = dataSource?.multiSelectProperties.first { $0.id == id }?.multiSelect?.options ?? []
+        if dataSourceID == model.currentDatabase?.dataSourceID {
+            options = NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: id, notes: model.notes)
+        }
+        // 圏外などで選択肢を読めないときも、決めてあるタグは出す
+        if let first = database.firstTag, first.find(in: options) == nil {
+            options.append(SelectOption(id: first.id, name: first.name, color: .default))
+        }
+        return options
     }
 
     /// 最終同期と件数（仕様4.8：取り込みの進み具合はここに出し、一覧には出さない）。
