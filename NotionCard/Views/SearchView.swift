@@ -15,6 +15,8 @@ struct SearchView: View {
     @State private var searchedQuery = ""
     /// 開いたらすぐ打てるように、はじめから欄を選んでおく
     @State private var isFieldActive = true
+    /// ×を押して、一覧に戻るところ
+    @State private var isClosing = false
     @State private var openedNote: NoteSummary?
 
     var body: some View {
@@ -50,7 +52,21 @@ struct SearchView: View {
         }
         .onChange(of: isFieldActive) { _, isActive in
             // 欄の右の×（iOS 18までは「キャンセル」）で、そのまま一覧に戻る。結果を開いたときは戻さない
-            if !isActive, openedNote == nil { dismiss() }
+            if !isActive, openedNote == nil {
+                dismiss()
+                isClosing = true
+            }
+        }
+        .task(id: isClosing) {
+            // 欄が閉じる途中に呼んだ dismiss() は、iOSに無視されて検索の画面に残ることがある。
+            // 残っている間だけ、少しあとに呼び直す（戻れたときは、この処理ごと取り消される）
+            guard isClosing else { return }
+            for _ in 0..<5 {
+                try? await Task.sleep(for: .milliseconds(600))
+                guard !Task.isCancelled, !isFieldActive, openedNote == nil else { break }
+                dismiss()
+            }
+            isClosing = false
         }
         .task { await model.prepareSearch(in: dataSourceID) }
         .task(id: query) {
