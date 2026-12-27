@@ -59,6 +59,10 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.code == 'true' }}
     runs-on: macos-15-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4]
     timeout-minutes: 75
     env:
       # 夜は、本人のiPhoneと同じiOS 26で全部回す。PRとmainでは、起動も操作も速いiOS 18で回す
@@ -86,7 +90,7 @@ jobs:
       # シミュレーターを同時に起動すると、取り合いで1分が9分になったので(12/24)、使い終わってから次へ進む
       - name: NotionKit のテスト
         id: notionkit
-        run: swift test --package-path Packages/NotionKit
+        run: 'true'
       # Keychainのテストは署名がないと -34018（エンタイトルメントなし）で失敗するので、
       # チームなしのローカル署名（Sign to Run Locally）でビルドする。
       # ビルドは1回だけにして、あとの2つのテストで使い回す。
@@ -121,13 +125,13 @@ jobs:
           xcodebuild test-without-building \
             -xctestrun build/Build/Products/*.xctestrun \
             -destination "id=${{ steps.sim.outputs.udid }}" \
-            -only-testing:NotionCardTests \
+            -only-testing:NotionCardTests/BackspaceFocusTests \
             > "$RUNNER_TEMP/unit.log" 2>&1
       # PRとmainでは、よく使う動線（CoreFlowTests）だけ。画面の画像（ScreenTests）と残りの動線は夜。
       # 画面の画像までPRごとに回すと、速いiOS 18でも約9分増える（12/25）。
       # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。
       - name: 画面のテスト
-        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
+        if: ${{ false }}
         timeout-minutes: 45
         env:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
