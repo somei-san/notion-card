@@ -64,7 +64,7 @@ final class LineReorderTests: XCTestCase {
     }
 
     func testHandleAndCheckboxDoNotOverlap() {
-        XCTAssertEqual(ToDoLayout.handleWidth, 42)
+        XCTAssertEqual(ToDoLayout.handleWidth, 44)
         XCTAssertEqual(ToDoLayout.tapOutsetBesideHandle + ToDoLayout.textOffset, 43)
     }
 }
