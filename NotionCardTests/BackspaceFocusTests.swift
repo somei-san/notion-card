@@ -69,6 +69,7 @@ final class BackspaceFocusTests: XCTestCase {
             let recorder = FocusRecorder(nil)
             let problems = try await joinBulletAbove()
             if problems.isEmpty { return }
+            print("error: TRACE lost=\(recorder.hasLostKeyboardService) \(problems)")
             if recorder.hasLostKeyboardService {
                 window.isHidden = true
                 try? FileManager.default.removeItem(at: directory)
