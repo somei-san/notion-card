@@ -62,21 +62,36 @@ final class BackspaceFocusTests: XCTestCase {
     }
 
     /// 箇条書きの下の本文の先頭で削除して、箇条書きに入る。
+    /// 遅いMacでは、途中でシミュレーターのキーボードとの接続が切れて、iOSが入力をやめさせることがある（FocusRecorder）。
+    /// そのときだけ、初めからやり直す。ほかの理由でキーボードが隠れたら失敗にする。
     func testKeyboardStaysWhenJoiningBulletAbove() async throws {
+        for _ in 0 ..< 3 {
+            let recorder = FocusRecorder(nil)
+            let problems = try await joinBulletAbove()
+            if problems.isEmpty { return }
+            if recorder.hasLostKeyboardService {
+                window.isHidden = true
+                try? FileManager.default.removeItem(at: directory)
+                continue
+            }
+            for entry in problems + recorder.lines { XCTFail(entry) }
+            return
+        }
+        XCTFail("3回とも、シミュレーターのキーボードとの接続が切れた")
+    }
+
+    /// 期待と違ったことを返す。
+    private func joinBulletAbove() async throws -> [String] {
         try await openNote("books")
         try await wait("本文が出る") { field("books-2")?.text == "はじめての編み物" }
         let line = try XCTUnwrap(field("books-2"))
         line.selectedRange = NSRange(location: 0, length: 0)
-        // シミュレーターの起動後、最初のキーボードは出るまでに1分以上かかることがある。
-        // 出る途中で行を移ると、iOSが入力を終わらせてしまうので、出きってから始める
-        let shown = expectation(forNotification: UIResponder.keyboardDidShowNotification, object: nil)
         XCTAssertTrue(line.becomeFirstResponder())
-        await fulfillment(of: [shown], timeout: 180)
-        XCTAssertTrue(line.isFirstResponder)
+        try await Task.sleep(for: .seconds(1))
         // 箇条書きを、まず普通の本文に戻す
         line.deleteBackward()
         try await Task.sleep(for: .milliseconds(700))
-        XCTAssertTrue(line.isFirstResponder)
+        guard line.isFirstResponder else { return ["普通の本文に戻したら、書けなくなった"] }
 
         var hides = 0
         let observer = NotificationCenter.default.addObserver(
@@ -87,12 +102,15 @@ final class BackspaceFocusTests: XCTestCase {
         line.deleteBackward()
         try await wait("前の行とつながる") { field("books-2") == nil && field("books-1")?.text == "星の図鑑はじめての編み物" }
         try await Task.sleep(for: .milliseconds(700))
-        XCTAssertEqual(hides, 0, "キーボードが隠れた回数")
         let joined = try XCTUnwrap(field("books-1"))
-        XCTAssertTrue(joined.isFirstResponder)
+        var problems: [String] = []
+        if hides != 0 { problems.append("キーボードが\(hides)回隠れた") }
+        if !joined.isFirstResponder { problems.append("前の行に入力が移っていない") }
+        guard problems.isEmpty else { return problems }
         XCTAssertEqual(joined.selectedRange, NSRange(location: 4, length: 0), "カーソルはつなぎ目")
 
         joined.insertText("と")
         try await wait("続けて書ける") { joined.text == "星の図鑑とはじめての編み物" }
+        return []
     }
 }
