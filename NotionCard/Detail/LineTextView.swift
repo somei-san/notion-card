@@ -96,9 +96,13 @@ struct LineTextView: UIViewRepresentable {
         context.coordinator.isDark = context.environment.colorScheme == .dark
         context.coordinator.openURL = context.environment.openURL
         let attributes = textAttributes
+        let isOutdated = context.coordinator.writtenTexts.isOutdated(text)
         // 変換中に入れ直すと、変換中の文字が消える（書いている間も送信が終わるたびに画面が更新される）
         if view.markedTextRange != nil {
             // 確定したら textViewDidChange で書き込まれる
+        } else if isOutdated {
+            // 続けて打った文字を、遅れて来た前の更新で消さない。新しい更新がすぐあとに来る
+            context.coordinator.scheduleCatchUp(view)
         } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey {
             // 同じ文字のまま見た目だけが変わるとき（チェック、行の種類）は、行の動きに合わせて溶けるように変える
             if context.transaction.animation != nil, view.textWithDates == text { SwitchMotion.fade(view) }
@@ -196,6 +200,8 @@ struct LineTextView: UIViewRepresentable {
         var parent: LineTextView
         var lastAttributes: AttributesKey?
         var lastQuery: HashtagQuery?
+        /// 書き込んだ文字のうち、画面の更新でまだ返ってきていないもの
+        var writtenTexts = WrittenTexts()
         /// 変換中の文字があって、まだ `text` に書き込んでいない
         private var hasUnwrittenText = false
         /// 行の種類を変えて `text` からは消えたのに、入力欄にはまだ見えている記法（「・」など）。
@@ -309,6 +315,16 @@ struct LineTextView: UIViewRepresentable {
             staleShortcut = ""
             show(text, in: view)
             if removed > 0 { view.selectedRange = NSRange(location: location, length: 0) }
+        }
+
+        /// 遅れて来た更新を飛ばしたあと、今の本文と入力欄が違ったままなら合わせる
+        /// （打つ前と同じ文字に、入力欄の外から戻されたとき）。
+        func scheduleCatchUp(_ view: LineUITextView) {
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, view.markedTextRange == nil, !hasUnwrittenText,
+                      view.textWithDates != parent.text else { return }
+                showWritten(parent.text, in: view)
+            }
         }
 
         // MARK: 文字の装飾（issue #18）
@@ -685,6 +701,7 @@ struct LineTextView: UIViewRepresentable {
             }
             if parent.text != newText {
                 parent.text = newText
+                writtenTexts.wrote(parent.text)
                 if let shortcut = LineEditing.shortcuts.first(where: { $0.prefix + parent.text == newText }) {
                     staleShortcut = shortcut.prefix
                 }

@@ -226,6 +226,55 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(progress.exists)
     }
 
+    /// 「＋」で出した空の項目は、改行でも「Aa」でも普通の行に戻せる。普通の行には並べ替えのつまみを出さない
+    func testLeaveChecklistFromBlankItem() {
+        launch()
+        openNote("週末の買い物")
+        tap(app.buttons["項目を追加"])
+        waitForKeyboard()
+        type("\n")
+        type("出発は金曜")
+        waitForNotion("改行で普通の行にした項目") {
+            notionLines(of: "shopping").contains { $0.type == "paragraph" && $0.text == "出発は金曜" }
+        }
+        wait(handle("食パン"))
+        XCTAssertFalse(handle("出発は金曜").exists)
+    }
+
+    /// 書いた項目のあとで2回改行して普通の行に戻し、続けて打っても、文字の順が入れ替わらない
+    func testTypeRightAfterLeavingChecklist() {
+        launch()
+        openNote("週末の買い物")
+        tap(app.buttons["項目を追加"])
+        waitForKeyboard()
+        type("豆腐")
+        type("\n")
+        type("\n")
+        type("出発は金曜")
+        waitForNotion("2回の改行で普通の行にした項目") {
+            notionLines(of: "shopping").contains { $0.type == "paragraph" && $0.text == "出発は金曜" }
+        }
+    }
+
+    /// 並べ替えのつまみ。
+    private func handle(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any)["\(text)を並び替える"]
+    }
+
+    /// 「＋」で出した空の項目の種類を「Aa」で変える
+    func testChangeKindOfBlankItem() {
+        launch()
+        openNote("週末の買い物")
+        tap(app.buttons["項目を追加"])
+        waitForKeyboard()
+        tap(app.buttons["行の種類"])
+        tap(button(containing: "見出し"))
+        type("来週の分")
+        waitForNotion("見出しにした項目") {
+            notionLines(of: "shopping").contains { $0.type == "heading_2" && $0.text == "来週の分" }
+        }
+    }
+
     /// `#` でタグを付ける → タグの画面で外す
     func testTags() {
         launch()
@@ -314,6 +363,32 @@ final class MoreFlowTests: UITestCase {
         wait(card("定例の準備"))
         XCTAssertTrue(first.isSelected)
         XCTAssertFalse(card("週末の買い物").exists)
+    }
+
+    /// 設定の「最初に開くタグ」で決めても、そのタグの一覧から始まる。「決めない」でやめる
+    func testFirstTagInSettings() {
+        launch()
+        wait(card("週末の買い物"))
+        tap(app.buttons["設定"])
+        tap(button(containing: "最初に開くタグ"))
+        // 後ろの一覧のチップではなく、開いたメニューの項目を押す
+        tap(app.collectionViews.buttons["#仕事"].firstMatch)
+        tap(app.buttons["閉じる"])
+        let first = app.buttons["#仕事"].firstMatch
+        waitUntilStill(first)
+        XCTAssertLessThan(first.frame.minX, app.buttons["すべて"].frame.minX)
+
+        launch()
+        wait(card("定例の準備"))
+        XCTAssertTrue(first.isSelected)
+        XCTAssertFalse(card("週末の買い物").exists)
+
+        tap(app.buttons["設定"])
+        tap(button(containing: "最初に開くタグ"))
+        tap(app.collectionViews.buttons["決めない"].firstMatch)
+        tap(app.buttons["閉じる"])
+        waitUntilStill(app.buttons["すべて"])
+        XCTAssertLessThan(app.buttons["すべて"].frame.minX, first.frame.minX)
     }
 
     /// `@` で今日の日付を入れる
