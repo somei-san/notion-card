@@ -976,8 +976,7 @@ struct NoteDetailView: View {
             // 空のままの項目は消して、上の項目の末尾へ
             let position = addPosition
             if position > 0, let previous = lines[position - 1].draft {
-                cursorRequest = .init(id: lines[position - 1].id, offset: previous.text.count)
-                focusedID = lines[position - 1].id
+                moveCursor(to: lines[position - 1].id, offset: previous.text.count)
             } else {
                 focusedID = nil
             }
@@ -1009,21 +1008,26 @@ struct NoteDetailView: View {
             save(block, to: id)
         case let .merge(merged, cursor):
             guard let previous else { return }
+            moveCursor(to: previous.id, offset: cursor)
             save(merged, to: previous.id)
             removeLine(id)
-            cursorRequest = .init(id: previous.id, offset: cursor)
-            focusedID = previous.id
         case .delete:
-            removeLine(id)
-            if let previous, previous.draft != nil {
-                cursorRequest = .init(id: previous.id, offset: previous.draft?.text.count ?? 0)
-                focusedID = previous.id
+            if let previous, let draft = previous.draft {
+                moveCursor(to: previous.id, offset: draft.text.count)
             } else {
                 focusedID = nil
             }
+            removeLine(id)
         case .none:
             break
         }
+    }
+
+    /// 今の行を消して、前の行へ移るとき。行を消す前に呼ぶ（消えてから移ると、キーボードが一度隠れる）。
+    private func moveCursor(to id: String, offset: Int) {
+        LineUITextView.moveFocus(to: id, offset: offset)
+        cursorRequest = .init(id: id, offset: offset)
+        focusedID = id
     }
 
     private func removeLine(_ id: String) {
