@@ -34,7 +34,7 @@ struct TagPickerView: View {
                     search = ""
                 } label: {
                     Label("「#\(name)」を作る", systemImage: "plus")
-                        .font(.system(size: 16))
+                        .listFont(16)
                 }
                 .foregroundStyle(Color.accentColor)
             }
@@ -48,7 +48,7 @@ struct TagPickerView: View {
                             .fill(TagColors.of(option.color).dot)
                             .frame(width: 10, height: 10)
                         Text("#\(option.name)")
-                            .font(.system(size: 16))
+                            .listFont(16)
                             .foregroundStyle(Palette.text)
                         Spacer()
                         Image(systemName: on ? "checkmark.square.fill" : "square")
@@ -65,7 +65,7 @@ struct TagPickerView: View {
             }
             if rows.isEmpty, TagInput.newTagName(search: search, options: allOptions) == nil {
                 Text("タグはまだありません。上の欄に名前を打つと作れます。")
-                    .font(.system(size: 14))
+                    .listFont(14)
                     .foregroundStyle(Palette.sub)
             }
         }
