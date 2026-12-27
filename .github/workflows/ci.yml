@@ -119,6 +119,9 @@ jobs:
         run: |
           udid=$(scripts/ui-test-simulator.sh)
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
+      - name: 起動しきるのを待つ
+        run: |
+          date; xcrun simctl bootstatus "${{ steps.sim.outputs.udid }}" | tail -3; date
       - name: アプリのテスト
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
         run: |
