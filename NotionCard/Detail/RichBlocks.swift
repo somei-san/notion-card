@@ -54,7 +54,7 @@ struct ToggleBlockView<Label: View>: View {
             } label: {
                 HStack(alignment: .firstTextBaseline, spacing: ListLayout.textOffset - ListLayout.bulletCenter * 2) {
                     Image(systemName: "arrowtriangle.right.fill")
-                        .font(.system(size: 10))
+                        .font(.system(size: 14))
                         .foregroundStyle(Palette.text)
                         .rotationEffect(.degrees(isOpen ? 90 : 0))
                         .frame(width: ListLayout.bulletCenter * 2)
