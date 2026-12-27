@@ -58,6 +58,15 @@ final class ScreenTests: UITestCase {
         assertScreen("app-settings")
     }
 
+    /// 初めてチェックしたときの説明
+    func testCheckExplanation() {
+        launch()
+        openNote("週末の買い物")
+        tap(app.buttons["牛乳"])
+        wait(button(containing: "このアプリの表示だけ"))
+        assertScreen("check-explanation")
+    }
+
     /// 初回の接続からデータベースの追加まで
     func testSetup() {
         launch(.fresh)

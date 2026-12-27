@@ -64,7 +64,7 @@ struct AppSettingsView: View {
                     set: { try? model.setGroupCheckedToDos($0) }
                 ))
                 if model.settings.groupCheckedToDos {
-                    Toggle("Notionの本文でも下へ移す", isOn: Binding(
+                    Toggle("並び順をNotionのページにも反映", isOn: Binding(
                         get: { model.settings.sinksCheckedInNotion },
                         set: { enabled in
                             if enabled { isConfirmingSink = true } else { try? model.setSinksCheckedInNotion(false) }
@@ -72,7 +72,7 @@ struct AppSettingsView: View {
                     ))
                 }
             } footer: {
-                Text("ToDoだけのページ（買い物リストなど）で、チェックした項目を下にまとめて折りたためるようにします。「Notionの本文でも下へ移す」がオフなら、Notionの並びは変えません。")
+                Text("ToDoだけのページ（買い物リストなど）で、チェックした項目を下にまとめて折りたためるようにします。「並び順をNotionのページにも反映」がオフなら、Notionの並びは変えません。")
             }
 
             Section {
@@ -85,11 +85,11 @@ struct AppSettingsView: View {
         }
         .navigationTitle("アプリの設定")
         .navigationBarTitleDisplayMode(.inline)
-        .alert(SinkQuestion.title, isPresented: $isConfirmingSink) {
+        .alert(SinkQuestion.settingTitle, isPresented: $isConfirmingSink) {
             Button("オンにする") { try? model.setSinksCheckedInNotion(true) }
             Button("キャンセル", role: .cancel) {}
         } message: {
-            Text(SinkQuestion.explanation)
+            Text(SinkQuestion.settingMessage)
         }
         .confirmationDialog(
             "Notionとの接続を解除しますか？",
