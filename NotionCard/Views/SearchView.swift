@@ -54,16 +54,12 @@ struct SearchView: View {
             // 欄の右の×（iOS 18までは「キャンセル」）で、そのまま一覧に戻る。結果を開いたときは戻さない
             note("active=\(isActive) opened=\(openedNote != nil)")
             guard !isActive, openedNote == nil else { return }
+            let isDelay = ProcessInfo.processInfo.environment["CLOSE_MODE"] == "delay"
+            // 元のまま（同じ更新の中で戻る）と、1回あとに回すのを比べる
+            if !isDelay { dismiss() }
             Task { @MainActor in
-                if ProcessInfo.processInfo.environment["CLOSE_MODE"] == "delay" {
-                    try? await Task.sleep(for: .milliseconds(500))
-                    dismiss()
-                    try? await Task.sleep(for: .milliseconds(1500))
-                    note("delay onScreen=\(onScreen) shown=\(shown)")
-                    return
-                }
-                dismiss()
-                note("dismiss1 shown=\(shown)")
+                if isDelay { dismiss() }
+                note("dismiss1 delay=\(isDelay) shown=\(shown)")
                 try? await Task.sleep(for: .milliseconds(1500))
                 note("after1 onScreen=\(onScreen) shown=\(shown)")
                 guard onScreen else { return }

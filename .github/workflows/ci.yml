@@ -139,10 +139,12 @@ jobs:
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -test-iterations 25 \
+              -test-iterations 35 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
-          run_tests && exit 0
+          code=0; run_tests || code=$?
+          sed -n '/CLOSE_LOG/,/CLOSE_END/p' "$RUNNER_TEMP/ui.log"
+          [ $code = 0 ] && exit 0
           # シミュレーターの用意が間に合わず、テストが1つも始まらなかったときだけ、もう1回始める。テストが落ちたときはやり直さない
           grep -q 'failed to initialize for UI testing' "$RUNNER_TEMP/ui.log" || exit 1
           ! grep -q "^Test Case .* started" "$RUNNER_TEMP/ui.log" || exit 1
