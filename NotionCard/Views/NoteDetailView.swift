@@ -492,11 +492,12 @@ struct NoteDetailView: View {
     }
 
     /// 動かせる行（見えている順）：チェックリスト専用の表示のToDo。チェック済みをまとめているときは、まだの項目だけ。
+    /// 書いている途中は普通の行も混ざるが、それには出さない。
     private func movableIDs(_ rows: [CheckedGrouping.Row]) -> [String] {
         guard showsAddItem else { return [] }
         return rows.compactMap { row in
             guard case let .line(_, id) = row, let line = lines.first(where: { $0.id == id }),
-                  !(groupsChecked && line.isCheckedToDo)
+                  line.isToDo, !(groupsChecked && line.isCheckedToDo)
             else { return nil }
             return id
         }
@@ -725,7 +726,7 @@ struct NoteDetailView: View {
                     .font(.system(size: 13, weight: .semibold))
                     .rotationEffect(.degrees(isCheckedExpanded ? 0 : -90))
                 Text("チェック済み \(count)件")
-                    .font(.system(size: 14))
+                    .listFont(14)
                 Spacer()
             }
             .foregroundStyle(Palette.sub)
@@ -760,7 +761,7 @@ struct NoteDetailView: View {
         if showsAsChecklist, count.total > 0 {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(count.done) / \(count.total) 完了")
-                    .font(.system(size: 13, weight: .medium))
+                    .listFont(13, weight: .medium)
                     .foregroundStyle(Palette.sub)
                     .monospacedDigit()
                 ProgressView(value: Double(count.done), total: Double(count.total))
@@ -787,7 +788,7 @@ struct NoteDetailView: View {
     // MARK: - キーボードの上の道具の行
 
     private var toolbar: KeyboardToolbar {
-        let kind = focusedID.flatMap { lines.line($0) }?.draft?.kind
+        let kind = isWritingBlank ? .toDo : focusedID.flatMap { lines.line($0) }?.draft?.kind
         return KeyboardToolbar(
             current: kind,
             onPick: { changeKind(to: $0) },
@@ -865,7 +866,7 @@ struct NoteDetailView: View {
             Group {
                 if tags.isEmpty {
                     Text("# タグ")
-                        .font(.system(size: 13))
+                        .listFont(13)
                         .foregroundStyle(Palette.faint)
                 } else {
                     FlowLayout(spacing: 6) {
@@ -908,13 +909,20 @@ struct NoteDetailView: View {
         save(LineEditing.typing(text, in: draft, canChangeKind: line.canChangeKind), to: id)
     }
 
-    /// 空の項目に文字を書いたら、本文の行にする。IDはそのまま使う（入力欄が作り直されず、続けて打てる）。
+    /// 「＋」で出した、まだ本文に入れていない空の項目を書いているか。
+    private var isWritingBlank: Bool { isAddingItem && focusedID == blankID }
+
+    /// 空の項目に文字を書いたら、本文の行にする。
     private func writeBlank(_ text: String) {
         guard !text.isEmpty else { return }
+        insertBlank(as: EditableBlock(kind: .toDo, text: text))
+    }
+
+    /// 空の項目を、本文の行にする。IDはそのまま使う（入力欄が作り直されず、続けて打てる）。
+    private func insertBlank(as block: EditableBlock) {
         let position = addPosition
         let id = blankID
         let afterID = position > 0 ? lines[position - 1].id : nil
-        let block = EditableBlock(kind: .toDo, text: text)
         lines.insert(EditLine(id: id, draft: block), at: position)
         blankID = NoteStore.newLocalID()
         isAddingItem = false
@@ -961,6 +969,11 @@ struct NoteDetailView: View {
     }
 
     private func returnPressed(_ id: String, cursor: Int) {
+        if id == blankID {
+            // 空の項目で改行したら、ほかの空のToDoと同じく普通の行に戻す
+            insertBlank(as: EditableBlock(kind: .paragraph, text: ""))
+            return
+        }
         guard let line = lines.line(id), let draft = line.draft else { return }
         switch LineEditing.onReturn(draft, cursor: cursor) {
         case let .convert(block):
@@ -1079,6 +1092,10 @@ struct NoteDetailView: View {
     private func changeKind(to kind: EditableBlock.Kind) {
         // 変換中の文字は、ここで確定して本文に入れる
         LineUITextView.commitMarkedTextInFocus()
+        if isWritingBlank {
+            if kind != .toDo { insertBlank(as: EditableBlock(kind: kind, text: "")) }
+            return
+        }
         guard let id = focusedID, let line = lines.line(id), let draft = line.draft, draft.kind != kind else { return }
         guard line.canChangeKind else {
             guide = EditGuide(EditGuide.kindOfParent)
@@ -1165,6 +1182,12 @@ struct EditLine: Identifiable, Equatable {
 
     /// 書けないToDo（人へのメンションなどを含む）のチェック。ToDoでなければ nil
     var storedChecked: Bool?
+
+    /// ToDo（書けない行も含む）
+    var isToDo: Bool {
+        if case .toDo = groupingItem { return true }
+        return false
+    }
 
     /// チェック済みのToDo（書けない行も含む）
     var isCheckedToDo: Bool {

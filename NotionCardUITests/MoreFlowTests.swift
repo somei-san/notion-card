@@ -226,6 +226,40 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(progress.exists)
     }
 
+    /// 「＋」で出した空の項目は、改行でも「Aa」でも普通の行に戻せる。普通の行には並べ替えのつまみを出さない
+    func testLeaveChecklistFromBlankItem() {
+        launch()
+        openNote("週末の買い物")
+        tap(app.buttons["項目を追加"])
+        waitForKeyboard()
+        type("\n")
+        type("出発は金曜")
+        waitForNotion("改行で普通の行にした項目") {
+            notionLines(of: "shopping").contains { $0.type == "paragraph" && $0.text == "出発は金曜" }
+        }
+        wait(handle("食パン"))
+        XCTAssertFalse(handle("出発は金曜").exists)
+    }
+
+    /// 並べ替えのつまみ。
+    private func handle(_ text: String) -> XCUIElement {
+        app.descendants(matching: .any)["\(text)を並び替える"]
+    }
+
+    /// 「＋」で出した空の項目の種類を「Aa」で変える
+    func testChangeKindOfBlankItem() {
+        launch()
+        openNote("週末の買い物")
+        tap(app.buttons["項目を追加"])
+        waitForKeyboard()
+        tap(app.buttons["行の種類"])
+        tap(button(containing: "見出し"))
+        type("来週の分")
+        waitForNotion("見出しにした項目") {
+            notionLines(of: "shopping").contains { $0.type == "heading_2" && $0.text == "来週の分" }
+        }
+    }
+
     /// `#` でタグを付ける → タグの画面で外す
     func testTags() {
         launch()

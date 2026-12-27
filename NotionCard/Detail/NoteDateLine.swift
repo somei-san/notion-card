@@ -61,7 +61,7 @@ struct NoteDateLineView: View {
                     Color.clear.frame(width: 18, height: 1)
                         .overlay {
                             Image(systemName: "icloud.slash")
-                                .font(.system(size: 13))
+                                .listFont(13)
                                 .popover(isPresented: $isShowingSync) { syncDetail }
                         }
                 }
@@ -81,7 +81,7 @@ struct NoteDateLineView: View {
 
     private var date: some View {
         Text(line.editedText())
-            .font(.system(size: 12))
+            .listFont(12)
             .foregroundStyle(Palette.quiet)
     }
 
@@ -89,7 +89,7 @@ struct NoteDateLineView: View {
         VStack(spacing: 4) {
             ForEach(line.syncTexts(), id: \.self) { Text($0) }
         }
-        .font(.system(size: 15))
+        .listFont(15)
         .foregroundStyle(Palette.text)
         .fixedSize()
         .padding(.horizontal, 18)
