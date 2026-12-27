@@ -241,6 +241,21 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(handle("出発は金曜").exists)
     }
 
+    /// 書いた項目のあとで2回改行して普通の行に戻し、続けて打っても、文字の順が入れ替わらない
+    func testTypeRightAfterLeavingChecklist() {
+        launch()
+        openNote("週末の買い物")
+        tap(app.buttons["項目を追加"])
+        waitForKeyboard()
+        type("豆腐")
+        type("\n")
+        type("\n")
+        type("出発は金曜")
+        waitForNotion("2回の改行で普通の行にした項目") {
+            notionLines(of: "shopping").contains { $0.type == "paragraph" && $0.text == "出発は金曜" }
+        }
+    }
+
     /// 並べ替えのつまみ。
     private func handle(_ text: String) -> XCUIElement {
         app.descendants(matching: .any)["\(text)を並び替える"]
