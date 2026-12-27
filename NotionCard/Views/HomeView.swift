@@ -142,6 +142,8 @@ struct HomeView: View {
                         .listFont(12)
                         .foregroundStyle(Palette.sub)
                         .padding(.vertical, 12)
+                        // 無いと、件数が変わった文字だけが先に移り先へ出て、前の件数と離れて二重に見える
+                        .geometryGroup()
                 }
             }
             .padding(.bottom, 88)

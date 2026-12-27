@@ -740,6 +740,8 @@ struct NoteDetailView: View {
         .overlay(alignment: .top) {
             Rectangle().fill(Palette.line).frame(height: 0.5).padding(.top, 4)
         }
+        // 無いと、件数が変わった文字だけが先に移り先へ出て、すべっている矢印と離れる
+        .geometryGroup()
         .accessibilityLabel("チェック済み \(count)件")
         .accessibilityValue(isCheckedExpanded ? "開いている" : "閉じている")
     }
