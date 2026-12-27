@@ -100,6 +100,8 @@ struct LineTextView: UIViewRepresentable {
         if view.markedTextRange != nil {
             // 確定したら textViewDidChange で書き込まれる
         } else if view.textWithDates != text || context.coordinator.lastAttributes != context.coordinator.attributesKey {
+            // 同じ文字のまま見た目だけが変わるとき（チェック、行の種類）は、行の動きに合わせて溶けるように変える
+            if context.transaction.animation != nil, view.textWithDates == text { SwitchMotion.fade(view) }
             context.coordinator.showWritten(text, in: view)
         } else if context.coordinator.shownRuns != context.coordinator.block(for: text).runs {
             context.coordinator.restyle(view)
@@ -355,6 +357,7 @@ struct LineTextView: UIViewRepresentable {
             let changed = block.restyled(in: range, change)
             if changed != block { parent.onStyle?(changed) }
             // 文字は入れ直さないので、選んだ範囲はそのまま残る（続けてほかの書式も付けられる）
+            SwitchMotion.fade(view)
             restyle(view)
             updateSelectedStyle(view)
         }

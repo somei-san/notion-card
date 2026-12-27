@@ -362,6 +362,7 @@ struct ToDoRow: View {
         } label: {
             HStack(spacing: 0) {
                 Image(systemName: checked ? "checkmark.square.fill" : "square")
+                    .contentTransition(.opacity)
                     .font(.system(size: 22))
                     .foregroundStyle(checked ? Palette.faint : Palette.sub)
                     .frame(width: ToDoLayout.textOffset, alignment: .leading)
