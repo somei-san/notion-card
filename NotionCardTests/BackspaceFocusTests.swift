@@ -56,6 +56,19 @@ final class BackspaceFocusTests: XCTestCase {
         return find(in: window)
     }
 
+    /// 本物のキーボードの代わりに、同じ場所へただの面を出す。隠れたときの知らせは、キーボードと同じように届く。
+    /// iOS 26の遅いMacでは、シミュレーターのキーボードのプロセスとの接続が切れて、iOSが入力をやめさせることがある。
+    /// ここで見たいのは行を移る順番なので、キーボードそのものは使わない。
+    private func useKeyboardStandIn() {
+        func apply(to view: UIView) {
+            if let field = view as? LineUITextView {
+                field.inputView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 260))
+            }
+            view.subviews.forEach(apply)
+        }
+        apply(to: window)
+    }
+
     private func wait(_ what: String, line: UInt = #line, until condition: () -> Bool) async throws {
         for _ in 0 ..< 100 where !condition() { try await Task.sleep(for: .milliseconds(100)) }
         XCTAssertTrue(condition(), what, line: line)
@@ -65,6 +78,7 @@ final class BackspaceFocusTests: XCTestCase {
     func testKeyboardStaysWhenJoiningBulletAbove() async throws {
         try await openNote("books")
         try await wait("本文が出る") { field("books-2")?.text == "はじめての編み物" }
+        useKeyboardStandIn()
         let line = try XCTUnwrap(field("books-2"))
         line.selectedRange = NSRange(location: 0, length: 0)
         XCTAssertTrue(line.becomeFirstResponder())
