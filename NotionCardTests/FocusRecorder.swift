@@ -18,6 +18,9 @@ final class FocusRecorder {
     private let log = Log()
     private var observers: [NSObjectProtocol] = []
 
+    /// 最後に手放したのが、キーボードのプロセスとの接続が切れたせいか
+    var isKeyboardServiceLost: Bool { log.isKeyboardServiceLost }
+
     init(_ field: LineUITextView) {
         self.field = field
         let log = log
