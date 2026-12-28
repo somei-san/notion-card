@@ -77,6 +77,7 @@ final class BackspaceFocusTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(700))
         let bullet = try XCTUnwrap(field("books-1"))
         let bulletFocus = FocusRecorder(bullet)
+        print("error: TRACE before lost=\(lineFocus.isKeyboardServiceLost)")
         lineFocus.assertFocused("普通の本文に戻しても、書いている状態のまま")
 
         var hides = 0
@@ -93,6 +94,7 @@ final class BackspaceFocusTests: XCTestCase {
         if !bulletFocus.isKeyboardServiceLost { XCTAssertEqual(hides, 0, "キーボードが隠れた回数") }
         let joined = try XCTUnwrap(field("books-1"))
         XCTAssertIdentical(joined, bullet)
+        print("error: TRACE after lost=\(bulletFocus.isKeyboardServiceLost) hides=\(hides)")
         bulletFocus.assertFocused("つながった行を書いている")
         XCTAssertEqual(joined.selectedRange, NSRange(location: 4, length: 0), "カーソルはつなぎ目")
 
