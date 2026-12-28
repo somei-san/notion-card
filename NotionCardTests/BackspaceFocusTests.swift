@@ -62,17 +62,22 @@ final class BackspaceFocusTests: XCTestCase {
     }
 
     /// 箇条書きの下の本文の先頭で削除して、箇条書きに入る。
+    /// iOS 26の遅いMacでは、途中でシミュレーターのキーボードとの接続が切れて、iOSが入力をやめさせることがある（FocusRecorder）。
+    /// 切れたことが割り込めないように、前の行へ移ったかは、削除した直後に待たずに確かめる。
     func testKeyboardStaysWhenJoiningBulletAbove() async throws {
         try await openNote("books")
         try await wait("本文が出る") { field("books-2")?.text == "はじめての編み物" }
         let line = try XCTUnwrap(field("books-2"))
+        let lineFocus = FocusRecorder(line)
         line.selectedRange = NSRange(location: 0, length: 0)
         XCTAssertTrue(line.becomeFirstResponder())
         try await Task.sleep(for: .seconds(1))
         // 箇条書きを、まず普通の本文に戻す
         line.deleteBackward()
         try await Task.sleep(for: .milliseconds(700))
-        XCTAssertTrue(line.isFirstResponder)
+        let bullet = try XCTUnwrap(field("books-1"))
+        let bulletFocus = FocusRecorder(bullet)
+        lineFocus.assertFocused("普通の本文に戻しても、書いている状態のまま")
 
         var hides = 0
         let observer = NotificationCenter.default.addObserver(
@@ -81,11 +86,14 @@ final class BackspaceFocusTests: XCTestCase {
         defer { NotificationCenter.default.removeObserver(observer) }
 
         line.deleteBackward()
+        XCTAssertTrue(bullet.isFirstResponder, "今の行が消える前に、前の行へ移る")
         try await wait("前の行とつながる") { field("books-2") == nil && field("books-1")?.text == "星の図鑑はじめての編み物" }
         try await Task.sleep(for: .milliseconds(700))
-        XCTAssertEqual(hides, 0, "キーボードが隠れた回数")
+        // 接続が切れたときは、アプリのせいでなくても隠れる
+        if !bulletFocus.isKeyboardServiceLost { XCTAssertEqual(hides, 0, "キーボードが隠れた回数") }
         let joined = try XCTUnwrap(field("books-1"))
-        XCTAssertTrue(joined.isFirstResponder)
+        XCTAssertIdentical(joined, bullet)
+        bulletFocus.assertFocused("つながった行を書いている")
         XCTAssertEqual(joined.selectedRange, NSRange(location: 4, length: 0), "カーソルはつなぎ目")
 
         joined.insertText("と")
