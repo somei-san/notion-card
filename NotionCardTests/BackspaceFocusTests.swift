@@ -79,6 +79,11 @@ final class BackspaceFocusTests: XCTestCase {
         try await openNote("books")
         try await wait("本文が出る") { field("books-2")?.text == "はじめての編み物" }
         useKeyboardStandIn()
+        let ended = NotificationCenter.default.addObserver(forName: UITextView.textDidEndEditingNotification, object: nil, queue: nil) { _ in
+            let stack = Thread.callStackSymbols.dropFirst(2).prefix(25)
+            print("error: TRACE end lost=\(stack.contains { $0.contains("queue_failedConnection") })")
+        }
+        defer { NotificationCenter.default.removeObserver(ended) }
         let line = try XCTUnwrap(field("books-2"))
         line.selectedRange = NSRange(location: 0, length: 0)
         XCTAssertTrue(line.becomeFirstResponder())
