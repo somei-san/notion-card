@@ -59,6 +59,7 @@ struct NoteCardView: View {
                 FlowLayout(spacing: 4) {
                     ForEach(tags, id: \.name) { tag in
                         SmallTagChip(option: tag)
+                            .anchorPreference(key: CardTagKey.self, value: .bounds) { [CardTag(name: tag.name, bounds: $0)] }
                     }
                     if isUnsent {
                         // 全文の日付の右と同じアイコン。タグの右に、タグと高さをそろえて出す
@@ -87,6 +88,44 @@ struct NoteCardView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.cardBorder))
         .contentShape(RoundedRectangle(cornerRadius: 14))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// カードの中のタグの場所。
+struct CardTag {
+    let name: String
+    let bounds: Anchor<CGRect>
+}
+
+struct CardTagKey: PreferenceKey {
+    static let defaultValue: [CardTag] = []
+
+    static func reduce(value: inout [CardTag], nextValue: () -> [CardTag]) {
+        value += nextValue()
+    }
+}
+
+extension View {
+    /// カードのタグを押すと、カードを開く代わりに `onSelect` を呼ぶ（issue #146）。
+    /// カード全体がボタンなので、その上に、タグの所だけを受けるボタンを重ねる。
+    func onCardTagTap(_ onSelect: @escaping (String) -> Void) -> some View {
+        overlayPreferenceValue(CardTagKey.self) { tags in
+            GeometryReader { proxy in
+                ForEach(tags, id: \.name) { tag in
+                    // 小さいので、押せる所をまわりへ少し広げる
+                    let frame = proxy[tag.bounds].insetBy(dx: -2, dy: -6)
+                    Button {
+                        onSelect(tag.name)
+                    } label: {
+                        Color.clear.contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: frame.width, height: frame.height)
+                    .position(x: frame.midX, y: frame.midY)
+                    .accessibilityLabel("#\(tag.name) の一覧を開く")
+                }
+            }
+        }
     }
 }
 

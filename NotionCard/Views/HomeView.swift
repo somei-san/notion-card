@@ -103,50 +103,62 @@ struct HomeView: View {
             maxLines: database.cardLength.lineCount
         )
 
-        ScrollView {
-            VStack(spacing: 0) {
-                let notice = syncNotice(database)
-                if let lastSynced = notice.quietLastSynced {
-                    QuietSyncLine(lastSyncedAt: lastSynced, waitingShares: model.pendingShares.count)
-                }
-                if let issue = notice.issue {
-                    SyncIssueCard(issue: issue) {
-                        perform(issue)
-                    } onDismiss: {
-                        dismissedNotices.insert(issue.key)
+        ScrollViewReader { scroll in
+            ScrollView {
+                VStack(spacing: 0) {
+                    let notice = syncNotice(database)
+                    if let lastSynced = notice.quietLastSynced {
+                        QuietSyncLine(lastSyncedAt: lastSynced, waitingShares: model.pendingShares.count)
                     }
-                }
-                if tagPropertyID != nil {
-                    TagChipsBar(tags: tags, selected: selectedTag) { tag in
-                        withAnimation(SwitchMotion.animation(reduceMotion: reduceMotion)) {
-                            try? model.setSelectedTag(tag, for: database.dataSourceID)
+                    if let issue = notice.issue {
+                        SyncIssueCard(issue: issue) {
+                            perform(issue)
+                        } onDismiss: {
+                            dismissedNotices.insert(issue.key)
                         }
-                    } onShowAll: {
-                        isShowingTagList = true
                     }
-                    .padding(.bottom, 6)
-                }
-
-                if shown.isEmpty {
-                    emptyState(database, filtered: selectedTag != nil)
-                        .padding(.top, 80)
-                } else {
-                    HStack(alignment: .top, spacing: 10) {
-                        ForEach(columns.indices, id: \.self) { column(columns[$0], maxLines: database.cardLength.lineCount) }
+                    if tagPropertyID != nil {
+                        TagChipsBar(tags: tags, selected: selectedTag) { tag in
+                            withAnimation(SwitchMotion.animation(reduceMotion: reduceMotion)) {
+                                try? model.setSelectedTag(tag, for: database.dataSourceID)
+                            }
+                        } onShowAll: {
+                            isShowingTagList = true
+                        }
+                        .padding(.bottom, 6)
                     }
-                    // iPadの縦1列で、行が長くなりすぎないようにする
-                    .frame(maxWidth: database.cardLayout == .stack ? 640 : .infinity)
-                    .padding(.horizontal, 14)
 
-                    Text("\(shown.count.formatted())件のノート")
-                        .listFont(12)
-                        .foregroundStyle(Palette.sub)
-                        .padding(.vertical, 12)
-                        // 無いと、件数が変わった文字だけが先に移り先へ出て、前の件数と離れて二重に見える
-                        .geometryGroup()
+                    if shown.isEmpty {
+                        emptyState(database, filtered: selectedTag != nil)
+                            .padding(.top, 80)
+                    } else {
+                        HStack(alignment: .top, spacing: 10) {
+                            ForEach(columns.indices, id: \.self) { index in
+                                column(columns[index], maxLines: database.cardLength.lineCount) { tag in
+                                    guard tag != selectedTag else { return }
+                                    withAnimation(SwitchMotion.animation(reduceMotion: reduceMotion)) {
+                                        try? model.setSelectedTag(tag, for: database.dataSourceID)
+                                        // 下の方のカードから来ても、選んだタグと先頭のカードが見えるようにする
+                                        scroll.scrollTo(Self.topID, anchor: .top)
+                                    }
+                                }
+                            }
+                        }
+                        // iPadの縦1列で、行が長くなりすぎないようにする
+                        .frame(maxWidth: database.cardLayout == .stack ? 640 : .infinity)
+                        .padding(.horizontal, 14)
+
+                        Text("\(shown.count.formatted())件のノート")
+                            .listFont(12)
+                            .foregroundStyle(Palette.sub)
+                            .padding(.vertical, 12)
+                            // 無いと、件数が変わった文字だけが先に移り先へ出て、前の件数と離れて二重に見える
+                            .geometryGroup()
+                    }
                 }
+                .padding(.bottom, 88)
+                .id(Self.topID)
             }
-            .padding(.bottom, 88)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .refreshable {
@@ -179,6 +191,9 @@ struct HomeView: View {
             newNoteButton(database, selectedTag: selectedTag)
         }
     }
+
+    /// 一覧の中身のいちばん上へ送るための印
+    private static let topID = "top"
 
     /// 同期の知らせ（issue #25）：できているときは何も出さず、できないときは最終同期を薄く、対応が要るときだけ説明する。
     private func syncNotice(_ database: RegisteredDatabase) -> SyncNotice {
@@ -231,7 +246,7 @@ struct HomeView: View {
         .accessibilityLabel("新しいノート")
     }
 
-    private func column(_ notes: [NoteSummary], maxLines: Int) -> some View {
+    private func column(_ notes: [NoteSummary], maxLines: Int, onSelectTag: @escaping (String) -> Void) -> some View {
         let showsUnsent = model.showsUnsent(isOnline: network.isOnline)
         return LazyVStack(spacing: 10) {
             ForEach(notes) { note in
@@ -244,6 +259,7 @@ struct HomeView: View {
                         isMerged: model.mergedPageIDs.contains(note.id))
                 }
                 .buttonStyle(.plain)
+                .onCardTagTap(onSelectTag)
                 .matchedGeometryEffect(id: note.id, in: cards, properties: .position)
                 .contextMenu {
                     if model.currentDatabase?.noteSort == .manual {

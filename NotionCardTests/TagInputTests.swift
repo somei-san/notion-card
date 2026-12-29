@@ -55,6 +55,16 @@ final class TagInputTests: XCTestCase {
         XCTAssertEqual(TagInput.pickerRows(options, attached: [], search: " swi ").map(\.name), ["Swift"])
     }
 
+    func testPickerChangeComparesWithWhenOpened() {
+        func change(_ name: String, _ attached: Set<String>) -> TagInput.PickerChange? {
+            TagInput.pickerChange(name, original: ["料理"], attached: attached)
+        }
+        XCTAssertEqual(change("買い物", ["料理", "買い物"]), .added)
+        XCTAssertEqual(change("料理", ["買い物"]), .removed)
+        XCTAssertNil(change("料理", ["料理"]), "外して付け直したら、元のまま")
+        XCTAssertNil(change("買い物", ["料理"]))
+    }
+
     func testPickerNewTagName() {
         XCTAssertEqual(TagInput.newTagName(search: "ラーメン", options: options), "ラーメン")
         XCTAssertEqual(TagInput.newTagName(search: "#ラーメン", options: options), "ラーメン", "先頭の#は取る")
