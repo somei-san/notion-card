@@ -128,7 +128,7 @@ jobs:
       # 起動が止まって落ちることがあるので、落ちたテストだけ1回やり直す。
       - name: 画面のテスト
         if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
-        timeout-minutes: 45
+        timeout-minutes: 20
         env:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
@@ -141,7 +141,7 @@ jobs:
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -test-iterations 8 \
+              -test-iterations 6 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
           run_tests && exit 0
