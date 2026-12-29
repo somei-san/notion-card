@@ -301,25 +301,44 @@ struct HomeView: View {
         }
     }
 
-    @ToolbarContentBuilder
-    private var toolbar: some ToolbarContent {
+    /// 左上のデータベース名。押すと切り替えの一覧が出る（仕様4.3）。
+    private var databaseTitle: ToolbarItem<Void, some View> {
         ToolbarItem(placement: .topBarLeading) {
             Button {
                 isShowingSwitcher = true
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
                     Text(model.currentDatabase?.title ?? "")
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 17, weight: .bold))
                         .lineLimit(1)
                         // 長い名前が右のボタンまではみ出さないように省略する（issue #41）
                         .limitedWidth(max(120, screenWidth - 210))
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Palette.faint)
                 }
                 .foregroundStyle(Palette.text)
+                // 文字は小さくても、押せる高さは残す
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("データベースを切り替え：\(model.currentDatabase?.title ?? "")")
         }
+    }
+
+    @ToolbarContentBuilder
+    private var toolbar: some ToolbarContent {
+        // iOS 26がボタンに付ける白い枠を消して、文字だけにする（issue #141）
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) {
+            databaseTitle.sharedBackgroundVisibility(.hidden)
+        } else {
+            databaseTitle
+        }
+        #else
+        databaseTitle
+        #endif
         ToolbarItem(placement: .topBarTrailing) {
             Button {
                 isShowingSearch = true

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 0件になったタグの「消す／残す」と、消したあとの「元に戻す」（docs/editing.md 2.3.1）。
+/// 0件になったタグの「タグを残す／タグを削除」と、削除したあとの「元に戻す」（docs/editing.md 2.3.1）。
 /// 一覧でも全文でも出せるよう、画面全体の上に重ねる。
 struct TagCleanupPrompt: ViewModifier {
     @Environment(AppModel.self) private var model
@@ -9,17 +9,17 @@ struct TagCleanupPrompt: ViewModifier {
         let state = model.tagCleanup
         content
             .alert(
-                "\(state.question?.label ?? "")が付いたノートがなくなりました",
+                "タグ\(state.question?.label ?? "")を一覧から削除しますか？",
                 isPresented: Binding(get: { state.question != nil }, set: { _ in })
             ) {
-                Button("消す", role: .destructive) { Task { await model.removeEmptiedTags() } }
-                Button("残す", role: .cancel) { model.keepEmptiedTags() }
+                Button("タグを削除", role: .destructive) { Task { await model.removeEmptiedTags() } }
+                Button("タグを残す", role: .cancel) { model.keepEmptiedTags() }
             } message: {
-                Text("Notionのタグの一覧からも消えます。")
+                Text("このタグが付いたノートはもうありません。Notionのタグの一覧からも消えます。ノートは消えません。")
             }
             .overlay(alignment: .bottom) {
                 if let tags = state.undoable {
-                    bar("\(tags.label)を消しました") {
+                    bar("タグ\(tags.label)を削除しました") {
                         Button("元に戻す") { Task { await model.undoTagRemoval() } }
                             .font(.system(size: 14, weight: .semibold))
                             .frame(minHeight: 44)

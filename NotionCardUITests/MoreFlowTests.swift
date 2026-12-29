@@ -385,6 +385,8 @@ final class MoreFlowTests: UITestCase {
         onion.press(forDuration: 0.6, thenDragTo: handle("じゃがいも 3個"), withVelocity: .slow, thenHoldForDuration: 0.3)
         tap(app.alerts.buttons["キャンセル"])
         waitToDisappear(app.alerts.firstMatch)
+        // 元の場所へ戻る動きが終わるまで待つ
+        waitUntilStill(textLine("玉ねぎ 2個"))
         XCTAssertLessThan(textLine("玉ねぎ 2個").frame.minY, textLine("にんじん 1本").frame.minY, "やめたら元の場所")
 
         onion.press(forDuration: 0.6, thenDragTo: handle("じゃがいも 3個"), withVelocity: .slow, thenHoldForDuration: 0.3)
@@ -447,6 +449,38 @@ final class MoreFlowTests: UITestCase {
         wait(app.buttons["タグ：なし"])
         waitForNotion("外したタグ") { notionPages().first { $0.id == "trip" }?.tags == [] }
         XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
+    }
+
+    /// 最後の1件からタグを外す → 画面を閉じるとすぐ聞かれる → 元に戻す → もう一度外して削除（issue #19）
+    func testRemoveEmptiedTag() {
+        launch()
+        openNote("読みたい本")
+        func detach() {
+            tap(app.buttons["タグ：読書"])
+            let row = app.buttons["#読書"]
+            waitForValue(row, "付いている")
+            row.tap()
+            waitForValue(row, "付いていない、変更あり")
+            XCTAssertFalse(app.alerts.firstMatch.exists, "付け外しの途中では聞かない")
+            goBack()
+        }
+        detach()
+        let alert = app.alerts["タグ「#読書」を一覧から削除しますか？"]
+        wait(alert, timeout: 3)
+        tap(alert.buttons["タグを削除"])
+        tap(app.buttons["元に戻す"])
+
+        // 元に戻したタグは、また付けられる
+        tap(app.buttons["タグ：なし"])
+        let row = app.buttons["#読書"]
+        waitForValue(row, "付いていない")
+        row.tap()
+        goBack()
+        detach()
+        wait(alert, timeout: 3)
+        tap(alert.buttons["タグを削除"])
+        waitForNotion("削除したタグ") { notionTagOrder() == ["料理", "買い物", "仕事"] }
+        XCTAssertTrue(notionPages().contains { $0.id == "books" }, "ノートは消えない")
     }
 
     /// 一覧のカードのタグを押すと、ノートは開かずに、そのタグの一覧になる（issue #146）
