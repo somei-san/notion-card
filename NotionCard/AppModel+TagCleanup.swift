@@ -42,8 +42,7 @@ struct TagCleanupState: Equatable {
                     id: property.id, name: property.name, type: property.type,
                     multiSelect: .init(options: TagReorderer.reordered(options, by: order.names))
                 )
-            },
-            emoji: snapshot.emoji
+            }
         )
     }
 
@@ -61,8 +60,7 @@ struct TagCleanupState: Equatable {
                     id: property.id, name: property.name, type: property.type,
                     multiSelect: .init(options: options.filter { !names.contains($0.name) })
                 )
-            },
-            emoji: snapshot.emoji
+            }
         )
     }
 }

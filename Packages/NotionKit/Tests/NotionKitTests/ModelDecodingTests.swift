@@ -52,7 +52,6 @@ final class ModelDecodingTests: XCTestCase {
         let dataSource = try NotionJSON.decoder.decode(DataSource.self, from: Fixture.data("data_source"))
 
         XCTAssertEqual(dataSource.title.plainText, "ノート")
-        XCTAssertEqual(dataSource.icon?.emoji, "📔")
         XCTAssertEqual(dataSource.multiSelectProperties.map(\.name).sorted(), ["タグ", "場所"])
         let tag = try XCTUnwrap(dataSource.properties["タグ"]?.multiSelect)
         XCTAssertEqual(tag.options.map(\.name), ["料理", "筋トレ"])

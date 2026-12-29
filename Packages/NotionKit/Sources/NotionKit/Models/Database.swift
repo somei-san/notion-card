@@ -37,14 +37,6 @@ public struct DataSource: Decodable, Equatable, Sendable {
     public let properties: [String: PropertySchema]
     public let url: String?
     public let parent: Parent?
-    public let icon: Icon?
-
-    /// Notionで付けたアイコン。
-    public struct Icon: Decodable, Equatable, Sendable {
-        public let type: String
-        /// 絵文字のときだけ。画像などのアイコンでは nil。
-        public let emoji: String?
-    }
 
     /// Notionで開くURL。DBのページ（`https://www.notion.so/<DBのID>`）を優先する。
     public var notionURL: URL? {

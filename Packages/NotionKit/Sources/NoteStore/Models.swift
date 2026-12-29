@@ -68,13 +68,10 @@ public struct DataSourceSnapshot: Codable, Equatable, Sendable {
     public let id: String
     public let title: String
     public let multiSelectProperties: [PropertySchema]
-    /// アイコンの絵文字。絵文字でないアイコンや、無いときは nil。
-    public let emoji: String?
 
-    public init(id: String, title: String, multiSelectProperties: [PropertySchema], emoji: String? = nil) {
+    public init(id: String, title: String, multiSelectProperties: [PropertySchema]) {
         self.id = id
         self.title = title
-        self.emoji = emoji
         self.multiSelectProperties = multiSelectProperties
     }
 
@@ -82,8 +79,7 @@ public struct DataSourceSnapshot: Codable, Equatable, Sendable {
         self.init(
             id: dataSource.id,
             title: dataSource.title.plainText,
-            multiSelectProperties: dataSource.multiSelectProperties,
-            emoji: dataSource.icon?.emoji
+            multiSelectProperties: dataSource.multiSelectProperties
         )
     }
 }
