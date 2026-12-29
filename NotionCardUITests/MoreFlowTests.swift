@@ -405,12 +405,15 @@ final class MoreFlowTests: UITestCase {
         launch()
         openNote("朝のトースト")
         let toDo = { self.notionLines(of: "toast").first { $0.text == "バターを買う" } }
-        let box = handle("バターを買う")
-        tap(box)
+        wait(handle("バターを買う"))
+        // つまみと四角が重なっているので、要素ではなく、指で触る場所を押す
+        let box = app.buttons["バターを買う"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        box.tap()
         waitForValue(app.buttons["バターを買う"], "完了")
         waitForNotion("短く押したチェック") { toDo()?.checked == true }
 
-        box.press(forDuration: 0.6, thenDragTo: textLine("バターは焼く前にぬる。"), withVelocity: .slow, thenHoldForDuration: 0.3)
+        let top = textLine("バターは焼く前にぬる。").coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.2))
+        box.press(forDuration: 0.6, thenDragTo: top, withVelocity: .slow, thenHoldForDuration: 0.3)
         tap(app.alerts.buttons["動かす"])
         waitForNotion("動かしたToDo") {
             notionLines(of: "toast").map(\.text) == ["バターを買う", "バターは焼く前にぬる。"]
