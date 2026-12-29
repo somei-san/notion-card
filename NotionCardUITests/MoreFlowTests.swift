@@ -289,7 +289,18 @@ final class MoreFlowTests: UITestCase {
         tap(app.buttons["タグ：買い物"])
         let row = app.buttons["#買い物"]
         waitForValue(row, "付いている")
+        // 名前の所を押しても変わらない（issue #147）
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: -200, dy: 0)).tap()
+        waitForValue(row, "付いている")
+        // 押しても並びは変わらず、もう一度押すと元に戻る
+        let place = row.frame
         row.tap()
+        waitForValue(row, "付いていない、変更あり")
+        XCTAssertEqual(row.frame, place, "行は動かない")
+        row.tap()
+        waitForValue(row, "付いている")
+        row.tap()
+        waitForValue(row, "付いていない、変更あり")
         goBack()
         wait(app.buttons["タグ：なし"])
         waitForNotion("外したタグ") { notionPages().first { $0.id == "trip" }?.tags == [] }
