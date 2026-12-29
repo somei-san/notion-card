@@ -117,12 +117,12 @@ final class MoreFlowTests: UITestCase {
         let books = { self.notionLines(of: "books").map(\.text) }
         tap(textLine("はじめての編み物"))
         waitForFocus(textLine("はじめての編み物"))
-        XCTAssertFalse(undo.isEnabled)
+        XCTAssertFalse(undo.exists)
 
         type("\n")
         type("宇宙の話")
         waitForNotion("足した行") { books() == ["星の図鑑", "はじめての編み物", "宇宙の話"] }
-        tapUntilDisabled(undo)
+        tapUntilGone(undo)
         waitForNotion("足す前") { books() == ["星の図鑑", "はじめての編み物"] }
         waitForFocus(textLine("はじめての編み物"))
 
@@ -153,9 +153,9 @@ final class MoreFlowTests: UITestCase {
     }
 
     /// 打った文字は、間が空くと分けて戻るので、戻すものが無くなるまで押す。
-    private func tapUntilDisabled(_ button: XCUIElement) {
-        for _ in 0..<10 where button.isEnabled { button.tap() }
-        XCTAssertFalse(button.isEnabled)
+    private func tapUntilGone(_ button: XCUIElement) {
+        for _ in 0..<10 where button.exists { button.tap() }
+        waitToDisappear(button)
     }
 
     /// 段組みの中を書く：改行した行は同じ列に入り、列の先頭で消しても前の列とつながらない

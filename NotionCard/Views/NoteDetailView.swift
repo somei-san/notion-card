@@ -71,7 +71,6 @@ struct NoteDetailView: View {
 
     /// 「戻す」で戻す分（issue #149）
     @State private var history = LineHistory()
-    @Namespace private var glass
 
     private static let titleID = "title"
 
@@ -161,9 +160,6 @@ struct NoteDetailView: View {
                     .accessibilityAction { focusedID = nil }
             }
         }
-        .overlay(alignment: .bottomLeading) {
-            floatingUndo.animation(switchAnimation, value: history.isEmpty || focusedID != nil)
-        }
         // 書いている行に重ならないよう、本文の見える範囲を帯の分だけ狭める。
         // カレンダーだけを開いているときも帯の「Notionで開く」を押せるよう、上の覆いの外に置く
         .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -179,6 +175,11 @@ struct NoteDetailView: View {
         .background { Palette.page.ignoresSafeArea() }
         .foregroundStyle(Palette.text)
         .toolbar {
+            undoItem
+            #if compiler(>=6.2)
+            // 「Notionで開く」と1つの丸にまとめない
+            if #available(iOS 26, *), !history.isEmpty { ToolbarSpacer(.fixed, placement: .topBarTrailing) }
+            #endif
             ToolbarItem(placement: .topBarTrailing) {
                 // 書いている間も位置を変えない。キーボードはバーの右端か、下へスクロールで閉じる（issue #24）
                 if let url = current.url {
@@ -277,15 +278,17 @@ struct NoteDetailView: View {
         }
     }
 
-    /// キーボードを閉じているときの「戻す」。何か変えたときだけ、左下に出す（docs/editing.md 2.13）。
-    @ViewBuilder
-    private var floatingUndo: some View {
-        if !history.isEmpty, focusedID == nil {
-            KeyboardToolbar.UndoButton(action: undo)
-                .barGlass(Capsule(), in: glass)
-                .padding(.leading, KeyboardToolbar.sideMargin)
-                .padding(.bottom, KeyboardToolbar.bottomMargin)
-                .transition(.opacity)
+    /// 「戻す」。何か変えたときだけ、「Notionで開く」の左に出す（docs/editing.md 2.13）。
+    @ToolbarContentBuilder
+    private var undoItem: some ToolbarContent {
+        if !history.isEmpty {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button(action: undo) {
+                    Label("元に戻す", systemImage: "arrow.uturn.backward")
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 14, weight: .medium))
+                }
+            }
         }
     }
 
@@ -883,7 +886,6 @@ struct NoteDetailView: View {
             onPick: { changeKind(to: $0) },
             onDone: { focusedID = nil },
             tagSuggestions: tagSuggestions,
-            undo: .init(action: history.isEmpty ? nil : { undo() }),
             indent: indentButtons
         )
     }
