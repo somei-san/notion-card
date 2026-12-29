@@ -159,7 +159,7 @@ struct TableBlockView: View {
     private func cell(row: Block.TableRow, rowIndex: Int, column: Int) -> some View {
         let texts = column < row.cells.count ? row.cells[column] : []
         let header = isHeader(rowIndex: rowIndex, column: column)
-        return Text(RichTextRenderer.attributed(texts, baseSize: 14, bold: header))
+        return Text(RichTextRenderer.attributed(texts, baseSize: BodyText.table, bold: header))
             .lineSpacing(3)
             .frame(minWidth: 72, maxWidth: 220, minHeight: 36, alignment: .leading)
             .padding(.horizontal, 10)
@@ -220,7 +220,7 @@ struct ImageBlockView: View {
                 failedFrame
             }
             if !image.caption.isEmpty {
-                Text(RichTextRenderer.attributed(image.caption, baseSize: 13))
+                Text(RichTextRenderer.attributed(image.caption, baseSize: BodyText.caption))
                     .foregroundStyle(Palette.sub)
             }
         }

@@ -46,6 +46,8 @@ struct AppSettingsView: View {
                 .pickerStyle(.segmented)
             }
 
+            TextScaleSection()
+
             Section {
                 Toggle("Face IDでロック", isOn: Binding(
                     get: { model.settings.lockEnabled },

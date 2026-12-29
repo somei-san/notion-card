@@ -206,6 +206,8 @@ struct AppSettings: Codable, Equatable {
     /// 最後に開いたDB。
     var currentDataSourceID: String?
     var appearance: Appearance = .system
+    /// 文字の大きさの段階（`TextScale.steps` の番号。issue #142）。
+    var textSizeStep = TextScale.standard
     /// Face IDロック（仕様5.2）。
     var lockEnabled = false
     /// ToDoだけのページで、チェック済みを下にまとめる（issue #32）。
@@ -231,6 +233,8 @@ struct AppSettings: Codable, Equatable {
         databases = try container.decodeIfPresent([RegisteredDatabase].self, forKey: .databases) ?? []
         currentDataSourceID = try container.decodeIfPresent(String.self, forKey: .currentDataSourceID)
         appearance = try container.decodeIfPresent(Appearance.self, forKey: .appearance) ?? .system
+        textSizeStep = try container.decodeIfPresent(Int.self, forKey: .textSizeStep) ?? TextScale.standard
+        if !TextScale.steps.indices.contains(textSizeStep) { textSizeStep = TextScale.standard }
         lockEnabled = try container.decodeIfPresent(Bool.self, forKey: .lockEnabled) ?? false
         groupCheckedToDos = try container.decodeIfPresent(Bool.self, forKey: .groupCheckedToDos) ?? true
         sinksCheckedInNotion = try container.decodeIfPresent(Bool.self, forKey: .sinksCheckedInNotion) ?? false
