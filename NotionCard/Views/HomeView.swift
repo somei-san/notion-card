@@ -291,14 +291,16 @@ struct HomeView: View {
             Button {
                 isShowingSwitcher = true
             } label: {
-                HStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    DatabaseIcon(snapshot: model.snapshot)
                     Text(model.currentDatabase?.title ?? "")
-                        .font(.system(size: 22, weight: .bold))
+                        .font(.system(size: 15, weight: .semibold))
                         .lineLimit(1)
                         // 長い名前が右のボタンまではみ出さないように省略する（issue #41）
-                        .limitedWidth(max(120, screenWidth - 210))
+                        .limitedWidth(max(120, screenWidth - 236))
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 14, weight: .bold))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Palette.faint)
                 }
                 .foregroundStyle(Palette.text)
             }

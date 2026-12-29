@@ -20,7 +20,7 @@ enum DemoData {
         return [
             "next_id": 0,
             "data_sources": [
-                dataSource("notes", "ノート", ["タグ": [料理, 買い物, 仕事, 読書]]),
+                dataSource("notes", "ノート", icon: "📔", ["タグ": [料理, 買い物, 仕事, 読書]]),
                 dataSource("work", "仕事メモ", ["種類": [option("minutes", "議事録", "blue")], "状態": [option("done", "済み", "gray")]]),
             ],
             "pages": notes + work,
@@ -134,7 +134,7 @@ enum DemoData {
         ["id": id, "name": name, "color": color]
     }
 
-    private static func dataSource(_ id: String, _ title: String, _ tags: [String: [JSON]]) -> JSON {
+    private static func dataSource(_ id: String, _ title: String, icon: String? = nil, _ tags: [String: [JSON]]) -> JSON {
         var properties: JSON = ["名前": ["id": "title", "name": "名前", "type": "title", "title": JSON()] as JSON]
         for (name, options) in tags {
             properties[name] = [
@@ -144,6 +144,7 @@ enum DemoData {
         return [
             "object": "data_source", "id": id, "title": [text(title)], "properties": properties,
             "parent": ["type": "database_id", "database_id": "database-\(id)"],
+            "icon": icon.map { ["type": "emoji", "emoji": $0] as Any } ?? NSNull(),
         ]
     }
 
