@@ -1135,8 +1135,6 @@ struct KeyboardToolbar: View {
     var tagSuggestions: TagSuggestions?
     /// `@` を打っている間は、日付の候補を縦に積んで出す（2.5）
     var dateSuggestions: DateSuggestions?
-    /// 直前の操作を戻す（2.13）。nil なら出さない
-    var undo: Undo?
     /// 箇条書き・番号付きリスト・ToDoを書いている間だけ出す、字下げのボタン（2.12）
     var indent: IndentButtons?
     /// 日付のカレンダーを開いている間は「続きを書く」だけを出す（2.5）
@@ -1151,11 +1149,6 @@ struct KeyboardToolbar: View {
         var onToggle: (WritableKeyPath<TextStyle, Bool>) -> Void
         var onLink: () -> Void
         var onColor: () -> Void
-    }
-
-    /// 「戻す」（issue #149）。`action` が nil なら、薄くして押せなくする（出したり消したりすると「Aa」の場所がずれるため）。
-    struct Undo {
-        var action: (() -> Void)?
     }
 
     /// 動かせない向きは nil（薄くして、押せなくする）
@@ -1178,8 +1171,8 @@ struct KeyboardToolbar: View {
     static let topMargin: CGFloat = 4
     static let bottomMargin: CGFloat = 8
     private static let resumeWidth: CGFloat = 136
-    /// 左に並ぶボタンの間
-    private static let gap: CGFloat = 8
+    /// 「Aa」と字下げのボタンの間
+    private static let indentGap: CGFloat = 8
 
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1199,7 +1192,7 @@ struct KeyboardToolbar: View {
         if onResumeWriting != nil { return x < width - Self.sideMargin - Self.resumeWidth - slop }
         guard formatting == nil, dateSuggestions == nil, tagSuggestions == nil else { return false }
         let right = Self.sideMargin + Self.rowHeight + slop
-        let left = right + (undo == nil ? 0 : Self.gap + Self.rowHeight) + (indent == nil ? 0 : Self.gap + Self.rowHeight * 2)
+        let left = right + (indent == nil ? 0 : Self.indentGap + Self.rowHeight * 2)
         return x > left && x < width - right
     }
 
@@ -1365,15 +1358,10 @@ struct KeyboardToolbar: View {
         .accessibilityLabel("キーボードを閉じる")
     }
 
-    /// ふだんの丸いボタン：左に「戻す」と Aa（行の種類のメニュー）、右にキーボードを閉じる。
+    /// ふだんの丸いボタン：左に Aa（行の種類のメニュー）、右にキーボードを閉じる。
     /// 種類はふだんは行頭の記法で変えるので、ボタンを並べっぱなしにはしない（issue #24）。
     private var roundButtons: some View {
         HStack(spacing: 0) {
-            if let undo {
-                UndoButton(action: undo.action)
-                    .barGlass(Capsule(), id: "undo", in: glass)
-                    .padding(.trailing, Self.gap)
-            }
             Menu {
                 ForEach(Self.kinds, id: \.kind) { item in
                     Button {
@@ -1403,28 +1391,10 @@ struct KeyboardToolbar: View {
             if let indent {
                 indentPair(indent)
                     .barGlass(Capsule(), id: "indent", in: glass)
-                    .padding(.leading, Self.gap)
+                    .padding(.leading, Self.indentGap)
             }
             Spacer()
             closeButton.barGlass(Capsule(), id: "right", in: glass)
-        }
-    }
-
-    /// 「戻す」のボタン。キーボードを閉じているときも、同じ形で左下に出す。
-    struct UndoButton: View {
-        let action: (() -> Void)?
-
-        var body: some View {
-            Button { action?() } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 17))
-                    .frame(width: KeyboardToolbar.rowHeight, height: KeyboardToolbar.rowHeight)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(action == nil ? Palette.faint.opacity(0.5) : Palette.text)
-            .disabled(action == nil)
-            .accessibilityLabel("元に戻す")
         }
     }
 

@@ -222,7 +222,7 @@ final class KeyboardBarTests: XCTestCase {
             let barWindow = try XCTUnwrap(bar.window)
             XCTAssertNil(barWindow.hitTest(bar.convert(CGPoint(x: bar.bounds.midX, y: y), to: nil), with: nil), "本文まで届く")
         }
-        XCTAssertNotNil(hit(button), "左のボタンを押したとき")
+        XCTAssertNotNil(hit(button), "Aa を押したとき")
         XCTAssertNotNil(hit(bar.bounds.width - button), "閉じるボタンを押したとき")
     }
 
