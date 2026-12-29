@@ -129,6 +129,124 @@ final class MoveBlockTests: XCTestCase {
         }
     }
 
+    // MARK: - 字下げの上げ下げ（issue #150）
+
+    /// 「卵(牛乳(パン))」のように、中の行をかっこに入れて並べる。
+    private func outline(_ blocks: [StoredBlock]) -> String {
+        blocks.map { $0.block.plainText + ($0.children.isEmpty ? "" : "(\(outline($0.children)))") }.joined(separator: " ")
+    }
+
+    private func outline(_ blocks: [FakeNotion.FakeBlock]) -> String {
+        blocks.map { $0.text + ($0.children.isEmpty ? "" : "(\(outline($0.children)))") }.joined(separator: " ")
+    }
+
+    func testMovesIntoAndOutOfAnotherLine() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t2", under: "t1", after: nil)
+        try await store.moveBlock(pageID: "p1", blockID: "t3", under: "t1", after: "t2")
+        var shown = outline(try await store.blocks(pageID: "p1"))
+        XCTAssertEqual(shown, "卵(牛乳 パン) トマト")
+        try await sender.flush()
+        XCTAssertEqual(outline(notion.body(of: "p1")), shown)
+
+        // 戻す：上の行を外へ出し、下の行はその中へ
+        try await store.moveBlock(pageID: "p1", blockID: "t2", after: "t1")
+        try await store.moveBlock(pageID: "p1", blockID: "t3", under: "t2", after: nil)
+        shown = outline(try await store.blocks(pageID: "p1"))
+        XCTAssertEqual(shown, "卵 牛乳(パン) トマト")
+        try await sender.flush()
+        XCTAssertEqual(outline(notion.body(of: "p1")), shown)
+        let count = try await pendingCount()
+        XCTAssertEqual(count, 0)
+    }
+
+    func testIndentAndBackSendsNothing() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t2", under: "t1", after: nil)
+        try await store.moveBlock(pageID: "p1", blockID: "t2", after: "t1")
+        let count = try await pendingCount()
+        XCTAssertEqual(count, 0, "元の字下げに戻したら作り直さない")
+    }
+
+    func testIndentingUnsentLineOnlyChangesWhereItIsAdded() async throws {
+        let id = try await store.insertBlock(pageID: "p1", after: "t1", block: EditableBlock(kind: .toDo, text: "6個"))
+        try await store.moveBlock(pageID: "p1", blockID: id, under: "t1", after: nil)
+        try await sender.flush()
+        XCTAssertEqual(outline(notion.body(of: "p1")), "卵(6個) 牛乳 パン トマト")
+        XCTAssertFalse(notion.requests.contains { $0.hasPrefix("DELETE") }, "作り直さない")
+    }
+
+    func testOldParentCanBeDeletedAfterLineMovesOut() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t2", under: "t1", after: nil)
+        try await sender.flush()
+        try await store.moveBlock(pageID: "p1", blockID: "t2", after: "t1")
+        try await store.deleteBlock(pageID: "p1", blockID: "t1")
+        try await sender.flush()
+        XCTAssertEqual(remote, ["牛乳", "パン", "トマト"])
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertTrue(kept.isEmpty)
+    }
+
+    func testCannotMoveIntoItself() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t2", under: "t1", after: nil)
+        try await store.moveBlock(pageID: "p1", blockID: "t1", under: "t2", after: nil)
+        let shown = outline(try await store.blocks(pageID: "p1"))
+        XCTAssertEqual(shown, "卵(牛乳) パン トマト")
+    }
+
+    func testNewParentDeletedInNotion() async throws {
+        try await store.moveBlock(pageID: "p1", blockID: "t2", under: "t1", after: nil)
+        notion.removeBlock("t1")
+        try await sender.flush()
+        XCTAssertEqual(remote, ["牛乳", "パン", "トマト"], "動かす先が消えていたら、元の場所に残す")
+        let needing = try await store.pagesNeedingBody(dataSourceID: "ds-1")
+        XCTAssertEqual(needing.map(\.id), ["p1"])
+    }
+
+    /// 字下げの上げ下げに、足す・消す・書き換えるを混ぜても、送ったあとのNotionが端末と同じになる。
+    func testRandomNestedOperationsMatchNotion() async throws {
+        var seed: UInt64 = 11
+        func random(_ n: Int) -> Int {
+            seed = seed &* 6364136223846793005 &+ 1442695040888963407
+            return Int((seed >> 33) % UInt64(n))
+        }
+        func flat(_ blocks: [StoredBlock], parent: String?, depth: Int) -> [(block: StoredBlock, parent: String?, depth: Int)] {
+            blocks.flatMap { [($0, parent, depth)] + flat($0.children, parent: $0.id, depth: depth + 1) }
+        }
+        func height(_ block: StoredBlock) -> Int { (block.children.map(height).max() ?? -1) + 1 }
+        for round in 0..<80 {
+            for step in 0..<(1 + random(7)) {
+                let all = flat(try await store.blocks(pageID: "p1"), parent: nil, depth: 0)
+                guard !all.isEmpty else {
+                    try await store.insertBlock(pageID: "p1", after: nil, block: EditableBlock(kind: .toDo, text: "新\(round)-\(step)"))
+                    continue
+                }
+                let item = all[random(all.count)]
+                switch random(6) {
+                case 0:
+                    try await store.insertBlock(pageID: "p1", after: item.block.id,
+                                                block: EditableBlock(kind: .toDo, text: "新\(round)-\(step)"))
+                case 1 where all.count > 2 && item.block.children.isEmpty:
+                    try await store.deleteBlock(pageID: "p1", blockID: item.block.id)
+                case 2:
+                    try await store.updateBlock(pageID: "p1", blockID: item.block.id,
+                                                to: EditableBlock(kind: .toDo, text: "変\(round)-\(step)"))
+                default:
+                    // 写せる深さ（中に2段）を超えないように
+                    let target = random(4) == 0 ? nil : all[random(all.count)]
+                    if let target, target.depth + 1 + height(item.block) > 2 { continue }
+                    let siblings = all.filter { $0.parent == target?.block.id && $0.block.id != item.block.id }
+                    let anchor = random(siblings.count + 1)
+                    try await store.moveBlock(pageID: "p1", blockID: item.block.id, under: target?.block.id,
+                                              after: anchor == 0 ? nil : siblings[anchor - 1].block.id)
+                }
+            }
+            let expected = outline(try await store.blocks(pageID: "p1"))
+            try await sender.flush()
+            XCTAssertEqual(outline(notion.body(of: "p1")), expected, "round \(round)")
+            let after = outline(try await store.blocks(pageID: "p1"))
+            XCTAssertEqual(after, expected, "round \(round)")
+        }
+    }
+
     func testTextAndCheckWrittenAroundMoveAreKept() async throws {
         try await store.updateBlock(pageID: "p1", blockID: "t4", to: EditableBlock(kind: .toDo, text: "ミニトマト"))
         try await store.moveBlock(pageID: "p1", blockID: "t4", after: nil)

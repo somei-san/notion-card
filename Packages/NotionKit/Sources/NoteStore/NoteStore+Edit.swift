@@ -179,29 +179,46 @@ extension NoteStore {
         try recomputeSummary(pageID: pageID)
     }
 
-    /// ページのすぐ下のブロックを動かす（並び替え：issue #58）。
-    /// - Parameter afterBlockID: このブロックの後ろへ。nil ならページの先頭。
-    public func moveBlock(pageID rawPageID: String, blockID rawBlockID: String, after rawAfterBlockID: String?, at now: Date = Date()) throws {
+    /// ブロックを、中の行ごと動かす（並び替え：issue #58、字下げの上げ下げ：issue #150）。
+    /// - Parameters:
+    ///   - rawParentID: 動かした先の親。nil ならページのすぐ下。
+    ///   - rawAfterBlockID: 親の中で、このブロックの後ろへ。nil なら先頭。
+    public func moveBlock(
+        pageID rawPageID: String, blockID rawBlockID: String,
+        under rawParentID: String? = nil, after rawAfterBlockID: String?, at now: Date = Date()
+    ) throws {
         let pageID = try resolvedID(rawPageID)
         let blockID = try resolvedID(rawBlockID)
         let afterBlockID = try rawAfterBlockID.map(resolvedID)
-        var ids = try childIDs(pageID: pageID, of: pageID)
-        guard let from = ids.firstIndex(of: blockID), afterBlockID != blockID else { return }
-        let previous = from > 0 ? ids[from - 1] : nil
-        guard previous != afterBlockID else { return }
-        ids.remove(at: from)
+        let parentID = try rawParentID.map(resolvedID) ?? pageID
+        guard afterBlockID != blockID, let oldParentID = try self.parentID(pageID: pageID, of: blockID) else { return }
+        // 自分の中へは動かせない
+        var ancestor = parentID
+        while ancestor != pageID {
+            guard ancestor != blockID, let next = try self.parentID(pageID: pageID, of: ancestor) else { return }
+            ancestor = next
+        }
+        let siblings = try childIDs(pageID: pageID, of: oldParentID)
+        guard let from = siblings.firstIndex(of: blockID) else { return }
+        let previous = from > 0 ? siblings[from - 1] : nil
+        guard oldParentID != parentID || previous != afterBlockID else { return }
+        var ids = try childIDs(pageID: pageID, of: parentID).filter { $0 != blockID }
         if let afterBlockID {
             guard let index = ids.firstIndex(of: afterBlockID) else { return }
             ids.insert(blockID, at: index + 1)
         } else {
             ids.insert(blockID, at: 0)
         }
+        func parent(_ id: String) -> String? { id == pageID ? nil : id }
         try db.transaction {
-            let update = try db.prepare("UPDATE blocks SET position = ? WHERE page_id = ? AND id = ?")
+            let update = try db.prepare("UPDATE blocks SET parent_id = ?, position = ? WHERE page_id = ? AND id = ?")
             for (position, id) in ids.enumerated() {
-                try update.run(.int(position), .text(pageID), .text(id))
+                try update.run(.text(parentID), .int(position), .text(pageID), .text(id))
             }
-            try enqueue(.moveBlock(.init(blockID: blockID, pageID: pageID, afterBlockID: afterBlockID, fromAfterBlockID: previous)))
+            try enqueue(.moveBlock(.init(
+                blockID: blockID, pageID: pageID, afterBlockID: afterBlockID, fromAfterBlockID: previous,
+                parentID: parent(parentID), fromParentID: parent(oldParentID)
+            )))
             try touch(pageID: pageID, at: now)
         }
         try recomputeSummary(pageID: pageID)
@@ -430,9 +447,11 @@ extension NoteStore {
     /// 消すのに失敗しても、足すところからやり直して同じ行が2つできないように分けておく。
     func finishMove(_ move: PendingEdit.MoveBlock, seq: Int, ids: [(old: String, new: String)], copied: Data) throws {
         try db.transaction {
-            try removePendingEdit(seq: seq)
             try renameBlocks(pageID: move.pageID, ids: ids)
-            try enqueue(.removeMoved(.init(blockID: move.blockID, pageID: move.pageID, copied: copied)))
+            // すぐ次に消す。後回しにすると、元の親がまだ中に行を持っているように見えて、その親を消したり動かしたりできない
+            var queue = try editQueue()
+            queue.replaceEntry(seq: seq, with: .removeMoved(.init(blockID: move.blockID, pageID: move.pageID, copied: copied)))
+            try writeQueue(queue)
         }
         try recomputeSummary(pageID: move.pageID)
     }
