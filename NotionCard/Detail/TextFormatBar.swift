@@ -32,9 +32,8 @@ struct TextFormatBar: View {
                 Image(systemName: "keyboard.chevron.compact.down")
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 4)
         .frame(height: KeyboardToolbar.rowHeight)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     }
 
     private func button(
@@ -45,9 +44,9 @@ struct TextFormatBar: View {
                 .font(.system(size: 17))
                 .foregroundStyle(isOn ? Palette.infoAccent : Palette.text)
                 .frame(maxWidth: .infinity)
-                .frame(height: 34)
-                .background(isOn ? Palette.infoBackground : .clear, in: RoundedRectangle(cornerRadius: 8))
-                .frame(height: 42)
+                .frame(height: 36)
+                .background(isOn ? Palette.infoBackground : .clear, in: Capsule())
+                .frame(height: KeyboardToolbar.rowHeight)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

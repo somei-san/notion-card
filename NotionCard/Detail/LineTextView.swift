@@ -8,7 +8,7 @@ import UIKit
 /// SwiftUIの TextField では「行の先頭での削除」を受け取れないので、UITextView を包む。
 /// - 改行（Return）は文字に入れず `onReturn` に渡す（次の行を作る）
 /// - 先頭での削除は `onBackspaceAtStart` に渡す（前の行とつなげる・消す）
-/// - キーボードの上に細いバー（Aa のメニュー・閉じる）を出す
+/// - キーボードの上に丸いボタン（Aa のメニュー・閉じる）を出す
 struct LineTextView: UIViewRepresentable {
     /// この行のID（フォーカスの受け渡しに使う）
     let id: String
@@ -280,7 +280,7 @@ struct LineTextView: UIViewRepresentable {
             // カレンダーだけを開いているときは、戻る先のキーボードが無いのでバーを出さない
             view.setBarHeight(calendar?.returnsToKeyboard == false ? 0 : toolbar.height)
             guard view.inputAccessoryView == nil else { return }
-            view.toolbarHost.view.backgroundColor = UIColor(Palette.page)
+            view.toolbarHost.view.backgroundColor = .clear
             view.inputAccessoryView = view.bar
             if view.isFirstResponder { view.reloadInputViews() }
         }
@@ -765,7 +765,10 @@ final class InputBarView: UIView {
     /// このバーを付けている入力欄
     weak var field: LineUITextView?
 
-    var height: CGFloat = 44 {
+    /// ボタンの無い所か。そこを押したら、後ろに見えている本文を押したことにする
+    var isEmpty: ((CGPoint) -> Bool)?
+
+    var height: CGFloat = KeyboardToolbar.height(rows: 1) {
         didSet { if height != oldValue { invalidateIntrinsicContentSize() } }
     }
 
@@ -783,6 +786,10 @@ final class InputBarView: UIView {
     override var intrinsicContentSize: CGSize {
         CGSize(width: UIView.noIntrinsicMetric, height: height)
     }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        isEmpty?(point) == true ? nil : super.hitTest(point, with: event)
+    }
 }
 
 extension NSAttributedString.Key {
@@ -798,7 +805,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     var onDateTap: ((Int) -> Void)?
     /// リンクを押した
     var onLinkTap: ((URL) -> Void)?
-    let bar = InputBarView(frame: CGRect(x: 0, y: 0, width: 0, height: 44))
+    let bar = InputBarView(frame: CGRect(x: 0, y: 0, width: 0, height: KeyboardToolbar.height(rows: 1)))
     private lazy var dateTap = UITapGestureRecognizer(target: self, action: #selector(dateTapped))
     private lazy var linkTap = UITapGestureRecognizer(target: self, action: #selector(linkTapped))
     /// リンクの長押し：開かずに、押した所へカーソルを入れる
@@ -838,8 +845,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
             placeholderTop,
         ])
         bar.autoresizingMask = .flexibleHeight
-        bar.clipsToBounds = true
         bar.field = self
+        bar.isEmpty = { [weak self] point in
+            guard let self else { return false }
+            return toolbarHost.rootView.isEmpty(atX: point.x, width: bar.bounds.width)
+        }
         dateTap.delegate = self
         addGestureRecognizer(dateTap)
         linkTap.delegate = self
@@ -1013,6 +1023,8 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
             bar.addSubview(toolbarHost.view)
         }
         bar.height = height
+        // 高さ0のときは中身も見せない。出ているときは、下地の影が切れないようにする
+        bar.clipsToBounds = height == 0
     }
 
     /// キーボードの代わりにカレンダーを出す。
@@ -1023,15 +1035,15 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     /// キーボードの代わりに出すもの（カレンダー、文字の色）。`isNew` でなければ中身だけ替える。
     func setInput(_ content: some View, height: CGFloat, isNew: Bool) {
         if isNew || inputHost == nil {
-            let host = UIHostingController(rootView: AnyView(content))
+            let host = UIHostingController(rootView: AnyView(content.inputPanelGlass()))
             host.safeAreaRegions = []
-            host.view.backgroundColor = UIColor(Palette.page)
+            host.view.backgroundColor = .clear
             host.view.frame = CGRect(x: 0, y: 0, width: window?.bounds.width ?? 390, height: height)
             host.view.autoresizingMask = .flexibleWidth
             inputHost = host
             inputView = host.view
         } else {
-            inputHost?.rootView = AnyView(content)
+            inputHost?.rootView = AnyView(content.inputPanelGlass())
         }
     }
 
@@ -1107,7 +1119,8 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     }
 }
 
-/// キーボードの上の細いバー：Aa で行の種類のメニューと、キーボードを閉じる（docs/editing.md 2.2）。
+/// キーボードの上に浮かぶ丸いボタン：左の Aa で行の種類のメニュー、右でキーボードを閉じる（docs/editing.md 2.2）。
+/// 間には何も無く、後ろの本文が見える。文字を選ぶと、つながって横長の書式のバーになる（2.10）。
 /// `#` に続けて打っている間は、中身がタグの候補に替わる（2.3）。
 struct KeyboardToolbar: View {
     var current: EditableBlock.Kind?
@@ -1139,10 +1152,32 @@ struct KeyboardToolbar: View {
     }
 
     static let rowHeight: CGFloat = 44
+    /// 画面の左右の端との間
+    static let sideMargin: CGFloat = 12
+    /// 書いている行との間と、キーボードとの間
+    static let topMargin: CGFloat = 4
+    static let bottomMargin: CGFloat = 8
+    private static let resumeWidth: CGFloat = 136
+
+    @Namespace private var glass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    static func height(rows: Int) -> CGFloat {
+        topMargin + rowHeight * CGFloat(rows) + bottomMargin
+    }
 
     var height: CGFloat {
-        guard onResumeWriting == nil, let dateSuggestions else { return Self.rowHeight }
-        return Self.rowHeight * CGFloat(dateSuggestions.options.count + 1)
+        guard onResumeWriting == nil, formatting == nil, let dateSuggestions else { return Self.height(rows: 1) }
+        return Self.height(rows: dateSuggestions.options.count + 1)
+    }
+
+    /// 左から `x` の所に、押せるものが何も無いか。ボタンのすぐ脇は、押しそこねで本文のカーソルが動かないよう、有ることにする。
+    func isEmpty(atX x: CGFloat, width: CGFloat) -> Bool {
+        let slop: CGFloat = 8
+        if onResumeWriting != nil { return x < width - Self.sideMargin - Self.resumeWidth - slop }
+        guard formatting == nil, dateSuggestions == nil, tagSuggestions == nil else { return false }
+        let button = Self.sideMargin + Self.rowHeight + slop
+        return x > button && x < width - button
     }
 
     struct TagSuggestions {
@@ -1163,20 +1198,25 @@ struct KeyboardToolbar: View {
     ]
 
     var body: some View {
-        Group {
+        BarGlassGroup {
             if let onResumeWriting {
                 resumeRow(onResumeWriting)
             } else if let formatting {
                 TextFormatBar(formatting: formatting, onDone: onDone)
+                    .barGlass(Capsule(), id: "left", in: glass)
             } else if let dateSuggestions {
                 dateList(dateSuggestions)
             } else if let tagSuggestions {
                 suggestionRow(tagSuggestions)
             } else {
-                slimBar
+                roundButtons
             }
         }
-        // iOSがキーボードの上のボタンに足す丸い下地を付けない。付くと44ptのバーに収まらず切れる。Menu にも効くよう両方指定する
+        .animation(SwitchMotion.animation(reduceMotion: reduceMotion), value: formatting != nil)
+        .padding(.horizontal, Self.sideMargin)
+        .padding(.bottom, Self.bottomMargin)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        // iOSがキーボードの上のボタンに足す丸い下地を付けない。付くと44ptに収まらず切れる。Menu にも効くよう両方指定する
         .menuStyle(.button)
         .buttonStyle(.plain)
     }
@@ -1187,23 +1227,19 @@ struct KeyboardToolbar: View {
             Button(action: action) {
                 Label("続きを書く", systemImage: "keyboard")
                     .font(.system(size: 14))
-                    .padding(.horizontal, 14)
-                    .frame(height: 32)
-                    .overlay(Capsule().strokeBorder(Palette.line))
-                    .contentShape(Rectangle())
+                    .frame(width: Self.resumeWidth, height: Self.rowHeight)
+                    .contentShape(Capsule())
             }
             .foregroundStyle(Palette.text)
+            .barGlass(Capsule(), id: "right", in: glass)
         }
-        .padding(.horizontal, 12)
-        .frame(height: Self.rowHeight)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
     }
 
     /// 日付の候補：横に並べると、すぐ下のキーボードの変換候補と見分けにくいので縦に積む。
     private func dateList(_ suggestions: DateSuggestions) -> some View {
         VStack(spacing: 0) {
             ForEach(suggestions.options) { option in
-                dateRow(action: { suggestions.onPick(option) }) {
+                dateRow(isFirst: option.id == suggestions.options.first?.id, action: { suggestions.onPick(option) }) {
                     Text(option.title).font(.system(size: 16)).foregroundStyle(Palette.text)
                     Spacer()
                     Text(option.detail).font(.system(size: 14)).foregroundStyle(Palette.faint)
@@ -1215,9 +1251,10 @@ struct KeyboardToolbar: View {
                 Image(systemName: "chevron.right").font(.system(size: 13)).foregroundStyle(Palette.faint)
             }
         }
+        .barGlass(RoundedRectangle(cornerRadius: Self.rowHeight / 2, style: .continuous), in: glass)
     }
 
-    private func dateRow(action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
+    private func dateRow(isFirst: Bool = false, action: @escaping () -> Void, @ViewBuilder label: () -> some View) -> some View {
         Button(action: action) {
             HStack { label() }
                 .padding(.horizontal, 22)
@@ -1225,7 +1262,9 @@ struct KeyboardToolbar: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .overlay(alignment: .top) { Rectangle().fill(Palette.line).frame(height: 0.5) }
+        .overlay(alignment: .top) {
+            if !isFirst { Rectangle().fill(Palette.line).frame(height: 0.5) }
+        }
     }
 
     private func suggestionRow(_ suggestions: TagSuggestions) -> some View {
@@ -1263,24 +1302,30 @@ struct KeyboardToolbar: View {
                             .foregroundStyle(Palette.sub)
                     }
                 }
-                .padding(.horizontal, 8)
+                // 左端の候補の丸みを、外側の丸みにそろえる
+                .padding(.horizontal, 4)
             }
-            Button(action: onDone) {
-                Image(systemName: "keyboard.chevron.compact.down")
-                    .font(.system(size: 18))
-                    .frame(width: 44, height: 36)
-                    .contentShape(Rectangle())
-            }
-            .foregroundStyle(Palette.text)
-            .accessibilityLabel("キーボードを閉じる")
-            .padding(.trailing, 8)
+            closeButton
         }
-        .frame(height: 44)
+        .frame(height: Self.rowHeight)
+        .clipShape(Capsule())
+        .barGlass(Capsule(), id: "right", in: glass)
     }
 
-    /// ふだんの細いバー（Google Keep と同じ形）：左に Aa（行の種類のメニュー）、右にキーボードを閉じる。
+    private var closeButton: some View {
+        Button(action: onDone) {
+            Image(systemName: "keyboard.chevron.compact.down")
+                .font(.system(size: 18))
+                .frame(width: Self.rowHeight, height: Self.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .foregroundStyle(Palette.text)
+        .accessibilityLabel("キーボードを閉じる")
+    }
+
+    /// ふだんの丸いボタン：左に Aa（行の種類のメニュー）、右にキーボードを閉じる。
     /// 種類はふだんは行頭の記法で変えるので、ボタンを並べっぱなしにはしない（issue #24）。
-    private var slimBar: some View {
+    private var roundButtons: some View {
         HStack(spacing: 0) {
             Menu {
                 ForEach(Self.kinds, id: \.kind) { item in
@@ -1300,26 +1345,15 @@ struct KeyboardToolbar: View {
             } label: {
                 Text("Aa")
                     .font(.system(size: 17, weight: .bold))
-                    .frame(width: 44, height: 40)
-                    .contentShape(Rectangle())
+                    .frame(width: Self.rowHeight, height: Self.rowHeight)
+                    .contentShape(Circle())
             }
             .foregroundStyle(Palette.text)
             .disabled(current == nil)
             .accessibilityLabel("行の種類")
+            .barGlass(Circle(), id: "left", in: glass)
             Spacer()
-            Button(action: onDone) {
-                Image(systemName: "keyboard.chevron.compact.down")
-                    .font(.system(size: 18))
-                    .frame(width: 44, height: 40)
-                    .contentShape(Rectangle())
-            }
-            .foregroundStyle(Palette.text)
-            .accessibilityLabel("キーボードを閉じる")
-        }
-        .padding(.horizontal, 4)
-        .frame(height: 44)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Palette.line).frame(height: 0.5)
+            closeButton.barGlass(Circle(), id: "right", in: glass)
         }
     }
 
