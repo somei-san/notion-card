@@ -115,7 +115,7 @@ final class KeyboardBarTests: XCTestCase {
     }
 
     func testInsetFollowsBarAcrossLinesAndHeights() async throws {
-        let row = KeyboardToolbar.rowHeight
+        let row = KeyboardToolbar.height(rows: 1), dates = KeyboardToolbar.height(rows: 3)
         await focus(0)
         assertInsetMatchesBar(fields[0], height: row, "書き始めたとき")
         await focus(1)
@@ -124,8 +124,8 @@ final class KeyboardBarTests: XCTestCase {
         assertInsetMatchesBar(fields[0], height: row, "戻ったとき")
 
         fields[0].setMarkedText("@", selectedRange: NSRange(location: 1, length: 0))
-        await settle(barHeight: row * 3)
-        assertInsetMatchesBar(fields[0], height: row * 3, "日付の候補を出したとき")
+        await settle(barHeight: dates)
+        assertInsetMatchesBar(fields[0], height: dates, "日付の候補を出したとき")
         XCTAssertNotNil(fields[0].markedTextRange, "高さが変わっても変換は切れない")
 
         fields[0].setMarkedText("あ", selectedRange: NSRange(location: 1, length: 0))
@@ -178,10 +178,10 @@ final class KeyboardBarTests: XCTestCase {
         await focus(1)
         coordinator.openCalendar(at: 0, in: field)
         await settle()
-        assertInsetMatchesBar(field, height: KeyboardToolbar.rowHeight, "カレンダーを開いたとき")
+        assertInsetMatchesBar(field, height: KeyboardToolbar.height(rows: 1), "カレンダーを開いたとき")
         coordinator.closeCalendar(in: field)
         await settle()
-        assertInsetMatchesBar(field, height: KeyboardToolbar.rowHeight, "キーボードに戻ったとき")
+        assertInsetMatchesBar(field, height: KeyboardToolbar.height(rows: 1), "キーボードに戻ったとき")
 
         box.focusedID = nil
         await settle()
@@ -193,17 +193,37 @@ final class KeyboardBarTests: XCTestCase {
         assertInsetMatchesBar(field, height: 0, "カレンダーだけを開いたとき")
     }
 
-    /// 中身がバーの上下の中央にあるか（上へずれると、上側が切れる）。
+    /// 「Aa」が丸いボタンの上下の中央にあるか（上へずれると、上側が切れる）。
     func testBarContentIsCentered() async throws {
         await focus(0)
         let bar = fields[0].bar
-        // いちばん上の区切り線は除く
-        let rows = try Self.rows(of: bar, in: CGRect(x: 0, y: 2, width: bar.bounds.width, height: bar.bounds.height - 2)) { pixel, corner in
+        let button = CGRect(
+            x: KeyboardToolbar.sideMargin, y: KeyboardToolbar.topMargin,
+            width: KeyboardToolbar.rowHeight, height: KeyboardToolbar.rowHeight
+        )
+        // 丸の内側だけを見る
+        let rows = try Self.rows(of: bar, in: button.insetBy(dx: 8, dy: 8)) { pixel, corner in
             zip(pixel, corner).contains { abs(Int($0) - Int($1)) > 60 }
         }
         let first = try XCTUnwrap(rows.first), last = try XCTUnwrap(rows.last)
-        XCTAssertGreaterThan(first, 4, "上側が切れていない")
-        XCTAssertEqual((first + last) / 2, bar.bounds.midY, accuracy: 4)
+        XCTAssertEqual((first + last) / 2, button.midY, accuracy: 4)
+    }
+
+    /// 2つの丸いボタンの間を押すと、後ろの本文に届く。ボタンの上では届かない。
+    func testTouchesBetweenButtonsReachTheText() async throws {
+        await focus(0)
+        let bar = fields[0].bar
+        let y = KeyboardToolbar.topMargin + KeyboardToolbar.rowHeight / 2
+        let hit = { (x: CGFloat) in bar.hitTest(CGPoint(x: x, y: y), with: nil) }
+        let button = KeyboardToolbar.sideMargin + KeyboardToolbar.rowHeight / 2
+        XCTAssertNil(hit(bar.bounds.midX), "間を押したとき")
+        // iOS 26までは、キーボードを載せているiOSの部品がバーの後ろで受け取ってしまい、本文までは届かない
+        if #available(iOS 27, *) {
+            let barWindow = try XCTUnwrap(bar.window)
+            XCTAssertNil(barWindow.hitTest(bar.convert(CGPoint(x: bar.bounds.midX, y: y), to: nil), with: nil), "本文まで届く")
+        }
+        XCTAssertNotNil(hit(button), "Aa を押したとき")
+        XCTAssertNotNil(hit(bar.bounds.width - button), "閉じるボタンを押したとき")
     }
 
     func testClearButtonKeepsItsTextWithTime() async throws {
@@ -239,7 +259,10 @@ final class KeyboardBarTests: XCTestCase {
     private static func points(of view: UIView, in rect: CGRect, where match: Match) throws -> [CGPoint] {
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { _ in
+        let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { context in
+            // 下地が透けるので、白い紙の上に描く
+            UIColor.white.setFill()
+            context.fill(view.bounds)
             view.drawHierarchy(in: view.bounds, afterScreenUpdates: true)
         }
         let width = Int(view.bounds.width), height = Int(view.bounds.height)
