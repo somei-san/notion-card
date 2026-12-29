@@ -735,7 +735,8 @@ final class MoreFlowTests: UITestCase {
         tap(button(containing: "合わせる前の自分の文章を見る"))
         wait(app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "帰りに寄る場所")).firstMatch)
         tap(app.buttons["本文の末尾に足す"])
-        tap(app.buttons["完了"])
+        // 後ろの一覧の知らせにも「閉じる」がある
+        tap(app.navigationBars["合わせる前の自分の文章"].buttons["閉じる"])
         waitForNotion("末尾に足した自分の文章") {
             let lines = notionLines(of: "trip").map(\.text)
             return lines.count == 2 && lines[0] == "山へ行くことにした。" && lines[1].contains("帰りに寄る場所")

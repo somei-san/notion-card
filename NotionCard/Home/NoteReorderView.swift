@@ -36,7 +36,7 @@ struct NoteReorderView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("閉じる") { dismiss() }
+                    BarSymbolButton("閉じる", .close) { dismiss() }
                 }
             }
         }
