@@ -296,6 +296,20 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
     }
 
+    /// 一覧のカードのタグを押すと、ノートは開かずに、そのタグの一覧になる（issue #146）
+    func testCardTagOpensTagList() {
+        launch()
+        wait(card("週末の買い物"))
+        tap(app.buttons["#料理 の一覧を開く"].firstMatch)
+        waitToDisappear(card("週末の買い物"))
+        wait(card("基本のカレー"))
+        wait(card("朝のトースト"))
+        XCTAssertTrue(app.buttons["#料理"].isSelected)
+        // カードのほかの所は、今までどおりノートを開く
+        openNote("基本のカレー")
+        wait(textLine("にんじん 1本"))
+    }
+
     /// タグを横に送っても、左端の「#」は同じ場所に残って押せる
     func testTagListButtonStays() {
         launch()
