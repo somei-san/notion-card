@@ -505,7 +505,20 @@ final class AppModel {
 
     /// 画像のファイル。保存済みなら通信しない。無ければ取ってきて保存する。
     func imageFile(pageID: String, block: Block) async throws -> URL {
-        try await imageLoader.load(pageID: pageID, block: block)
+        let pending = noteStore.pendingImages
+        guard let file = pending.file(blockID: block.id) else { return try await imageLoader.load(pageID: pageID, block: block) }
+        // 送り終わるまでは、足したときのファイルを出す。送ったあとは、ほかの画像と同じ場所へ移す
+        guard !PendingEdit.isLocalID(block.id) else { return file }
+        let cached = try await imageCache.save(Data(contentsOf: file), pageID: pageID, blockID: block.id, version: block.lastEditedTime)
+        pending.remove(blockID: block.id)
+        return cached
+    }
+
+    /// 画像を足す（docs/editing.md 2.14）。`id` は画面で先に振った仮のID。
+    func insertImage(pageID: String, after afterBlockID: String?, image: SharedNote.Image, data: Data, id: String) async {
+        try? await noteStore.insertImage(pageID: pageID, after: afterBlockID, image: image, data: data, id: id)
+        await editsChanged()
+        sendPendingEdits()
     }
 
     /// Notionで消されたページの画像を消す。
@@ -703,6 +716,7 @@ final class AppModel {
         guard !didPruneKeptEdits else { return }
         didPruneKeptEdits = true
         try? await noteStore.pruneKeptEdits(olderThan: Date().addingTimeInterval(-30 * 24 * 60 * 60))
+        try? await noteStore.prunePendingImages()
     }
 
     /// タグを付ける・外す（docs/editing.md 2.3）。無い名前は送ったときにNotionで選択肢が増える。

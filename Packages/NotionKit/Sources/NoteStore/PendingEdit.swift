@@ -31,6 +31,8 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         public var block: EditableBlock
         /// 字下げした行なら、親のブロック。nil ならページのすぐ下。
         public var parentID: String?
+        /// 画像なら、送るファイルの名前と種類（中身は `PendingImages` にある）。このとき `block` は使わない。
+        public var image: SharedNote.Image?
     }
 
     public struct UpdateBlock: Codable, Equatable, Sendable {
@@ -44,7 +46,8 @@ public enum PendingEdit: Codable, Equatable, Sendable {
     public struct DeleteBlock: Codable, Equatable, Sendable {
         public var blockID: String
         public var pageID: String
-        public var before: EditableBlock
+        /// nil なら画像（足した画像を「戻す」とき）。
+        public var before: EditableBlock?
     }
 
     public struct SetTitle: Codable, Equatable, Sendable {
