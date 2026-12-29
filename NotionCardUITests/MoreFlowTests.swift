@@ -397,7 +397,19 @@ final class MoreFlowTests: UITestCase {
         handle("にんじん 1本").tap()
         waitForFocus(textLine("にんじん 1本"))
         type("赤い")
-        waitForNotion("行の先頭に書いた文字") { names().contains("赤いにんじん 1本") }
+        let sent = { names().contains("赤いにんじん 1本") }
+        let limit = Date().addingTimeInterval(20)
+        while Date() < limit, !sent() { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        if !sent() {
+            print("PROBE 20秒後", names(), "画面", app.textViews.allElementsBoundByIndex.map { $0.value as? String ?? "" })
+            print("PROBE 画面の文字", app.staticTexts.allElementsBoundByIndex.map(\.label), app.buttons.allElementsBoundByIndex.map(\.label))
+            RunLoop.current.run(until: Date().addingTimeInterval(20))
+            print("PROBE 40秒後", sent(), names())
+            closeKeyboard()
+            RunLoop.current.run(until: Date().addingTimeInterval(8))
+            print("PROBE 閉じたあと", sent(), names())
+            XCTFail("届かない")
+        }
     }
 
     /// 文章と混ざったToDoは、四角を少し押してつかみ、動かす。すぐ離せば、チェックが変わるだけ

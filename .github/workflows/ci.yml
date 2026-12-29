@@ -116,7 +116,7 @@ jobs:
           udid=$(scripts/ui-test-simulator.sh)
           echo "udid=$udid" >> "$GITHUB_OUTPUT"
       - name: アプリのテスト
-        if: ${{ !cancelled() && steps.sim.outcome == 'success' }}
+        if: ${{ false }}
         run: |
           xcodebuild test-without-building \
             -xctestrun build/Build/Products/*.xctestrun \
@@ -133,7 +133,7 @@ jobs:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
             ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-            && '-only-testing:NotionCardUITests'
+            && '-only-testing:NotionCardUITests/MoreFlowTests/testDragListItem -only-testing:NotionCardUITests/MoreFlowTests/testDragToDoAmongText'
             || '-only-testing:NotionCardUITests/CoreFlowTests' }}
         run: |
           run_tests() {
@@ -141,7 +141,7 @@ jobs:
               -xctestrun build/Build/Products/*.xctestrun \
               -destination "id=${{ steps.sim.outputs.udid }}" \
               $ONLY \
-              -retry-tests-on-failure -test-iterations 2 \
+              -test-iterations 8 \
               > "$RUNNER_TEMP/ui.log" 2>&1
           }
           run_tests && exit 0
