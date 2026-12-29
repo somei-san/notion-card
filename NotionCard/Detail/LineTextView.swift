@@ -1072,6 +1072,11 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         placeholderLabel.isHidden = placeholderLabel.text == nil || !text.isEmpty
     }
 
+    /// 書いている行のカーソルの位置（文字数）。書いていなければ nil
+    static var cursorInFocus: Int? {
+        focused.map { $0.characterOffset($0.selectedRange.location) }
+    }
+
     /// カーソルのある行に変換中の文字があれば、確定して書き込む。
     static func commitMarkedTextInFocus() {
         UIApplication.shared.sendAction(#selector(LineUITextView.commitMarkedText), to: nil, from: nil, for: nil)
@@ -1130,6 +1135,8 @@ struct KeyboardToolbar: View {
     var tagSuggestions: TagSuggestions?
     /// `@` を打っている間は、日付の候補を縦に積んで出す（2.5）
     var dateSuggestions: DateSuggestions?
+    /// 箇条書き・番号付きリスト・ToDoを書いている間だけ出す、字下げのボタン（2.12）
+    var indent: IndentButtons?
     /// 日付のカレンダーを開いている間は「続きを書く」だけを出す（2.5）
     var onResumeWriting: (() -> Void)?
     /// 文字を選んでいる間は、書式のボタンを出す（2.10）
@@ -1142,6 +1149,12 @@ struct KeyboardToolbar: View {
         var onToggle: (WritableKeyPath<TextStyle, Bool>) -> Void
         var onLink: () -> Void
         var onColor: () -> Void
+    }
+
+    /// 動かせない向きは nil（薄くして、押せなくする）
+    struct IndentButtons {
+        var onShallower: (() -> Void)?
+        var onDeeper: (() -> Void)?
     }
 
     struct DateSuggestions {
@@ -1158,6 +1171,8 @@ struct KeyboardToolbar: View {
     static let topMargin: CGFloat = 4
     static let bottomMargin: CGFloat = 8
     private static let resumeWidth: CGFloat = 136
+    /// 「Aa」と字下げのボタンの間
+    private static let indentGap: CGFloat = 8
 
     @Namespace private var glass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -1176,8 +1191,9 @@ struct KeyboardToolbar: View {
         let slop: CGFloat = 8
         if onResumeWriting != nil { return x < width - Self.sideMargin - Self.resumeWidth - slop }
         guard formatting == nil, dateSuggestions == nil, tagSuggestions == nil else { return false }
-        let button = Self.sideMargin + Self.rowHeight + slop
-        return x > button && x < width - button
+        let right = Self.sideMargin + Self.rowHeight + slop
+        let left = right + (indent == nil ? 0 : Self.indentGap + Self.rowHeight * 2)
+        return x > left && x < width - right
     }
 
     struct TagSuggestions {
@@ -1312,6 +1328,25 @@ struct KeyboardToolbar: View {
         .barGlass(Capsule(), id: "right", in: glass)
     }
 
+    private func indentPair(_ indent: IndentButtons) -> some View {
+        HStack(spacing: 0) {
+            indentButton("decrease.indent", label: "字下げを戻す", action: indent.onShallower)
+            indentButton("increase.indent", label: "字下げする", action: indent.onDeeper)
+        }
+    }
+
+    private func indentButton(_ image: String, label: String, action: (() -> Void)?) -> some View {
+        Button { action?() } label: {
+            Image(systemName: image)
+                .font(.system(size: 17))
+                .frame(width: Self.rowHeight, height: Self.rowHeight)
+                .contentShape(Rectangle())
+        }
+        .foregroundStyle(action == nil ? Palette.faint.opacity(0.5) : Palette.text)
+        .disabled(action == nil)
+        .accessibilityLabel(label)
+    }
+
     private var closeButton: some View {
         Button(action: onDone) {
             Image(systemName: "keyboard.chevron.compact.down")
@@ -1353,6 +1388,11 @@ struct KeyboardToolbar: View {
             .accessibilityLabel("行の種類")
             // Circle だと、横長のバーから戻るときに、枠の中央に丸が現れて滑る
             .barGlass(Capsule(), id: "left", in: glass)
+            if let indent {
+                indentPair(indent)
+                    .barGlass(Capsule(), id: "indent", in: glass)
+                    .padding(.leading, Self.indentGap)
+            }
             Spacer()
             closeButton.barGlass(Capsule(), id: "right", in: glass)
         }

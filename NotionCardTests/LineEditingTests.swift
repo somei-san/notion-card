@@ -53,6 +53,64 @@ final class LineEditingTests: XCTestCase {
         XCTAssertEqual(LineEditing.onBackspaceAtStart(p(""), previous: nil, hasPrevious: false), .none)
     }
 
+    // MARK: - 字下げ（issue #150）
+
+    private func line(_ id: String, _ kind: EditableBlock.Kind = .bulletedListItem, _ children: [EditLine] = []) -> EditLine {
+        var line = EditLine(id: id, draft: EditableBlock(kind: kind, text: id))
+        line.children = children
+        return line
+    }
+
+    /// 「a(b c)」のように、中の行をかっこに入れて並べる。
+    private func outline(_ lines: [EditLine]) -> String {
+        lines.map { $0.id + ($0.children.isEmpty ? "" : "(\(outline($0.children)))") }.joined(separator: " ")
+    }
+
+    /// 動かしたあとの並び。動かせなければ nil。
+    private func shifted(_ direction: LineIndent.Direction, _ id: String, in lines: [EditLine], previous: String? = nil) -> String? {
+        guard let indent = LineIndent(direction, of: id, in: lines, previous: previous) else { return nil }
+        var lines = lines
+        for move in indent.moves { lines.apply(move) }
+        return outline(lines)
+    }
+
+    func testDeeperGoesToTheEndOfLineAbove() {
+        let lines = [line("a", .bulletedListItem, [line("a1")]), line("b", .bulletedListItem, [line("b1"), line("b2")])]
+        XCTAssertEqual(shifted(.deeper, "b", in: lines, previous: "a"), "a(a1 b(b1 b2))")
+        XCTAssertEqual(shifted(.deeper, "b2", in: lines), "a(a1) b(b1(b2))")
+        XCTAssertNil(shifted(.deeper, "b1", in: lines), "親の中の先頭は、これ以上下げられない")
+        XCTAssertNil(shifted(.deeper, "a", in: lines), "上に行が無い")
+    }
+
+    func testDeeperOnlyUnderLinesThatCanHoldLines() {
+        let lines = [line("見出し", .heading2), line("a"), line("本文", .paragraph), line("b", .toDo)]
+        XCTAssertNil(shifted(.deeper, "a", in: lines, previous: "見出し"))
+        XCTAssertNil(shifted(.deeper, "本文", in: lines, previous: "a"), "箇条書き・番号・ToDoだけ")
+        XCTAssertEqual(shifted(.deeper, "b", in: lines, previous: "本文"), "見出し a 本文(b)")
+    }
+
+    func testShallowerKeepsTheVisibleOrder() {
+        let lines = [line("a", .bulletedListItem, [line("b"), line("c", .toDo, [line("c1")]), line("d"), line("e")]), line("f")]
+        XCTAssertEqual(shifted(.shallower, "c", in: lines), "a(b) c(c1 d e) f")
+        XCTAssertEqual(shifted(.shallower, "c1", in: lines), "a(b c c1 d e) f")
+        XCTAssertEqual(shifted(.shallower, "e", in: lines), "a(b c(c1) d) e f")
+        XCTAssertNil(shifted(.shallower, "a", in: lines), "もう字下げしていない")
+    }
+
+    func testTooDeepLinesCannotShift() {
+        let deep = line("b", .bulletedListItem, [line("1", .bulletedListItem, [line("2", .bulletedListItem, [line("3")])])])
+        XCTAssertNil(shifted(.deeper, "b", in: [line("a"), deep], previous: "a"))
+    }
+
+    func testFlattenKeepsIndentAndNumbers() {
+        let lines = [line("1", .numberedListItem, [line("x", .numberedListItem)]), line("2", .numberedListItem)]
+        let flat = FlatLine.flatten(lines)
+        XCTAssertEqual(flat.map(\.id), ["1", "x", "2"])
+        XCTAssertEqual(flat.map(\.number), [1, 1, 2])
+        XCTAssertEqual(flat.map(\.depth), [0, 1, 0])
+        XCTAssertEqual(flat.map(\.indent), [0, ListLayout.childIndent, 0])
+    }
+
     func testToolbarTreatsAllHeadingsAsHeading() {
         XCTAssertTrue(KeyboardToolbar.matches(.heading3, .heading2))
         XCTAssertFalse(KeyboardToolbar.matches(.paragraph, .heading2))

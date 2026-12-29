@@ -610,9 +610,9 @@ final class AppModel {
         sendPendingEdits()
     }
 
-    /// 行を並び替える（issue #58）。
-    func moveBlock(pageID: String, blockID: String, after afterBlockID: String?) async {
-        try? await noteStore.moveBlock(pageID: pageID, blockID: blockID, after: afterBlockID)
+    /// 行を並び替える（issue #58）・別の行の中や外へ動かす（issue #150）。
+    func moveBlock(pageID: String, blockID: String, under parentID: String? = nil, after afterBlockID: String?) async {
+        try? await noteStore.moveBlock(pageID: pageID, blockID: blockID, under: parentID, after: afterBlockID)
         await editsChanged()
         sendPendingEdits()
     }
