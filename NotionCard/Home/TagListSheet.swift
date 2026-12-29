@@ -39,10 +39,10 @@ struct TagListSheet: View {
     private var toolbar: some ToolbarContent {
         if let reordering {
             ToolbarItem(placement: .cancellationAction) {
-                Button("キャンセル") { self.reordering = nil }
+                ProtoButton("キャンセル", .cancel) { self.reordering = nil }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("完了") {
+                ProtoButton("完了", .done) {
                     if reordering.first?.name != tags.first?.name { onChangeFirst(reordering.first) }
                     if let names = reordering.changedNotionOrder(from: notionOrder) { onReorder(names) }
                     dismiss()
@@ -51,11 +51,11 @@ struct TagListSheet: View {
         } else {
             if !notionOrder.isEmpty {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("並べ替え") { reordering = TagLineup(notionOrder, first: tags.first.map(FirstTag.init)) }
+                    ProtoButton("並べ替え", .sort) { reordering = TagLineup(notionOrder, first: tags.first.map(FirstTag.init)) }
                 }
             }
             ToolbarItem(placement: .confirmationAction) {
-                Button("閉じる") { dismiss() }
+                ProtoButton("閉じる", .close) { dismiss() }
             }
         }
     }

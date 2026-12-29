@@ -44,7 +44,7 @@ struct DatabaseSwitcherSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("閉じる") { dismiss() }
+                    ProtoButton("閉じる", .close) { dismiss() }
                 }
             }
         }
