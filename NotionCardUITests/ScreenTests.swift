@@ -67,7 +67,7 @@ final class ScreenTests: UITestCase {
         assertScreen("home-large-text")
         openNote("定例の準備")
         assertScreen("detail-large-text")
-        goBack()
+        backToList()
         tap(app.buttons["設定"])
         tap(app.buttons["アプリ全体"])
         tap(reset)
