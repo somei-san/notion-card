@@ -95,9 +95,8 @@ enum TagInput {
     }
 
     /// タグ画面を開いてから、そのタグをどう変えたか。付けて外した（元に戻した）ときは nil。
-    enum PickerChange: String {
-        case added = "付けた"
-        case removed = "外した"
+    enum PickerChange {
+        case added, removed
     }
 
     static func pickerChange(_ name: String, original: Set<String>, attached: Set<String>) -> PickerChange? {

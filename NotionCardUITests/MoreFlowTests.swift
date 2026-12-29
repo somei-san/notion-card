@@ -295,12 +295,12 @@ final class MoreFlowTests: UITestCase {
         // 押しても並びは変わらず、もう一度押すと元に戻る
         let place = row.frame
         row.tap()
-        waitForValue(row, "付いていない、今外した")
+        waitForValue(row, "付いていない、変更あり")
         XCTAssertEqual(row.frame, place, "行は動かない")
         row.tap()
         waitForValue(row, "付いている")
         row.tap()
-        waitForValue(row, "付いていない、今外した")
+        waitForValue(row, "付いていない、変更あり")
         goBack()
         wait(app.buttons["タグ：なし"])
         waitForNotion("外したタグ") { notionPages().first { $0.id == "trip" }?.tags == [] }

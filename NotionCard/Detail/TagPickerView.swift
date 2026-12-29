@@ -101,37 +101,31 @@ struct TagPickerView: View {
                     .listFont(16)
                     .foregroundStyle(Palette.text)
                 Spacer(minLength: 0)
-                if let change {
-                    Text(change.rawValue)
-                        .listFont(13, weight: .semibold)
-                        .foregroundStyle(colors(of: change).foreground)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
             }
             .accessibilityHidden(true)
             Button {
                 set(option, on: !on)
             } label: {
-                Image(systemName: on ? "checkmark.square.fill" : "square")
+                // 付けたタグは緑の四角、外したタグは橙の点線の四角
+                Image(systemName: on ? "checkmark.square.fill" : change == .removed ? "square.dashed" : "square")
                     .font(.system(size: 20))
-                    .foregroundStyle(on ? Palette.text : Palette.faint)
+                    .foregroundStyle(change.map { colors(of: $0).foreground } ?? (on ? Palette.text : Palette.faint))
                     .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
                     .symbolEffect(.bounce, value: reduceMotion ? false : on)
+                    .frame(width: 30, height: 30)
+                    .background(change.map { colors(of: $0).background } ?? .clear, in: RoundedRectangle(cornerRadius: 8))
                     .frame(width: Self.checkWidth)
                     .frame(minHeight: 52)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("#\(option.name)")
-            .accessibilityValue((on ? "付いている" : "付いていない") + (change.map { "、今\($0.rawValue)" } ?? ""))
+            .accessibilityValue((on ? "付いている" : "付いていない") + (change == nil ? "" : "、変更あり"))
             .accessibilityAddTraits(on ? .isSelected : [])
         }
         .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 0))
         .alignmentGuide(.listRowSeparatorTrailing) { $0.width - 16 }
-        .listRowBackground(
-            (change.map { colors(of: $0).background } ?? Palette.page)
-                .animation(SwitchMotion.animation(reduceMotion: reduceMotion), value: change)
-        )
+        .listRowBackground(Palette.page)
     }
 
     /// 四角のまわりの、押せる幅
