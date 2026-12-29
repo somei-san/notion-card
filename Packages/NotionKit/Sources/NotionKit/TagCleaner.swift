@@ -12,24 +12,16 @@ public struct TagCleaner: Sendable {
         self.client = client
     }
 
-    /// `names` のうち、消してよいタグ。選択肢にあり、付いているページが無く、ビューの絞り込みにも使われていないもの。
-    /// - Parameter retryDelays: まだ付いているページがあったとき、待って数え直す間隔。
-    ///   タグを外した直後は、Notionの検索結果に外したことがまだ出ないことがあるため。
-    public func removable(
-        _ names: [String], propertyID: String, dataSourceID: String, retryDelays: [Duration] = []
-    ) async throws -> [String] {
-        let dataSource = try await client.dataSource(id: dataSourceID)
-        return try await removable(names, propertyID: propertyID, in: dataSource, retryDelays: retryDelays).map(\.name)
-    }
-
-    /// 確かめ直してから消す。消したあとのデータソースと、消したタグの名前を返す。
+    /// 使われていないか確かめてから消す。消したあとのデータソースと、消したタグの名前を返す。
     ///
     /// Notionの選択肢は「残すもの全部」を送って置き換える。送る直前に取り直し、IDで送る。
+    /// - Parameter retryDelays: まだ付いているページがあったとき、待って数え直す間隔。
+    ///   タグを外した直後は、Notionの検索結果に外したことがまだ出ないことがあるため。
     public func remove(
-        _ names: [String], propertyID: String, dataSourceID: String
+        _ names: [String], propertyID: String, dataSourceID: String, retryDelays: [Duration] = []
     ) async throws -> (dataSource: DataSource, removed: [String]) {
         let before = try await client.dataSource(id: dataSourceID)
-        let targets = Set(try await removable(names, propertyID: propertyID, in: before).map(\.name))
+        let targets = Set(try await removable(names, propertyID: propertyID, in: before, retryDelays: retryDelays).map(\.name))
         guard !targets.isEmpty else { return (before, []) }
 
         // 確かめている間に選択肢が増えているかもしれないので、もう一度取ってから送る
@@ -41,8 +33,9 @@ public struct TagCleaner: Sendable {
         return (updated, options.map(\.name).filter(targets.contains))
     }
 
+    /// `names` のうち、消してよいタグ。選択肢にあり、付いているページが無く、ビューの絞り込みにも使われていないもの。
     private func removable(
-        _ names: [String], propertyID: String, in dataSource: DataSource, retryDelays: [Duration] = []
+        _ names: [String], propertyID: String, in dataSource: DataSource, retryDelays: [Duration]
     ) async throws -> [SelectOption] {
         guard let property = Self.property(propertyID, in: dataSource) else { return [] }
         // 1件でも付いていれば残す。アーカイブしたページも数える（ゴミ箱は数えない）

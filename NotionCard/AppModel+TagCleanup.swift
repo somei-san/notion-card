@@ -15,9 +15,9 @@ struct EmptiedTags: Equatable {
 struct TagCleanupState: Equatable {
     /// アプリで外して0件になり、まだ消すか聞いていないタグ。
     var candidates: [EmptiedTags] = []
-    /// 「消す／残す」を聞いているタグ。
+    /// 「タグを残す／タグを削除」を聞いているタグ。
     var question: EmptiedTags?
-    /// 「消す」を選び、まだ元に戻せるタグ。
+    /// 「タグを削除」を選び、まだ元に戻せるタグ。
     var undoable: EmptiedTags?
     /// Notionから消している途中のタグ。
     var removing: [EmptiedTags] = []
@@ -46,7 +46,7 @@ struct TagCleanupState: Equatable {
         )
     }
 
-    /// 「消す」を選んだタグを、Notionから消える前でも選択肢に出さない。
+    /// 「タグを削除」を選んだタグを、Notionから消える前でも選択肢に出さない。
     private func hidingRemovedTags(_ snapshot: DataSourceSnapshot) -> DataSourceSnapshot {
         let hidden = (removing + [undoable].compactMap { $0 }).filter { $0.dataSourceID == snapshot.id }
         guard !hidden.isEmpty else { return snapshot }
@@ -66,7 +66,6 @@ struct TagCleanupState: Equatable {
 }
 
 struct TagCleanupTasks {
-    var check: Task<Void, Never>?
     var countdown: Task<Void, Never>?
     var removal: Task<Void, Never>?
     var message: Task<Void, Never>?
@@ -101,59 +100,36 @@ extension AppModel {
         }
     }
 
-    /// 0件になったタグがあれば、Notionでも0件か確かめて「消す／残す」を聞く。タグ画面を閉じたときに呼ぶ。
-    func askAboutEmptiedTags() {
-        guard tagTasks.check == nil, tagCleanup.question == nil, !tagCleanup.candidates.isEmpty else { return }
-        tagTasks.check = Task { [weak self] in
-            await self?.checkEmptiedTags()
-            self?.tagTasks.check = nil
+    /// 0件になったタグがあれば「タグを残す／タグを削除」を聞く。タグ画面を閉じたときに呼ぶ。
+    ///
+    /// 閉じた瞬間に出せるよう、端末のノートだけで決める。Notionで使われていないかは、消す直前に確かめる
+    /// （先に確かめると数秒遅れて、次の操作に重なる）。
+    func askAboutEmptiedTags(isOnline: Bool) async {
+        guard tagCleanup.question == nil, let first = tagCleanup.candidates.first else { return }
+        // オフラインでは消せないので、聞かずに残す
+        guard !cannotSync(isOnline: isOnline) else {
+            tagCleanup.candidates = []
+            return
         }
+        // 同じ項目のタグはまとめて聞く
+        let group = tagCleanup.candidates.filter {
+            $0.dataSourceID == first.dataSourceID && $0.propertyID == first.propertyID
+        }
+        tagCleanup.candidates.removeAll(where: group.contains)
+        var asked = EmptiedTags(dataSourceID: first.dataSourceID, propertyID: first.propertyID, names: [])
+        for name in group.flatMap(\.names) {
+            // 外したあとの同期で、付いたノートが増えているかもしれない
+            if await isUnused(name, in: asked) { asked.names.append(name) }
+        }
+        if !asked.names.isEmpty { tagCleanup.question = asked }
     }
 
-    private func checkEmptiedTags() async {
-        // 外したことを先に送る（送る前に数えると、まだ付いていることになる）
-        await sendPendingEditsNow()
-        while !Task.isCancelled, let first = tagCleanup.candidates.first {
-            // 同じ項目のタグはまとめて聞く
-            let group = tagCleanup.candidates.filter {
-                $0.dataSourceID == first.dataSourceID && $0.propertyID == first.propertyID
-            }
-            var names: [String] = []
-            do {
-                names = try await TagCleaner(client: client).removable(
-                    group.flatMap(\.names), propertyID: first.propertyID, dataSourceID: first.dataSourceID,
-                    retryDelays: tagTasks.recheckDelays
-                )
-            } catch is NotionError {
-                showTagMessage("\(EmptiedTags(dataSourceID: "", propertyID: "", names: group.flatMap(\.names)).label)を消してよいか確かめられなかったので、残しました")
-            } catch {
-                // オフラインなど。聞かずに残す
-            }
-            guard !Task.isCancelled else { return }
-            // 確かめている間にまた付けたタグは、候補から外れている
-            let asked = EmptiedTags(
-                dataSourceID: first.dataSourceID, propertyID: first.propertyID,
-                names: names.filter { name in
-                    tagCleanup.candidates.contains {
-                        $0.dataSourceID == first.dataSourceID && $0.propertyID == first.propertyID && $0.names == [name]
-                    }
-                }
-            )
-            tagCleanup.candidates.removeAll(where: group.contains)
-            if !asked.names.isEmpty {
-                tagCleanup.question = asked
-                return
-            }
-        }
-    }
-
-    /// 「残す」
+    /// 「タグを残す」
     func keepEmptiedTags() {
         tagCleanup.question = nil
-        askAboutEmptiedTags()
     }
 
-    /// 「消す」。すぐ選択肢から隠し、元に戻せる時間が過ぎてからNotionで消す。
+    /// 「タグを削除」。すぐ選択肢から隠し、元に戻せる時間が過ぎてからNotionで消す。
     func removeEmptiedTags() async {
         guard let tags = tagCleanup.question else { return }
         tagCleanup.question = nil
@@ -173,7 +149,6 @@ extension AppModel {
             self?.commitTagRemoval()
         }
         await loadNotes()
-        askAboutEmptiedTags()
     }
 
     /// 「元に戻す」。Notionからはまだ消していないので、隠すのをやめるだけ。
@@ -199,20 +174,26 @@ extension AppModel {
     private func removeFromNotion(_ tags: EmptiedTags) async {
         var kept = tags
         do {
+            // 外したことを先に送る（送る前に数えると、まだ付いていることになる）
+            await sendPendingEditsNow()
             var names: [String] = []
             for name in tags.names {
                 if await isUnused(name, in: tags) { names.append(name) }
             }
             let result = try await TagCleaner(client: client).remove(
-                names, propertyID: tags.propertyID, dataSourceID: tags.dataSourceID
+                names, propertyID: tags.propertyID, dataSourceID: tags.dataSourceID,
+                retryDelays: tagTasks.recheckDelays
             )
             guard !Task.isCancelled else { return }
-            try await noteStore.saveSnapshot(DataSourceSnapshot(result.dataSource))
-            kept.names.removeAll(where: result.removed.contains)
+            let snapshot = DataSourceSnapshot(result.dataSource)
+            try await noteStore.saveSnapshot(snapshot)
+            // まだNotionに送っていなかったタグは、もともと選択肢に無い
+            let remaining = snapshot.multiSelectProperties.first { $0.id == tags.propertyID }?.multiSelect?.options ?? []
+            kept.names.removeAll { name in !remaining.contains { $0.name == name } }
             if !kept.names.isEmpty { showTagMessage("\(kept.label)はNotionで使われているので、残しました") }
         } catch {
             guard !Task.isCancelled else { return }
-            showTagMessage("\(kept.label)を消せませんでした。タグは残っています")
+            showTagMessage("\(kept.label)を削除できませんでした。タグは残っています")
         }
         tagCleanup.removing.removeAll { $0 == tags }
         await loadNotes()
@@ -235,11 +216,9 @@ extension AppModel {
 
     /// 接続の解除やDBを外したとき。消すのも並べ替えるのもやめる。
     func resetTagCleanup() {
-        tagTasks.check?.cancel()
         tagTasks.countdown?.cancel()
         tagTasks.removal?.cancel()
         tagTasks.message?.cancel()
-        tagTasks.check = nil
         tagTasks.removal = nil
         tagCleanup = TagCleanupState()
     }
