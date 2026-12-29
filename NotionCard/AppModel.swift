@@ -524,6 +524,11 @@ final class AppModel {
         return cached
     }
 
+    /// 足す画像を、行を画面に出す前に置く。`id` は行に振る仮のID。
+    func keepImage(_ data: Data, id: String) throws {
+        try noteStore.pendingImages.save(data, blockID: id)
+    }
+
     /// 画像を足す（docs/editing.md 2.14）。`id` は画面で先に振った仮のID。
     func insertImage(pageID: String, after afterBlockID: String?, image: SharedNote.Image, data: Data, id: String) async {
         try? await noteStore.insertImage(pageID: pageID, after: afterBlockID, image: image, data: data, id: id)
