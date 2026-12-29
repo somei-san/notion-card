@@ -289,11 +289,36 @@ final class MoreFlowTests: UITestCase {
         tap(app.buttons["タグ：買い物"])
         let row = app.buttons["#買い物"]
         waitForValue(row, "付いている")
+        // 名前の所を押しても変わらない（issue #147）
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: -200, dy: 0)).tap()
+        waitForValue(row, "付いている")
+        // 押しても並びは変わらず、もう一度押すと元に戻る
+        let place = row.frame
         row.tap()
+        waitForValue(row, "付いていない、変更あり")
+        XCTAssertEqual(row.frame, place, "行は動かない")
+        row.tap()
+        waitForValue(row, "付いている")
+        row.tap()
+        waitForValue(row, "付いていない、変更あり")
         goBack()
         wait(app.buttons["タグ：なし"])
         waitForNotion("外したタグ") { notionPages().first { $0.id == "trip" }?.tags == [] }
         XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
+    }
+
+    /// 一覧のカードのタグを押すと、ノートは開かずに、そのタグの一覧になる（issue #146）
+    func testCardTagOpensTagList() {
+        launch()
+        wait(card("週末の買い物"))
+        tap(app.buttons["#料理 の一覧を開く"].firstMatch)
+        waitToDisappear(card("週末の買い物"))
+        wait(card("基本のカレー"))
+        wait(card("朝のトースト"))
+        XCTAssertTrue(app.buttons["#料理"].isSelected)
+        // カードのほかの所は、今までどおりノートを開く
+        openNote("基本のカレー")
+        wait(textLine("にんじん 1本"))
     }
 
     /// タグを横に送っても、左端の「#」は同じ場所に残って押せる
