@@ -70,7 +70,10 @@ struct LineIndent: Equatable {
 extension Array where Element == EditLine {
     /// 行を中の行ごと、別の行の中や外へ動かす。
     mutating func apply(_ move: LineIndent.Move) {
-        guard let line = line(move.id), line.children.line(move.parentID ?? "") == nil else { return }
+        guard let line = line(move.id), line.children.line(move.parentID ?? "") == nil, move.after != move.id else { return }
+        // 目印の行が無ければ動かさない
+        let siblings = move.parentID.flatMap { self.line($0)?.children } ?? self
+        if let after = move.after, !siblings.contains(where: { $0.id == after }) { return }
         removeLine(move.id)
         func inserted(into siblings: inout [EditLine]) {
             let index = move.after.flatMap { after in siblings.firstIndex { $0.id == after } }.map { $0 + 1 } ?? 0

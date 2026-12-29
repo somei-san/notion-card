@@ -74,6 +74,9 @@ enum ListLayout {
     /// 行の左端から「•」の中心まで
     static let bulletCenter: CGFloat = 12
     static let bulletSize: CGFloat = 6.3
+    /// 並び替えるときにつかめる範囲：「•」や番号の幅から、左の余白へ広げる幅と、高さ（項目の間隔と同じで、次の項目に重ならない）
+    static let gripOutset: CGFloat = 18
+    static let gripHeight: CGFloat = 30
     /// 項目の中の行を右へずらす幅
     static let childIndent: CGFloat = 32
     /// 箇条書き・番号でない行の中の行を右へずらす幅

@@ -104,6 +104,8 @@ struct DragHandle: UIViewRepresentable {
     /// 離したら true、途中でやめたら false
     var onEnd: (Bool) -> Void
     var onStep: (Int) -> Void = { _ in }
+    /// つかむ前に離したとき
+    var onTap: (() -> Void)?
 
     func makeUIView(context: Context) -> DragHandleView { DragHandleView() }
 
@@ -111,6 +113,7 @@ struct DragHandle: UIViewRepresentable {
         view.onBegin = onBegin
         view.onMove = onMove
         view.onEnd = onEnd
+        view.onTap = onTap
         view.pressDuration = pressDuration
         view.isExclusive = isExclusive
         guard let label else { return }
@@ -130,6 +133,10 @@ final class DragHandleView: UIView, UIGestureRecognizerDelegate {
     var onMove: (CGFloat) -> Void = { _ in }
     var onEnd: (Bool) -> Void = { _ in }
 
+    var onTap: (() -> Void)? {
+        didSet { tap.isEnabled = onTap != nil }
+    }
+
     var isExclusive = false
     var pressDuration: TimeInterval = 0 {
         didSet {
@@ -141,6 +148,7 @@ final class DragHandleView: UIView, UIGestureRecognizerDelegate {
     }
 
     private let press = UILongPressGestureRecognizer()
+    private let tap = UITapGestureRecognizer()
     private weak var scrollView: UIScrollView?
     private var start: CGPoint = .zero
     /// 上下に動かし始めたか
@@ -154,6 +162,9 @@ final class DragHandleView: UIView, UIGestureRecognizerDelegate {
         press.delegate = self
         press.addTarget(self, action: #selector(pressed))
         addGestureRecognizer(press)
+        tap.isEnabled = false
+        tap.addTarget(self, action: #selector(tapped))
+        addGestureRecognizer(tap)
     }
 
     @available(*, unavailable)
@@ -169,8 +180,10 @@ final class DragHandleView: UIView, UIGestureRecognizerDelegate {
     /// 画面の左端から右へなぞって戻る操作は、つまみの上でも効くようにする。
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                            shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-        !isExclusive && !(other.view is UIScrollView)
+        !isExclusive && other !== tap && !(other.view is UIScrollView)
     }
+
+    @objc private func tapped() { onTap?() }
 
     @objc private func pressed() {
         switch press.state {
