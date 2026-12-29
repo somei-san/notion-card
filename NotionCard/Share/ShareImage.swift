@@ -59,6 +59,24 @@ struct ShareImage: Identifiable {
         throw Failure.unreadable
     }
 
+    /// ほかのアプリから渡された画像（共有ボタン、クリップボード）。読めなければ nil。
+    static func load(_ provider: NSItemProvider, in directory: URL, name: String) async -> ShareImage? {
+        // 渡されたファイルは、この呼び出しの中でしか読めない
+        let fromFile: ShareImage? = await withCheckedContinuation { continuation in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: UTType.image.identifier) { url, _ in
+                continuation.resume(returning: url.flatMap { try? prepare($0, in: directory, name: name) })
+            }
+        }
+        if let fromFile { return fromFile }
+        // 画面の写しの編集画面などは、ファイルではなく画像そのものを渡す
+        guard let item = try? await provider.loadItem(forTypeIdentifier: UTType.image.identifier),
+              let data = (item as? UIImage)?.pngData() ?? item as? Data else { return nil }
+        let file = directory.appendingPathComponent("\(name)-source")
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard (try? data.write(to: file)) != nil else { return nil }
+        return try? prepare(file, in: directory, name: name)
+    }
+
     /// 向きの情報を反映して、長い辺が `maxPixels` に収まるように読む。元より大きくはしない。
     private static func scaled(_ source: CGImageSource, maxPixels: Int) -> CGImage? {
         CGImageSourceCreateThumbnailAtIndex(source, 0, [

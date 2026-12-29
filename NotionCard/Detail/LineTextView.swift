@@ -40,6 +40,8 @@ struct LineTextView: UIViewRepresentable {
     var onLink: ((Range<Int>, String?) -> Void)?
     /// `@` で日付を入れられるか（docs/editing.md 2.5）。タイトルでは使わない
     var allowsDates = false
+    /// 画像を貼り付けた（docs/editing.md 2.14）。nil なら、画像は貼り付けられない
+    var onPasteImages: (([NSItemProvider]) -> Void)?
     /// キーボードを出さずにカレンダーだけを開いた・閉じた
     var onCalendarOnly: ((Bool) -> Void)?
 
@@ -92,6 +94,7 @@ struct LineTextView: UIViewRepresentable {
     func updateUIView(_ view: LineUITextView, context: Context) {
         context.coordinator.parent = self
         view.lineID = id
+        view.onPasteImages = onPasteImages
         view.setVerticalInsets(verticalInsets)
         context.coordinator.isDark = context.environment.colorScheme == .dark
         context.coordinator.openURL = context.environment.openURL
@@ -1014,6 +1017,30 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         }
     }
 
+    /// コピーした画像を貼り付けた
+    var onPasteImages: (([NSItemProvider]) -> Void)?
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), onPasteImages != nil, UIPasteboard.general.hasImages { return true }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
+    override func paste(_ sender: Any?) {
+        if let onPasteImages, UIPasteboard.general.hasImages, !Self.hasText(UIPasteboard.general) {
+            onPasteImages(UIPasteboard.general.itemProviders)
+        } else {
+            super.paste(sender)
+        }
+    }
+
+    /// 画像と一緒に、貼り付ける文章もあるか。Safariで画像をコピーすると付いてくる画像のURLは数えない。
+    static func hasText(_ pasteboard: UIPasteboard) -> Bool {
+        guard pasteboard.hasStrings, let text = pasteboard.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty
+        else { return false }
+        let isURL = !text.contains(where: \.isWhitespace) && URL(string: text)?.scheme?.hasPrefix("http") == true
+        return !isURL
+    }
+
     func setBarHeight(_ height: CGFloat) {
         if toolbarHost.view.superview == nil {
             // ホームバーの余白（34pt）を中身に足させない。足すと中身が半分の17pt上へずれて、上側が切れる
@@ -1131,6 +1158,8 @@ struct KeyboardToolbar: View {
     var current: EditableBlock.Kind?
     var onPick: (EditableBlock.Kind) -> Void
     var onDone: () -> Void
+    /// 「Aa」のメニューの「画像」（2.14）
+    var onPickImages: (() -> Void)?
     /// `#タグ` を打っている間は、種類の切り替えの代わりにタグの候補を出す（docs/editing.md 2.3）
     var tagSuggestions: TagSuggestions?
     /// `@` を打っている間は、日付の候補を縦に積んで出す（2.5）
@@ -1363,6 +1392,10 @@ struct KeyboardToolbar: View {
     private var roundButtons: some View {
         HStack(spacing: 0) {
             Menu {
+                if let onPickImages {
+                    Button(action: onPickImages) { Label("画像", systemImage: "photo") }
+                    Divider()
+                }
                 ForEach(Self.kinds, id: \.kind) { item in
                     Button {
                         onPick(item.kind)

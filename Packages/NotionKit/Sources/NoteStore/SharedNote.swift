@@ -62,10 +62,15 @@ public struct SharedNote: Codable, Equatable, Sendable, Identifiable {
         let fallback = NoteStore.fallbackTitle(from: [content.quote ?? "", memo])
         if !fallback.isEmpty { return fallback }
         if let url = content.url { return url.host ?? url.absoluteString }
+        return Self.photoTitle(createdAt)
+    }
+
+    /// 写真だけのノートのタイトル。
+    static func photoTitle(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "ja_JP")
         formatter.dateFormat = "M/d H:mm"
-        return "写真 \(formatter.string(from: createdAt))"
+        return "写真 \(formatter.string(from: date))"
     }
 
     /// Notionに送る本文。
@@ -79,15 +84,18 @@ public struct SharedNote: Codable, Equatable, Sendable, Identifiable {
             let text = isNewNote ? url.absoluteString : content.title ?? url.absoluteString
             blocks.append(Self.block("paragraph", text: text, link: url))
         }
-        blocks += uploadIDs.map {
-            ["object": "block", "type": "image", "image": ["type": "file_upload", "file_upload": ["id": $0]]]
-        }
+        blocks += uploadIDs.map(Self.imageBody)
         let lines = memo.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         // 1回で送れるのは100ブロックまで。長いメモは1つの段落にまとめる
         blocks += (lines.count <= 80 ? lines : [lines.joined(separator: "\n")]).map { Self.block("paragraph", text: $0) }
         return blocks
+    }
+
+    /// 送り終えた画像を、行として足すときの形。
+    static func imageBody(uploadID: String) -> [String: Any] {
+        ["object": "block", "type": "image", "image": ["type": "file_upload", "file_upload": ["id": uploadID]] as [String: Any]]
     }
 
     static func richText(_ text: String, link: URL? = nil) -> [[String: Any]] {

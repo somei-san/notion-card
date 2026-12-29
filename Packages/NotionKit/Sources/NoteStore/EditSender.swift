@@ -138,7 +138,37 @@ public struct EditSender: Sendable {
         try await store.setLocalMultiSelects(pageID: page.id, page: page)
     }
 
+    /// 画像を送って、足す。親が消えていたら、画像を失くさないようページの末尾に足す。
+    private func insertImage(_ insert: PendingEdit.InsertBlock, image: SharedNote.Image, seq: Int) async throws {
+        guard let file = store.pendingImages.file(blockID: insert.blockID) else {
+            try await store.removePendingEdit(seq: seq)
+            try await store.markNeedsRefetch(pageID: insert.pageID)
+            return
+        }
+        let uploadID = try await client.uploadFile(
+            Data(contentsOf: file, options: .mappedIfSafe), filename: image.filename, contentType: image.contentType
+        )
+        var parentID = insert.parentID ?? insert.pageID
+        let anchor: String?
+        if let parent = insert.parentID, try await !isAlive(blockID: parent) {
+            parentID = insert.pageID
+            anchor = try await fetchChildren(of: insert.pageID).last?.block.id
+            try await store.markNeedsRefetch(pageID: insert.pageID)
+        } else {
+            anchor = try await anchorForInsert(insert)
+        }
+        let added = try await client.appendBlocksRaw(parentID: parentID, children: [SharedNote.imageBody(uploadID: uploadID)], after: anchor)
+        guard let block = added.first else { throw NotionError.decoding("足したブロックが返りません") }
+        store.pendingImages.copy(insert.blockID, to: block.block.id)
+        try await store.removePendingEdit(seq: seq)
+        try await store.adoptBlock(pageID: insert.pageID, localID: insert.blockID, json: block.json, newID: block.block.id)
+    }
+
     private func insertBlock(_ insert: PendingEdit.InsertBlock, seq: Int) async throws {
+        if let image = insert.image {
+            try await insertImage(insert, image: image, seq: seq)
+            return
+        }
         if let parentID = insert.parentID, try await !isAlive(blockID: parentID) {
             // 字下げの親が消えている：足す場所が無いので送らず、自分の文章を残して全文を取り直す
             try await deferIfEditing(pageID: insert.pageID)
@@ -227,14 +257,15 @@ public struct EditSender: Sendable {
             try await store.removePendingEdit(seq: seq)
             return
         }
-        if EditableBlock(remote.block)?.isSameContent(as: delete.before) == true, !remote.block.hasChildren {
+        let isSame = delete.before.map { EditableBlock(remote.block)?.isSameContent(as: $0) == true } ?? (remote.block.type == "image")
+        if isSame, !remote.block.hasChildren {
             try await client.deleteBlock(id: delete.blockID)
             try await store.removePendingEdit(seq: seq)
         } else {
             // Notionで書き足したもの（子ブロックも）を消さないため、消さない。端末には全文を取り直して戻す
             try await deferIfEditing(pageID: delete.pageID)
             try await store.removePendingEdit(seq: seq)
-            try await store.keep(pageID: delete.pageID, label: Self.label(delete.before.kind, "消した"),
+            try await store.keep(pageID: delete.pageID, label: delete.before.map { Self.label($0.kind, "消した") } ?? "画像を消した",
                                  mine: "（この行を消す）", notion: remote.block.plainText, at: now())
             try await store.markNeedsRefetch(pageID: delete.pageID)
             try await store.setNotice(pageID: delete.pageID, message: Self.notionWinsNotice)

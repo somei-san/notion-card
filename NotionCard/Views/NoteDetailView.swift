@@ -1,6 +1,8 @@
 import NoteStore
 import NotionKit
+import PhotosUI
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// S3 全文（仕様4.6）兼 S10 編集（docs/editing.md 2.2）。
 ///
@@ -71,6 +73,12 @@ struct NoteDetailView: View {
     /// リンクや字下げの窓を出してから、元の行に戻るまで。書いている途中として扱い、行を読み直さない（送り終えて行のIDが替わると、付ける先を見失う）
     @State private var isAsking = false
 
+    /// 「Aa」の「画像」で写真を選んでいる（docs/editing.md 2.14）
+    @State private var isPickingImages = false
+    @State private var pickedImages: [PhotosPickerItem] = []
+    /// 写真を選び始めたときに書いていた所
+    @State private var imagePlace: ImagePlace?
+
     /// 「戻す」で戻す分（issue #149）
     @State private var history = LineHistory()
 
@@ -88,6 +96,14 @@ struct NoteDetailView: View {
         let lineID: String
         let indent: LineIndent
         let cursor: Int
+    }
+
+    /// 画像を足す所と、足し終わったら戻るカーソルの位置。
+    private struct ImagePlace {
+        let lineID: String
+        let cursor: Int
+        /// この行のすぐ下に足す。nil なら本文の先頭
+        let after: String?
     }
 
     /// 同期で更新されていれば新しい方。
@@ -255,6 +271,10 @@ struct NoteDetailView: View {
             Text("動かした" + MovedLine.explanation)
         }
         .modifier(LinkAlert(edit: $linkEdit, onSave: { finishLink($0, url: $1) }, onCancel: { resumeWriting($0.lineID, offset: $0.range.upperBound) }))
+        .photosPicker(isPresented: $isPickingImages, selection: $pickedImages, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .images)
+        .onChange(of: isPickingImages) { _, isPicking in
+            if !isPicking { finishPicking() }
+        }
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
                 edits: kept,
@@ -425,7 +445,8 @@ struct NoteDetailView: View {
                         cursorRequest: $cursorRequest,
                         toolbar: toolbar,
                         onReturn: { _ in titleReturn() },
-                        tagInput: tagInput(for: Self.titleID)
+                        tagInput: tagInput(for: Self.titleID),
+                        onPasteImages: { pasteImages($0) }
                     )
                     .accessibilityLabel("タイトル")
                 } else {
@@ -801,6 +822,7 @@ struct NoteDetailView: View {
                         isAsking = true
                         linkEdit = LinkEdit(lineID: line.id, block: draft, range: range, url: url)
                     },
+                    onPasteImages: { pasteImages($0) },
                     onCalendarOnly: { isCalendarOnly = $0 }
                 )
             } else if line.isColumnList {
@@ -936,6 +958,7 @@ struct NoteDetailView: View {
             current: kind,
             onPick: { changeKind(to: $0) },
             onDone: { focusedID = nil },
+            onPickImages: canEdit ? { pickImages() } : nil,
             tagSuggestions: tagSuggestions,
             indent: indentButtons
         )
@@ -1234,6 +1257,99 @@ struct NoteDetailView: View {
         cursorRequest = .init(id: id, offset: 0)
         focusedID = id
         return id
+    }
+
+    // MARK: - 画像（docs/editing.md 2.14、issue #144）
+
+    /// 書いている行のすぐ下に画像を足す。タイトルなら本文の先頭、「＋」の空の項目なら、その上の行の下。
+    private var currentImagePlace: ImagePlace? {
+        guard let id = focusedID else { return nil }
+        let after: String?
+        if id == Self.titleID {
+            after = nil
+        } else if id == blankID {
+            after = addPosition > 0 ? lines[addPosition - 1].id : nil
+        } else {
+            after = id
+        }
+        return ImagePlace(lineID: id, cursor: LineUITextView.cursorInFocus ?? 0, after: after)
+    }
+
+    private func pickImages() {
+        // 変換中の文字は、ここで確定して本文に入れる
+        LineUITextView.commitMarkedTextInFocus()
+        guard let place = currentImagePlace else { return }
+        imagePlace = place
+        isAsking = true
+        isPickingImages = true
+    }
+
+    private func finishPicking() {
+        guard let place = imagePlace else { return }
+        imagePlace = nil
+        let items = pickedImages
+        pickedImages = []
+        resumeWriting(place.lineID, offset: place.cursor)
+        guard !items.isEmpty else { return }
+        addImages(count: items.count, at: place) { index, directory in
+            guard let data = try? await items[index].loadTransferable(type: Data.self) else { return nil }
+            return await Task.detached(priority: .userInitiated) {
+                let source = directory.appendingPathComponent("source-\(index)")
+                guard (try? data.write(to: source)) != nil else { return nil }
+                return try? ShareImage.prepare(source, in: directory, name: "photo-\(index + 1)")
+            }.value
+        }
+    }
+
+    private func pasteImages(_ providers: [NSItemProvider]) {
+        guard canEdit, let place = currentImagePlace else { return }
+        let images = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
+        addImages(count: images.count, at: place) { index, directory in
+            await ShareImage.load(images[index], in: directory, name: "photo-\(index + 1)")
+        }
+    }
+
+    /// 画像を順に読んで送れる大きさにし、そろったらまとめて足す（「戻す」では1回で全部戻る）。
+    private func addImages(
+        count: Int, at place: ImagePlace, load: @escaping @MainActor (Int, URL) async -> ShareImage?
+    ) {
+        Task { @MainActor in
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("images-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            var loaded: [(image: SharedNote.Image, data: Data)] = []
+            for index in 0 ..< count {
+                if let photo = await load(index, directory), let data = try? Data(contentsOf: photo.file) {
+                    loaded.append((photo.image, data))
+                }
+            }
+            if loaded.count < count { guide = EditGuide("読み込めない画像がありました") }
+            // 読んでいる間に、行が送られてIDが替わったり、消えたりしていることがある
+            var after = place.after
+            if let id = after, lines.line(id) == nil {
+                let sent = await model.resolvedID(id)
+                after = lines.line(sent) != nil ? sent : lines.last?.id
+            }
+            insertImages(loaded, after: after)
+        }
+    }
+
+    private func insertImages(_ images: [(image: SharedNote.Image, data: Data)], after: String?) {
+        var after = after
+        history.beginGroup()
+        withAnimation(switchAnimation) {
+            for (image, data) in images {
+                let id = NoteStore.newLocalID()
+                guard let stored = try? NoteStore.imageBlock(id: id) else { continue }
+                history.record(.remove(id: id))
+                lines.insertLine(EditLine(stored: stored, editable: true), after: after)
+                chain.enqueue { [model, pageID = pageID, after] in
+                    await model.insertImage(pageID: pageID, after: after, image: image, data: data, id: id)
+                }
+                after = id
+            }
+        }
+        history.endGroup()
     }
 
     // MARK: - 戻す（docs/editing.md 2.13、issue #149）
@@ -1659,6 +1775,7 @@ struct EditableLineRow: View {
     var currentBlock: (() -> EditableBlock?)?
     var onStyle: ((EditableBlock) -> Void)?
     var onLink: ((Range<Int>, String?) -> Void)?
+    var onPasteImages: (([NSItemProvider]) -> Void)?
     var onCalendarOnly: ((Bool) -> Void)?
 
     /// 種類が変わっても入力欄は同じものを使い続けるよう、どの種類も同じ形に並べる。
@@ -1778,6 +1895,7 @@ struct EditableLineRow: View {
             onStyle: onStyle,
             onLink: onLink,
             allowsDates: true,
+            onPasteImages: onPasteImages,
             onCalendarOnly: onCalendarOnly
         )
         .accessibilityAddTraits([.heading1, .heading2, .heading3].contains(block.kind) ? .isHeader : [])

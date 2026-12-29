@@ -11,6 +11,8 @@ public actor NoteStore {
 
     let db: SQLiteConnection
     private let searchIndex: SearchIndex
+    /// ノートに足して、まだ送っていない画像
+    public nonisolated let pendingImages: PendingImages
     let encoder = JSONEncoder()
     let decoder = JSONDecoder()
     /// 一覧の＋で作り、まだ画面を閉じていないノート（仮のID）。何か書くまでは作成を送らない（空なら作らないため）。
@@ -33,6 +35,7 @@ public actor NoteStore {
 
     init(url: URL, searchIndex: SearchIndex) throws {
         self.searchIndex = searchIndex
+        pendingImages = PendingImages(directory: url.deletingLastPathComponent().appendingPathComponent("PendingImages", isDirectory: true))
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(),
             withIntermediateDirectories: true
@@ -617,6 +620,7 @@ public actor NoteStore {
         DELETE FROM pending_checks; DELETE FROM notices;
         DELETE FROM pending_edits; DELETE FROM kept_edits; DELETE FROM id_aliases;
         """)
+        pendingImages.removeAll()
     }
 }
 

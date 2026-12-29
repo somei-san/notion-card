@@ -158,6 +158,42 @@ final class MoreFlowTests: UITestCase {
         waitToDisappear(button)
     }
 
+    /// 画像を足す：貼り付けると書いている行のすぐ下に入り、「戻す」で消える。「Aa」からは写真を選ぶ画面が開く
+    func testAddImage() {
+        launch()
+        openNote("旅行の計画")
+        let before = notionLines(of: "trip").map(\.type)
+        let line = textLine("海の近く")
+        tap(line)
+        waitForFocus(line)
+        UIPasteboard.general.image = UIGraphicsImageRenderer(size: CGSize(width: 300, height: 200)).image { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
+        }
+        app.typeKey("v", modifierFlags: .command)
+        waitForNotion("貼り付けた画像") { notionLines(of: "trip").map(\.type).filter { $0 == "image" }.count == before.filter { $0 == "image" }.count + 1 }
+        let types = notionLines(of: "trip").map(\.type)
+        XCTAssertEqual(types.firstIndex(of: "image"), 1, "書いている行のすぐ下")
+        wait(app.buttons["画像"])
+        waitForFocus(line)
+
+        // 閉じて読み直しても出る。「戻す」で消える
+        closeKeyboard()
+        wait(app.buttons["画像"])
+        XCTAssertFalse(app.staticTexts["画像を読み込めませんでした"].exists)
+        tap(app.buttons["元に戻す"])
+        waitForNotion("元の本文") { notionLines(of: "trip").map(\.type) == before }
+
+        // 「Aa」の「画像」で、写真を選ぶ画面が開く。やめると、書いていた行に戻る
+        tap(line)
+        waitForFocus(line)
+        tap(app.buttons["行の種類"])
+        tap(app.buttons["画像"])
+        let cancel = app.buttons.matching(NSPredicate(format: "label IN %@", ["キャンセル", "Cancel", "閉じる"])).firstMatch
+        tap(cancel)
+        waitForFocus(line)
+    }
+
     /// 段組みの中を書く：改行した行は同じ列に入り、列の先頭で消しても前の列とつながらない
     func testEditColumns() {
         launch()

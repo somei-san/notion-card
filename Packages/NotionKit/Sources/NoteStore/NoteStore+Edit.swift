@@ -129,18 +129,60 @@ extension NoteStore {
         at now: Date = Date()
     ) throws -> String {
         let blockID = id ?? PendingEdit.newLocalID()
+        try insert(pageID: rawPageID, after: rawAfterBlockID, id: blockID, block: block, image: nil,
+                   json: try block.storedJSON(id: blockID, editedAt: now), at: now)
+        return blockID
+    }
+
+    /// 画像を足す（docs/editing.md 2.14）。端末に残し、Notionへは送信待ちの列から送る。
+    /// - Parameters:
+    ///   - data: 送る画像。送れる大きさ（`NotionClient.maxUploadBytes`）にしておく。
+    ///   - id: 画面で先に振った仮のID
+    public func insertImage(
+        pageID: String, after afterBlockID: String?, image: SharedNote.Image, data: Data, id: String, at now: Date = Date()
+    ) throws {
+        try pendingImages.save(data, blockID: id)
+        do {
+            try insert(pageID: pageID, after: afterBlockID, id: id, block: EditableBlock(kind: .paragraph, text: ""), image: image,
+                       json: try Self.imageJSON(id: id, editedAt: now), at: now)
+        } catch {
+            pendingImages.remove(blockID: id)
+            throw error
+        }
+    }
+
+    /// 足したばかりで、まだNotionに無い画像の行。
+    public static func imageBlock(id: String, at now: Date = Date()) throws -> StoredBlock {
+        StoredBlock(block: try Block.decode(json: imageJSON(id: id, editedAt: now)), children: [])
+    }
+
+    private static func imageJSON(id: String, editedAt: Date) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "object": "block", "id": id, "type": "image", "has_children": false, "in_trash": false,
+            "created_time": EditableBlock.timestamp(editedAt), "last_edited_time": EditableBlock.timestamp(editedAt),
+            "image": ["type": "file_upload", "caption": [Any]()] as [String: Any],
+        ] as [String: Any], options: [.sortedKeys])
+    }
+
+    /// 送り終わった画像を片付ける（起動ごとに1回）。
+    public func prunePendingImages() throws {
+        pendingImages.prune(keeping: Set(try editQueue().entries.compactMap(\.edit.blockID)))
+    }
+
+    private func insert(
+        pageID rawPageID: String, after rawAfterBlockID: String?, id blockID: String,
+        block: EditableBlock, image: SharedNote.Image?, json: Data, at now: Date
+    ) throws {
         let pageID = try resolvedID(rawPageID)
         let afterBlockID = try rawAfterBlockID.map(resolvedID)
         let parentID = try afterBlockID.flatMap { try self.parentID(pageID: pageID, of: $0) } ?? pageID
         try db.transaction {
-            try insertLocalBlock(pageID: pageID, parentID: parentID, after: afterBlockID, id: blockID,
-                                 json: try block.storedJSON(id: blockID, editedAt: now))
+            try insertLocalBlock(pageID: pageID, parentID: parentID, after: afterBlockID, id: blockID, json: json)
             try enqueue(.insertBlock(.init(blockID: blockID, pageID: pageID, afterBlockID: afterBlockID, block: block,
-                                        parentID: parentID == pageID ? nil : parentID)))
+                                        parentID: parentID == pageID ? nil : parentID, image: image)))
             try touch(pageID: pageID, at: now)
         }
         try recomputeSummary(pageID: pageID)
-        return blockID
     }
 
     /// ブロックの文字・種類・チェックを書き換える。書けないブロックなら何もしない。
@@ -165,11 +207,12 @@ extension NoteStore {
         try recomputeSummary(pageID: pageID)
     }
 
-    /// ブロックを消す。書けないブロックは消さない（Notionで消す）。
+    /// ブロックを消す。書けないブロックは消さない（Notionで消す）。画像だけは、足したのを「戻す」ときに消す。
     public func deleteBlock(pageID rawPageID: String, blockID rawBlockID: String, at now: Date = Date()) throws {
         let pageID = try resolvedID(rawPageID)
         let blockID = try resolvedID(rawBlockID)
-        guard let before = try pendingCheckBefore(blockID: blockID) ?? editableBlock(pageID: pageID, blockID: blockID) else { return }
+        let before = try pendingCheckBefore(blockID: blockID) ?? editableBlock(pageID: pageID, blockID: blockID)
+        guard try before != nil || isImage(pageID: pageID, blockID: blockID) else { return }
         try db.transaction {
             try db.prepare("DELETE FROM pending_checks WHERE block_id = ?").run(.text(blockID))
             try deleteLocalBlock(pageID: pageID, blockID: blockID)
@@ -196,13 +239,13 @@ extension NoteStore {
         let afterBlockID = try rawAfterBlockID.map(resolvedID)
         try db.transaction {
             var queue = try editQueue()
-            if try blockJSON(pageID: pageID, blockID: deletedID) == nil, let delete = queue.cancelDelete(blockID: deletedID) {
+            if try blockJSON(pageID: pageID, blockID: deletedID) == nil, let before = queue.cancelDelete(blockID: deletedID)?.before {
                 try writeQueue(queue)
                 try insertLocalBlock(pageID: pageID, parentID: parentID, after: afterBlockID, id: deletedID,
                                      json: try block.storedJSON(id: deletedID, editedAt: now))
                 try addAlias(newID, deletedID)
                 // 消す前に書き換えていた分は「消す」にまとめてあったので、積み直す
-                try enqueue(.updateBlock(.init(blockID: deletedID, pageID: pageID, before: delete.before, after: block)))
+                try enqueue(.updateBlock(.init(blockID: deletedID, pageID: pageID, before: before, after: block)))
             } else {
                 try insertLocalBlock(pageID: pageID, parentID: parentID, after: afterBlockID, id: newID,
                                      json: try block.storedJSON(id: newID, editedAt: now))
@@ -412,7 +455,12 @@ extension NoteStore {
         try statement.bind(.text(pageID))
         guard try statement.step() else { return true }
         guard Self.isBlank(statement.text(0)) else { return false }
-        return try blocks(pageID: pageID).allSatisfy { Self.isBlank($0.block.plainText) }
+        return try blocks(pageID: pageID).allSatisfy { Self.isBlank($0.block.plainText) && $0.block.type != "image" }
+    }
+
+    private func isImage(pageID: String, blockID: String) throws -> Bool {
+        guard let json = try blockJSON(pageID: pageID, blockID: blockID) else { return false }
+        return (try? Block.decode(json: json))?.type == "image"
     }
 
     static func isBlank(_ text: String) -> Bool {
@@ -653,8 +701,10 @@ extension NoteStore {
             return true
         }
         if Self.isBlank(title) {
-            let fallback = Self.fallbackTitle(from: try blocks(pageID: pageID).map { $0.block.plainText })
-            if !fallback.isEmpty { try setTitle(pageID: pageID, title: fallback, at: now) }
+            var fallback = Self.fallbackTitle(from: try blocks(pageID: pageID).map { $0.block.plainText })
+            // 画像だけのノートは、共有ボタンから入れたときと同じ付け方にする
+            if fallback.isEmpty { fallback = SharedNote.photoTitle(now) }
+            try setTitle(pageID: pageID, title: fallback, at: now)
         }
         return false
     }
