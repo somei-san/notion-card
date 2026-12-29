@@ -339,6 +339,31 @@ final class MoreFlowTests: UITestCase {
         }
     }
 
+    /// 箇条書きの「•」を少し押してつかみ、動かす。すぐ離せば、行の先頭から書き始める
+    func testDragListItem() {
+        launch()
+        openNote("基本のカレー")
+        let names = { self.notionLines(of: "curry").map(\.text) }
+        let onion = handle("玉ねぎ 2個")
+        wait(onion)
+        onion.press(forDuration: 0.6, thenDragTo: handle("じゃがいも 3個"), withVelocity: .slow, thenHoldForDuration: 0.3)
+        tap(app.alerts.buttons["キャンセル"])
+        waitToDisappear(app.alerts.firstMatch)
+        // 元の場所へ戻る動きが終わるまで待つ
+        waitUntilStill(textLine("玉ねぎ 2個"))
+        XCTAssertLessThan(textLine("玉ねぎ 2個").frame.minY, textLine("にんじん 1本").frame.minY, "やめたら元の場所")
+
+        onion.press(forDuration: 0.6, thenDragTo: handle("じゃがいも 3個"), withVelocity: .slow, thenHoldForDuration: 0.3)
+        tap(app.alerts.buttons["動かす"])
+        waitForNotion("動かした箇条書き") {
+            Array(names().dropFirst(2).prefix(3)) == ["にんじん 1本", "じゃがいも 3個", "玉ねぎ 2個"]
+        }
+        handle("にんじん 1本").tap()
+        waitForFocus(textLine("にんじん 1本"))
+        type("赤い")
+        waitForNotion("行の先頭に書いた文字") { names().contains("赤いにんじん 1本") }
+    }
+
     /// 並べ替えのつまみ。
     private func handle(_ text: String) -> XCUIElement {
         app.descendants(matching: .any)["\(text)を並び替える"]

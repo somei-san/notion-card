@@ -53,6 +53,8 @@ struct NoteDetailView: View {
     /// つまんで動かしている途中（issue #58）
     @State private var reorder: LineReorder?
     @State private var rowHeights = RowHeights()
+    /// 動かしている間、行ごとに、どの行と一緒によけるか（中の行は、並んでいる親と一緒に動く）
+    @State private var reorderOwners: [String: String] = [:]
     /// 動かしてよいか確認している並び替え。画面ではもう動かしてある
     @State private var moveToConfirm: LineMove?
     /// 動かし終わって収まるまで、中の行をまとめて動かす行（docs/editing.md 2.6）
@@ -76,10 +78,9 @@ struct NoteDetailView: View {
 
     /// 並び替え1回分。
     private struct LineMove: Equatable {
-        let id: String
-        let after: String?
-        /// 動かす前に、すぐ前にあった行（やめたときに戻す）
-        let from: String?
+        let move: LineIndent.Move
+        /// 元の場所（やめたときと、「戻す」で使う）
+        let back: LineIndent.Move
     }
 
     /// 確認している字下げと、終わったら戻るカーソルの位置。
@@ -514,9 +515,8 @@ struct NoteDetailView: View {
             let next = nextRow(checkedRows, after: position, in: shown)
             let flat = FlatLine.flatten(line, number: numbers[index], next: next)
             // つまんで動かしている行は、中の行とまとめて1枚の板に載せる
-            let isGrouped = line.id == groupedID
-            return (isGrouped ? Array(flat.prefix(1)) : flat).map {
-                ShownRow(position: position, content: .line($0, outermostID: line.id, grouped: isGrouped ? Array(flat.dropFirst()) : []))
+            return FlatLine.grouping(flat, under: groupedID).map {
+                ShownRow(position: position, content: .line($0.row, grouped: $0.inner))
             }
         }
         // 1つの ForEach に並べる。上下のまとまりや、字下げした行を別の ForEach に分けると、チェックや字下げで移るたびに
@@ -524,10 +524,11 @@ struct NoteDetailView: View {
         return VStack(alignment: .leading, spacing: 0) {
             ForEach(rows) { row in
                 switch row.content {
-                case let .line(flat, outermostID, grouped):
-                    reorderable(flat.line.id, outermostID: outermostID) {
+                case let .line(flat, grouped):
+                    reorderable(flat.line.id) {
                         flatRow(flat, context: context,
-                                handle: movable.contains(flat.line.id) ? handle(flat.line, movable: movable) : nil)
+                                handle: movable.contains(flat.line.id) ? handle(flat.line, movable: movable) : nil,
+                                grip: showsAddItem ? nil : listGrip(flat.line, rows: checkedRows))
                         if !grouped.isEmpty { flatRows(grouped, context: context).transition(.identity) }
                     }
                     // 付ける・付けないを行ごとに分けると、チェックで移るときに入力欄が作り直されるので、全部の行に付ける
@@ -547,7 +548,7 @@ struct NoteDetailView: View {
     private struct ShownRow: Identifiable {
         enum Content {
             /// - `grouped`: まとめて動かすために、この行と一緒に出す中の行
-            case line(FlatLine, outermostID: String, grouped: [FlatLine])
+            case line(FlatLine, grouped: [FlatLine])
             case other(CheckedGrouping.Row)
         }
 
@@ -557,7 +558,7 @@ struct NoteDetailView: View {
 
         var id: String {
             switch content {
-            case let .line(flat, _, _): return flat.line.id
+            case let .line(flat, _): return flat.line.id
             case let .other(row): return row.id
             }
         }
@@ -592,7 +593,7 @@ struct NoteDetailView: View {
     }
 
     /// 動かしているときの、浮いた見た目とずれを付ける。
-    private func reorderable(_ id: String, outermostID: String, @ViewBuilder content: () -> some View) -> some View {
+    private func reorderable(_ id: String, @ViewBuilder content: () -> some View) -> some View {
         let isLifted = reorder?.id == id
         return VStack(alignment: .leading, spacing: 0) { content() }
             .padding(.leading, handleInset)
@@ -603,7 +604,7 @@ struct NoteDetailView: View {
             .lifted(isLifted, inset: -12, reduceMotion: reduceMotion)
             // 中の文字とボックスが別々に動いて見えないよう、行を1つのまとまりとして動かす
             .geometryGroup()
-            .offset(y: reorder?.offset(of: outermostID) ?? 0)
+            .offset(y: reorder?.offset(of: reorderOwners[id] ?? id) ?? 0)
             // つまんだ行は指にぴったりつける。よける行だけ動きをつける
             .animation(isLifted || reduceMotion ? nil : ReorderMotion.settle, value: reorder?.target)
             .zIndex(isLifted ? 1 : 0)
@@ -622,7 +623,7 @@ struct NoteDetailView: View {
                     onStep: { step in
                         guard let index = movable.firstIndex(of: line.id), !isReordering else { return }
                         finishMove(line.id, LineReorder.destination(
-                            of: line.id, to: index + step, movable: movable, lineIDs: lines.map(\.id)
+                            of: line.id, to: index + step, movable: movable, lineIDs: siblings(of: line.id).map(\.id)
                         ))
                     }
                 )
@@ -630,6 +631,49 @@ struct NoteDetailView: View {
                 .offset(x: -ToDoLayout.pageMargin)
             }
             .offset(x: -ToDoLayout.handleInset))
+    }
+
+    /// 箇条書きの「•」や番号に重ねる、見えないつまみ（issue #143）。少し押すとつかめ、すぐ離すと行の先頭から書ける。
+    /// 同じ字下げの行の中で動かす。いちばん外側なら、ほかの種類の行の間へも動かせる。
+    private func listGrip(_ line: EditLine, rows: [CheckedGrouping.Row]) -> AnyView? {
+        guard canEdit, line.isListItem, let place = lines.place(of: line.id) else { return nil }
+        let movable: [String]
+        if place.parentID == nil {
+            movable = rows.compactMap { if case let .line(_, id) = $0, id != blankID { return id } else { return nil } }
+        } else {
+            movable = siblings(of: line.id).map(\.id)
+        }
+        return AnyView(
+            DragHandle(
+                label: handleLabel(line),
+                pressDuration: ReorderListLayout.rowPressDuration,
+                onBegin: { _ in beginReorder(line.id, movable: movable) },
+                onMove: { moveReorder($0) },
+                onEnd: { endReorder(commits: $0) },
+                onStep: { step in
+                    guard let index = movable.firstIndex(of: line.id), !isReordering else { return }
+                    finishMove(line.id, LineReorder.destination(
+                        of: line.id, to: index + step, movable: movable, lineIDs: siblings(of: line.id).map(\.id)
+                    ))
+                },
+                onTap: {
+                    if line.draft != nil {
+                        cursorRequest = .init(id: line.id, offset: 0)
+                        focusedID = line.id
+                    } else if let block = line.stored?.block, let message = EditGuide.message(for: block) {
+                        guide = EditGuide(message)
+                    }
+                }
+            )
+            .frame(width: ListLayout.textOffset + ListLayout.gripOutset, height: ListLayout.gripHeight)
+            .offset(x: -ListLayout.gripOutset)
+        )
+    }
+
+    /// 同じ親の中の行（その行も含む）。
+    private func siblings(of id: String) -> [EditLine] {
+        guard let parentID = lines.place(of: id)?.parentID else { return lines }
+        return lines.line(parentID)?.children ?? []
     }
 
     /// 読み上げに使う、行の文字（日付の印は日付にする）。
@@ -651,7 +695,12 @@ struct NoteDetailView: View {
         LineUITextView.commitMarkedTextInFocus()
         // 行の高さは、中の行も合わせたもの
         var heights: [String: CGFloat] = [:]
-        for line in lines { heights[line.id] = line.shownIDs.compactMap { rowHeights.values[$0] }.reduce(0, +) }
+        var owners: [String: String] = [:]
+        for line in siblings(of: id) {
+            heights[line.id] = line.shownIDs.compactMap { rowHeights.values[$0] }.reduce(0, +)
+            for inner in line.shownIDs { owners[inner] = line.id }
+        }
+        reorderOwners = owners
         groupedID = id
         reorder = LineReorder(id: id, ids: movable, heights: heights)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -667,7 +716,7 @@ struct NoteDetailView: View {
 
     private func endReorder(commits: Bool) {
         guard let finished = reorder else { return }
-        finishMove(finished.id, commits ? finished.destination(in: lines.map(\.id)) : .unchanged)
+        finishMove(finished.id, commits ? finished.destination(in: siblings(of: finished.id).map(\.id)) : .unchanged)
     }
 
     /// 画面の行を動かし、確認が要るなら出す。
@@ -680,9 +729,10 @@ struct NoteDetailView: View {
         }
         withAnimation(reduceMotion ? nil : ReorderMotion.settle) {
             reorder = nil
-            if case let .after(after) = destination, let index = lines.firstIndex(where: { $0.id == id }) {
-                move = LineMove(id: id, after: after, from: index > 0 ? lines[index - 1].id : nil)
-                lines.moveLine(id, after: after)
+            if case let .after(after) = destination, let back = lines.moveBack(id) {
+                let forward = LineIndent.Move(id: id, parentID: back.parentID, after: after)
+                move = LineMove(move: forward, back: back)
+                lines.apply(forward)
             }
         }
         guard let move else {
@@ -698,9 +748,9 @@ struct NoteDetailView: View {
 
     private func commitMove(_ move: LineMove) {
         moveToConfirm = nil
-        history.record(.move(.init(id: move.id, parentID: nil, after: move.from)))
+        history.record(.move(move.back))
         chain.enqueue { [model, pageID = pageID] in
-            await model.moveBlock(pageID: pageID, blockID: move.id, after: move.after)
+            await model.moveBlock(pageID: pageID, blockID: move.move.id, under: move.move.parentID, after: move.move.after)
         }
         reloadAfterReorder()
     }
@@ -708,7 +758,7 @@ struct NoteDetailView: View {
     private func cancelMove(_ move: LineMove) {
         moveToConfirm = nil
         withAnimation(reduceMotion ? nil : ReorderMotion.settle) {
-            lines.moveLine(move.id, after: move.from)
+            lines.apply(move.back)
         }
         reloadAfterReorder()
     }
@@ -720,7 +770,7 @@ struct NoteDetailView: View {
         Task { await reload() }
     }
 
-    private func flatRow(_ flat: FlatLine, context: BlockContext, handle: AnyView? = nil) -> some View {
+    private func flatRow(_ flat: FlatLine, context: BlockContext, handle: AnyView? = nil, grip: AnyView? = nil) -> some View {
         let line = flat.line
         let number = flat.number
         let depth = flat.depth
@@ -767,6 +817,7 @@ struct NoteDetailView: View {
             }
         }
         .overlay(alignment: .leading) { handle }
+        .overlay(alignment: .topLeading) { grip }
         .padding(.leading, flat.indent)
     }
 
@@ -1545,6 +1596,15 @@ struct FlatLine: Identifiable {
         let row = FlatLine(line: line, number: number, depth: depth, indent: indent, next: children.first?.asNext ?? next)
         let childIndent = line.isListItem ? ListLayout.childIndent : ListLayout.otherChildIndent
         return [row] + flatten(children, depth: depth + 1, indent: indent + childIndent, next: next)
+    }
+}
+
+extension FlatLine {
+    /// `id` の行と、その中の行を、1つにまとめる。ほかの行はそのまま。
+    static func grouping(_ rows: [FlatLine], under id: String?) -> [(row: FlatLine, inner: [FlatLine])] {
+        guard let id, let index = rows.firstIndex(where: { $0.id == id }) else { return rows.map { ($0, []) } }
+        let inner = rows[(index + 1)...].prefix { $0.depth > rows[index].depth }
+        return rows[..<index].map { ($0, []) } + [(rows[index], Array(inner))] + rows[(index + 1 + inner.count)...].map { ($0, []) }
     }
 }
 

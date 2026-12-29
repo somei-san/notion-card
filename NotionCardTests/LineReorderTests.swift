@@ -46,14 +46,31 @@ final class LineReorderTests: XCTestCase {
 
     func testMoveLine() {
         var lines = ["a", "b", "c"].map { EditLine(id: $0, draft: EditableBlock(kind: .toDo, text: $0)) }
-        lines.moveLine("c", after: "a")
+        lines.apply(.init(id: "c", parentID: nil, after: "a"))
         XCTAssertEqual(lines.map(\.id), ["a", "c", "b"])
-        lines.moveLine("a", after: "b")
+        lines.apply(.init(id: "a", parentID: nil, after: "b"))
         XCTAssertEqual(lines.map(\.id), ["c", "b", "a"])
-        lines.moveLine("a", after: nil)
+        lines.apply(.init(id: "a", parentID: nil, after: nil))
         XCTAssertEqual(lines.map(\.id), ["a", "c", "b"])
-        lines.moveLine("a", after: "消えた行")
+        lines.apply(.init(id: "a", parentID: nil, after: "消えた行"))
         XCTAssertEqual(lines.map(\.id), ["a", "c", "b"], "目印の行が無ければ動かさない")
+    }
+
+    /// 動かす行は、中の行とまとめて1枚の板に載せる。字下げした箇条書きだけを動かすとき（issue #143）は、その中の行だけ。
+    func testGroupsInnerLinesOfMovedLine() {
+        func line(_ id: String, _ children: [EditLine] = []) -> EditLine {
+            var line = EditLine(id: id, draft: EditableBlock(kind: .bulletedListItem, text: id))
+            line.children = children
+            return line
+        }
+        let flat = FlatLine.flatten([line("a", [line("b", [line("c")]), line("d")])])
+        func grouped(_ id: String?) -> [[String]] {
+            FlatLine.grouping(flat, under: id).map { [$0.row.id] + $0.inner.map(\.id) }
+        }
+        XCTAssertEqual(grouped(nil), [["a"], ["b"], ["c"], ["d"]])
+        XCTAssertEqual(grouped("a"), [["a", "b", "c", "d"]])
+        XCTAssertEqual(grouped("b"), [["a"], ["b", "c"], ["d"]])
+        XCTAssertEqual(grouped("ほかの行"), [["a"], ["b"], ["c"], ["d"]])
     }
 
     @MainActor
