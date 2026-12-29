@@ -108,6 +108,56 @@ final class MoreFlowTests: UITestCase {
         waitForNotion("中の行も一緒") { notionLines(of: moved).map(\.text) == ["宇宙の話と星"] }
     }
 
+    /// 戻す：打った文字、改行で足した行、消した行、チェックを、1つずつ戻す
+    func testUndo() {
+        launch()
+        openNote("読みたい本")
+        let undo = app.buttons["元に戻す"]
+        XCTAssertFalse(undo.exists, "何も変えていなければ出さない")
+        let books = { self.notionLines(of: "books").map(\.text) }
+        tap(textLine("はじめての編み物"))
+        waitForFocus(textLine("はじめての編み物"))
+        XCTAssertFalse(undo.isEnabled)
+
+        type("\n")
+        type("宇宙の話")
+        waitForNotion("足した行") { books() == ["星の図鑑", "はじめての編み物", "宇宙の話"] }
+        tapUntilDisabled(undo)
+        waitForNotion("足す前") { books() == ["星の図鑑", "はじめての編み物"] }
+        waitForFocus(textLine("はじめての編み物"))
+
+        // 送り終えた行を消して、作り直す
+        type("\n")
+        type("海の話")
+        waitForNotion("足した行") { books().last == "海の話" }
+        type(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+        waitForNotion("消した文字") { books().last == "" }
+        tap(undo)
+        waitForNotion("戻した文字") { books().last == "海の話" }
+        closeKeyboard()
+        XCTAssertTrue(undo.exists, "キーボードを閉じても戻せる")
+        goBack()
+
+        openNote("週末の買い物")
+        let milk = app.buttons["牛乳"]
+        waitForValue(milk, "未完了")
+        milk.tap()
+        let onlyInApp = button(containing: "このアプリの表示だけ")
+        tap(onlyInApp)
+        waitToDisappear(onlyInApp)
+        waitForValue(milk, "完了")
+        tap(undo)
+        waitForValue(milk, "未完了")
+        waitForNotion("戻したチェック") { notionLines(of: "shopping").first { $0.id == "milk" }?.checked == false }
+        waitToDisappear(undo)
+    }
+
+    /// 打った文字は、間が空くと分けて戻るので、戻すものが無くなるまで押す。
+    private func tapUntilDisabled(_ button: XCUIElement) {
+        for _ in 0..<10 where button.isEnabled { button.tap() }
+        XCTAssertFalse(button.isEnabled)
+    }
+
     /// 段組みの中を書く：改行した行は同じ列に入り、列の先頭で消しても前の列とつながらない
     func testEditColumns() {
         launch()

@@ -610,6 +610,17 @@ final class AppModel {
         sendPendingEdits()
     }
 
+    /// 消した行を戻す（issue #149）。`newID` は画面で先に振った仮のID。
+    func restoreBlock(
+        pageID: String, deletedID: String, as newID: String, block: EditableBlock, under parentID: String?, after afterBlockID: String?
+    ) async {
+        try? await noteStore.restoreBlock(
+            pageID: pageID, deletedID: deletedID, as: newID, block: block, under: parentID, after: afterBlockID
+        )
+        await editsChanged()
+        sendPendingEdits()
+    }
+
     /// 行を並び替える（issue #58）・別の行の中や外へ動かす（issue #150）。
     func moveBlock(pageID: String, blockID: String, under parentID: String? = nil, after afterBlockID: String?) async {
         try? await noteStore.moveBlock(pageID: pageID, blockID: blockID, under: parentID, after: afterBlockID)

@@ -66,6 +66,50 @@ final class MoveBlockTests: XCTestCase {
         XCTAssertEqual(writes, ["PATCH /v1/blocks/p1/children", "DELETE /v1/blocks/t4"])
     }
 
+    // MARK: - 消した行を戻す（issue #149）
+
+    func testRestoreBeforeSendingKeepsTheBlock() async throws {
+        let milk = EditableBlock(kind: .toDo, text: "牛乳 2本")
+        try await store.updateBlock(pageID: "p1", blockID: "t2", to: milk)
+        try await store.deleteBlock(pageID: "p1", blockID: "t2")
+        let newID = NoteStore.newLocalID()
+        try await store.restoreBlock(pageID: "p1", deletedID: "t2", as: newID, block: milk, under: nil, after: "t1")
+        let texts = try await local()
+        XCTAssertEqual(texts, ["卵", "牛乳 2本", "パン", "トマト"])
+        // 戻した行は、画面で振ったIDのまま続けて書ける
+        try await store.updateBlock(pageID: "p1", blockID: newID, to: EditableBlock(kind: .toDo, text: "牛乳 3本"))
+
+        try await sender.flush()
+
+        XCTAssertEqual(remote, ["卵", "牛乳 3本", "パン", "トマト"])
+        XCTAssertEqual(notion.body(of: "p1").map(\.id), ["t1", "t2", "t3", "t4"], "消していないので、作り直さない")
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertTrue(kept.isEmpty)
+    }
+
+    func testRestoreAfterSendingMakesItAgain() async throws {
+        try await store.deleteBlock(pageID: "p1", blockID: "t1")
+        try await sender.flush()
+        XCTAssertEqual(remote, ["牛乳", "パン", "トマト"])
+        let newID = NoteStore.newLocalID()
+        try await store.restoreBlock(pageID: "p1", deletedID: "t1", as: newID, block: EditableBlock(kind: .toDo, text: "卵"),
+                                     under: nil, after: nil)
+        try await sender.flush()
+        XCTAssertEqual(remote, ["卵", "牛乳", "パン", "トマト"])
+        let texts = try await local()
+        XCTAssertEqual(texts, remote)
+    }
+
+    func testRestoreLineThatWasNeverSent() async throws {
+        let id = NoteStore.newLocalID(), again = NoteStore.newLocalID()
+        let block = EditableBlock(kind: .toDo, text: "豆腐")
+        try await store.insertBlock(pageID: "p1", after: "t2", block: block, id: id)
+        try await store.deleteBlock(pageID: "p1", blockID: id)
+        try await store.restoreBlock(pageID: "p1", deletedID: id, as: again, block: block, under: nil, after: "t2")
+        try await sender.flush()
+        XCTAssertEqual(remote, ["卵", "牛乳", "豆腐", "パン", "トマト"])
+    }
+
     func testMovesToTopAndDown() async throws {
         try await store.moveBlock(pageID: "p1", blockID: "t3", after: nil)
         try await store.moveBlock(pageID: "p1", blockID: "t1", after: "t4")

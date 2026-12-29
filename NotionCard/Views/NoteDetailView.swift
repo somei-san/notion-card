@@ -69,6 +69,10 @@ struct NoteDetailView: View {
     /// リンクや字下げの窓を出してから、元の行に戻るまで。書いている途中として扱い、行を読み直さない（送り終えて行のIDが替わると、付ける先を見失う）
     @State private var isAsking = false
 
+    /// 「戻す」で戻す分（issue #149）
+    @State private var history = LineHistory()
+    @Namespace private var glass
+
     private static let titleID = "title"
 
     /// 並び替え1回分。
@@ -156,6 +160,9 @@ struct NoteDetailView: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { focusedID = nil }
             }
+        }
+        .overlay(alignment: .bottomLeading) {
+            floatingUndo.animation(switchAnimation, value: history.isEmpty || focusedID != nil)
         }
         // 書いている行に重ならないよう、本文の見える範囲を帯の分だけ狭める。
         // カレンダーだけを開いているときも帯の「Notionで開く」を押せるよう、上の覆いの外に置く
@@ -270,6 +277,18 @@ struct NoteDetailView: View {
         }
     }
 
+    /// キーボードを閉じているときの「戻す」。何か変えたときだけ、左下に出す（docs/editing.md 2.13）。
+    @ViewBuilder
+    private var floatingUndo: some View {
+        if !history.isEmpty, focusedID == nil {
+            KeyboardToolbar.UndoButton(action: undo)
+                .barGlass(Capsule(), in: glass)
+                .padding(.leading, KeyboardToolbar.sideMargin)
+                .padding(.bottom, KeyboardToolbar.bottomMargin)
+                .transition(.opacity)
+        }
+    }
+
     private struct ReloadKey: Equatable {
         let edited: Date
         let revision: Int
@@ -288,6 +307,8 @@ struct NoteDetailView: View {
         var loaded: [StoredBlock] = []
         var loadedTitle: String?
         var readRevision: Int
+        /// 読み直して替わった行のID。Notionで書き換わっていたら nil（もう戻せない）
+        var renames: [String: String]?
         repeat {
             // 書いた内容が端末に書き込み終わってから読む。
             // 読んでいる間に次のチェックを押していたら読み直す（古い内容で上書きすると、押したチェックが一瞬戻る）
@@ -297,6 +318,12 @@ struct NoteDetailView: View {
             if resolved != resolvedPageID { resolvedPageID = resolved }
             loaded = await model.blocks(pageID: pageID)
             loadedTitle = await model.title(pageID: pageID)
+            renames = history.isEmpty || loadedTitle ?? titleDraft != titleDraft ? nil
+                : LineHistory.renames(from: lines, to: loaded.map { EditLine(stored: $0, editable: canEdit) })
+            for (old, new) in renames ?? [:] {
+                let resolved = await model.resolvedID(old)
+                if resolved != new { renames = nil }
+            }
         } while chain.revision != readRevision
         guard focusedID == nil, !isReordering, !isAsking else {
             reloadWhenDone = true
@@ -305,6 +332,7 @@ struct NoteDetailView: View {
         // 開いている間に専用の表示へ切り替わるときは、行が移るのが分かるように動かす
         let isOpen = blocks != nil
         blocks = loaded
+        if let renames { history.rename(renames) } else { history.removeAll() }
         justToggled = [:]
         updateLines(loaded.map { EditLine(stored: $0, editable: canEdit) }, animated: isOpen)
         // 一覧（current）は送信のあとに読み直すので、書いたばかりのタイトルは端末の保存データから読む
@@ -667,6 +695,7 @@ struct NoteDetailView: View {
 
     private func commitMove(_ move: LineMove) {
         moveToConfirm = nil
+        history.record(.move(.init(id: move.id, parentID: nil, after: move.from)))
         chain.enqueue { [model, pageID = pageID] in
             await model.moveBlock(pageID: pageID, blockID: move.id, after: move.after)
         }
@@ -854,6 +883,7 @@ struct NoteDetailView: View {
             onPick: { changeKind(to: $0) },
             onDone: { focusedID = nil },
             tagSuggestions: tagSuggestions,
+            undo: .init(action: history.isEmpty ? nil : { undo() }),
             indent: indentButtons
         )
     }
@@ -898,6 +928,9 @@ struct NoteDetailView: View {
     /// 本文から `#タグ` の文字を消して、タグの行にチップを足す。
     private func commitTag(_ option: SelectOption, lineID: String, query: HashtagQuery) {
         tagQuery = nil
+        history.beginGroup()
+        defer { history.endGroup() }
+        if !attachedTagNames.contains(option.name) { history.record(.detachTag(option)) }
         if lineID == Self.titleID {
             let result = TagInput.removing(query, from: titleDraft)
             titleChanged(result.text)
@@ -947,6 +980,11 @@ struct NoteDetailView: View {
 
     private func titleChanged(_ title: String) {
         guard title != titleDraft else { return }
+        history.record(.title(titleDraft), typing: Self.titleID)
+        writeTitle(title)
+    }
+
+    private func writeTitle(_ title: String) {
         titleDraft = title
         chain.enqueue { [model, pageID = pageID] in await model.setTitle(pageID: pageID, title: title) }
     }
@@ -967,7 +1005,8 @@ struct NoteDetailView: View {
             return
         }
         guard let line = lines.line(id), let draft = line.draft, draft.text != text else { return }
-        save(LineEditing.typing(text, in: draft, canChangeKind: line.canChangeKind), to: id)
+        let typed = LineEditing.typing(text, in: draft, canChangeKind: line.canChangeKind)
+        save(typed, to: id, typing: typed.kind == draft.kind)
     }
 
     /// 「＋」で出した、まだ本文に入れていない空の項目を書いているか。
@@ -984,6 +1023,7 @@ struct NoteDetailView: View {
         let position = addPosition
         let id = blankID
         let afterID = position > 0 ? lines[position - 1].id : nil
+        history.record(.remove(id: id))
         lines.insert(EditLine(id: id, draft: block), at: position)
         blankID = NoteStore.newLocalID()
         isAddingItem = false
@@ -1026,7 +1066,15 @@ struct NoteDetailView: View {
 
     private var switchAnimation: Animation? { SwitchMotion.animation(reduceMotion: reduceMotion) }
 
-    private func save(_ draft: EditableBlock, to id: String) {
+    /// - Parameter typing: 文字を打っただけ（続けて打った分は、まとめて戻す）
+    private func save(_ draft: EditableBlock, to id: String, typing: Bool = false) {
+        if let before = lines.line(id)?.draft, before != draft {
+            history.record(.draft(id: id, before), typing: typing ? id : nil)
+        }
+        write(draft, to: id)
+    }
+
+    private func write(_ draft: EditableBlock, to id: String) {
         lines.updateLine(id) { $0.draft = draft }
         chain.enqueue { [model, pageID = pageID] in await model.editBlock(pageID: pageID, blockID: id, to: draft) }
     }
@@ -1042,8 +1090,10 @@ struct NoteDetailView: View {
         case let .convert(block):
             if line.canChangeKind { save(block, to: id) } else { guide = EditGuide(EditGuide.kindOfParent) }
         case let .split(current, next):
+            history.beginGroup()
             save(current, to: id)
-            insertLine(next, after: id)
+            history.record(.remove(id: insertLine(next, after: id)))
+            history.endGroup()
         }
     }
 
@@ -1085,8 +1135,10 @@ struct NoteDetailView: View {
         case let .merge(merged, cursor):
             guard let previous else { return }
             moveCursor(to: previous.id, offset: cursor)
+            history.beginGroup()
             save(merged, to: previous.id)
             removeLine(id)
+            history.endGroup()
         case .delete:
             if let previous, let draft = previous.draft {
                 moveCursor(to: previous.id, offset: draft.text.count)
@@ -1107,12 +1159,20 @@ struct NoteDetailView: View {
     }
 
     private func removeLine(_ id: String) {
+        if let draft = lines.line(id)?.draft, let place = lines.moveBack(id) {
+            history.record(.restore(id: id, draft, parentID: place.parentID, after: place.after))
+        }
+        deleteLine(id)
+    }
+
+    private func deleteLine(_ id: String) {
         lines.removeLine(id)
         chain.enqueue { [model, pageID = pageID] in await model.deleteBlock(pageID: pageID, blockID: id) }
     }
 
-    /// `afterID` の行と同じ字下げで、すぐ後ろに行を足して書き始める。nil ならいちばん上。
-    private func insertLine(_ block: EditableBlock, after afterID: String?) {
+    /// `afterID` の行と同じ字下げで、すぐ後ろに行を足して書き始める。nil ならいちばん上。足した行のIDを返す。
+    @discardableResult
+    private func insertLine(_ block: EditableBlock, after afterID: String?) -> String {
         let id = NoteStore.newLocalID()
         lines.insertLine(EditLine(id: id, draft: block), after: afterID)
         chain.enqueue { [model, pageID = pageID] in
@@ -1120,6 +1180,97 @@ struct NoteDetailView: View {
         }
         cursorRequest = .init(id: id, offset: 0)
         focusedID = id
+        return id
+    }
+
+    // MARK: - 戻す（docs/editing.md 2.13、issue #149）
+
+    private func undo() {
+        guard !isReordering, !isAsking else { return }
+        if isCalendarOnly { focusedID = nil }
+        // 変換中の文字は確定してから戻す（戻すのは、その変換した文字）
+        LineUITextView.commitMarkedTextInFocus()
+        guard let step = history.popLast() else { return }
+        tagQuery = nil
+        guide = nil
+        let isWriting = focusedID != nil
+        let cursor = isWriting ? cursorAfterUndo(step) : nil
+        if let cursor, cursor.id != focusedID {
+            // 書いている行が消える前に移る（消えてから移ると、キーボードが一度隠れる）
+            LineUITextView.moveFocus(to: cursor.id, offset: cursor.offset)
+        }
+        var restoredID: String?
+        withAnimation(switchAnimation) {
+            var changes = step.changes
+            while !changes.isEmpty {
+                let change = changes.removeFirst()
+                guard case let .restore(oldID, block, parentID, after) = change else {
+                    revert(change)
+                    continue
+                }
+                let newID = NoteStore.newLocalID()
+                lines.restore(EditLine(id: newID, draft: block), parentID: parentID, after: after)
+                chain.enqueue { [model, pageID = pageID] in
+                    await model.restoreBlock(pageID: pageID, deletedID: oldID, as: newID, block: block, under: parentID, after: after)
+                }
+                history.rename([oldID: newID])
+                changes = changes.map { $0.renamed([oldID: newID]) }
+                restoredID = newID
+            }
+        }
+        guard isWriting else { return }
+        if let restoredID {
+            cursorRequest = .init(id: restoredID, offset: 0)
+            focusedID = restoredID
+        } else if let cursor {
+            cursorRequest = .init(id: cursor.id, offset: cursor.offset)
+            focusedID = cursor.id
+        } else if let id = focusedID, id != Self.titleID, id != blankID, lines.line(id) == nil {
+            focusedID = nil
+        }
+    }
+
+    /// 書いている途中で戻したとき、カーソルを移す行と位置。今の行のままでよければ nil。
+    private func cursorAfterUndo(_ step: LineHistory.Step) -> LineTextView.CursorRequest? {
+        for change in step.changes {
+            switch change {
+            case let .draft(id, block):
+                guard let current = lines.line(id)?.draft else { continue }
+                return .init(id: id, offset: LineHistory.cursor(from: current.text, to: block.text))
+            case let .title(title):
+                return .init(id: Self.titleID, offset: LineHistory.cursor(from: titleDraft, to: title))
+            default:
+                continue
+            }
+        }
+        // 足した行だけを消すとき：すぐ上の行の末尾へ
+        guard case let .remove(id)? = step.changes.first, id == focusedID,
+              let previousID = lines.moveBack(id)?.after, let previous = lines.line(previousID)?.draft
+        else { return nil }
+        return .init(id: previousID, offset: previous.text.count)
+    }
+
+    private func revert(_ change: LineHistory.Change) {
+        switch change {
+        case let .draft(id, block):
+            if lines.line(id)?.draft != nil { write(block, to: id) }
+        case let .checked(id, checked):
+            if let line = lines.line(id), line.isCheckedToDo != checked { toggle(id, checked, records: false) }
+        case let .remove(id):
+            // 中に行があれば残す（一緒に消えてしまうため）
+            if lines.line(id)?.children.isEmpty == true { deleteLine(id) }
+        case let .move(move):
+            lines.apply(move)
+            chain.enqueue { [model, pageID = pageID] in
+                await model.moveBlock(pageID: pageID, blockID: move.id, under: move.parentID, after: move.after)
+            }
+        case let .title(title):
+            writeTitle(title)
+        case let .detachTag(option):
+            setTag(option, on: false)
+        case .restore:
+            break
+        }
     }
 
     /// 「＋」を押したとき：空の項目を1つ出して書き始める。未チェックの最後がもう空の項目なら、そこへ移る。
@@ -1201,9 +1352,14 @@ struct NoteDetailView: View {
     }
 
     private func apply(_ indent: LineIndent) {
+        history.beginGroup()
         withAnimation(switchAnimation) {
-            for move in indent.moves { lines.apply(move) }
+            for move in indent.moves {
+                if let back = lines.moveBack(move.id) { history.record(.move(back)) }
+                lines.apply(move)
+            }
         }
+        history.endGroup()
         chain.enqueue { [model, pageID = pageID] in
             for move in indent.moves {
                 await model.moveBlock(pageID: pageID, blockID: move.id, under: move.parentID, after: move.after)
@@ -1217,12 +1373,13 @@ struct NoteDetailView: View {
         resumeWriting(pending.lineID, offset: pending.cursor)
     }
 
-    private func toggle(_ blockID: String, _ checked: Bool) {
+    private func toggle(_ blockID: String, _ checked: Bool, records: Bool = true) {
         // 空の項目の四角を押したら、チェックせずに書き始める
         if blockID == blankID {
             focusedID = blankID
             return
         }
+        if records { history.record(.checked(id: blockID, !checked)) }
         // チェックが付くのと同時に、「チェック済み」へ移る
         withAnimation(switchAnimation) {
             if lines.line(blockID)?.draft != nil {
