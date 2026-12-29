@@ -1035,7 +1035,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     /// キーボードの代わりに出すもの（カレンダー、文字の色）。`isNew` でなければ中身だけ替える。
     func setInput(_ content: some View, height: CGFloat, isNew: Bool) {
         if isNew || inputHost == nil {
-            let host = UIHostingController(rootView: AnyView(content.inputPanelGlass()))
+            let host = UIHostingController(rootView: AnyView(content.inputPanelBackground()))
             host.safeAreaRegions = []
             host.view.backgroundColor = .clear
             host.view.frame = CGRect(x: 0, y: 0, width: window?.bounds.width ?? 390, height: height)
@@ -1043,7 +1043,7 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
             inputHost = host
             inputView = host.view
         } else {
-            inputHost?.rootView = AnyView(content.inputPanelGlass())
+            inputHost?.rootView = AnyView(content.inputPanelBackground())
         }
     }
 
