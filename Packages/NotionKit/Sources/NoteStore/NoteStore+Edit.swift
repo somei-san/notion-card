@@ -179,6 +179,41 @@ extension NoteStore {
         try recomputeSummary(pageID: pageID)
     }
 
+    /// 消したブロックを元の場所に戻す（issue #149）。
+    /// 「消す」をまだ送っていなければ取りやめるので、Notionのブロックはそのまま残る。送ったあとなら、同じ中身で作り直す。
+    /// - Parameters:
+    ///   - rawDeletedID: 消したブロック
+    ///   - newID: 画面で先に振った、戻した行の仮のID
+    ///   - rawParentID: 戻す先の親。nil ならページのすぐ下。
+    ///   - rawAfterBlockID: 親の中で、このブロックの後ろへ。nil なら先頭。
+    public func restoreBlock(
+        pageID rawPageID: String, deletedID rawDeletedID: String, as newID: String, block: EditableBlock,
+        under rawParentID: String?, after rawAfterBlockID: String?, at now: Date = Date()
+    ) throws {
+        let pageID = try resolvedID(rawPageID)
+        let deletedID = try resolvedID(rawDeletedID)
+        let parentID = try rawParentID.map(resolvedID) ?? pageID
+        let afterBlockID = try rawAfterBlockID.map(resolvedID)
+        try db.transaction {
+            var queue = try editQueue()
+            if try blockJSON(pageID: pageID, blockID: deletedID) == nil, let delete = queue.cancelDelete(blockID: deletedID) {
+                try writeQueue(queue)
+                try insertLocalBlock(pageID: pageID, parentID: parentID, after: afterBlockID, id: deletedID,
+                                     json: try block.storedJSON(id: deletedID, editedAt: now))
+                try addAlias(newID, deletedID)
+                // 消す前に書き換えていた分は「消す」にまとめてあったので、積み直す
+                try enqueue(.updateBlock(.init(blockID: deletedID, pageID: pageID, before: delete.before, after: block)))
+            } else {
+                try insertLocalBlock(pageID: pageID, parentID: parentID, after: afterBlockID, id: newID,
+                                     json: try block.storedJSON(id: newID, editedAt: now))
+                try enqueue(.insertBlock(.init(blockID: newID, pageID: pageID, afterBlockID: afterBlockID, block: block,
+                                               parentID: parentID == pageID ? nil : parentID)))
+            }
+            try touch(pageID: pageID, at: now)
+        }
+        try recomputeSummary(pageID: pageID)
+    }
+
     /// ブロックを、中の行ごと動かす（並び替え：issue #58、字下げの上げ下げ：issue #150）。
     /// - Parameters:
     ///   - rawParentID: 動かした先の親。nil ならページのすぐ下。

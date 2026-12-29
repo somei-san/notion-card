@@ -272,7 +272,7 @@ extension EditableBlock {
     }
 
     /// 同じ内容か。Notionがリンクの書き方をそろえただけの違いは、同じとみる。
-    func isSameContent(as other: EditableBlock) -> Bool {
+    public func isSameContent(as other: EditableBlock) -> Bool {
         func canonical(_ block: EditableBlock) -> EditableBlock {
             var block = block
             for index in block.runs.indices {

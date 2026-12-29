@@ -355,6 +355,15 @@ struct EditQueue: Equatable {
         append(.moveBlock(move))
     }
 
+    /// まだ送っていない「消す」をやめる（消した行を戻すとき）。無ければ nil。
+    mutating func cancelDelete(blockID: String) -> PendingEdit.DeleteBlock? {
+        guard let index = lastIndex(where: { if case let .deleteBlock(e) = $0 { return e.blockID == blockID }; return false }),
+              case let .deleteBlock(delete) = entries[index].edit
+        else { return nil }
+        entries.remove(at: index)
+        return delete
+    }
+
     /// 1件を、同じ順番のまま別の操作に入れ替える。
     mutating func replaceEntry(seq: Int, with edit: PendingEdit) {
         guard let index = entries.firstIndex(where: { $0.seq == seq }) else { return }

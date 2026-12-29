@@ -227,6 +227,63 @@ final class LineEditingTests: XCTestCase {
                        [.line(index: 1, id: "a"), .addItem, .checkedHeader(count: 1), .line(index: 2, id: "b")])
     }
 
+    // MARK: - 戻す（issue #149）
+
+    /// 続けて打った文字は1回で、間が空いたら別々に戻す。改行は、2行分を1回で戻す。
+    func testHistoryGroupsTyping() {
+        var history = LineHistory()
+        let start = Date(timeIntervalSince1970: 0)
+        history.record(.draft(id: "a", p("")), typing: "a", at: start)
+        history.record(.draft(id: "a", p("卵")), typing: "a", at: start + 0.5)
+        history.record(.draft(id: "a", p("卵と")), typing: "a", at: start + 1.4)
+        history.record(.draft(id: "a", p("卵と牛乳")), typing: "a", at: start + 3)
+        history.record(.draft(id: "b", p("")), typing: "b", at: start + 3.1)
+        history.beginGroup()
+        history.record(.draft(id: "b", p("パンと米")))
+        history.record(.remove(id: "c"))
+        history.endGroup()
+        history.rename(["c": "c2"])
+        XCTAssertEqual(history.popLast()?.changes, [.remove(id: "c2"), .draft(id: "b", p("パンと米"))])
+        XCTAssertEqual(history.popLast()?.changes, [.draft(id: "b", p(""))])
+        XCTAssertEqual(history.popLast()?.changes, [.draft(id: "a", p("卵と牛乳"))])
+        XCTAssertEqual(history.popLast()?.changes, [.draft(id: "a", p(""))])
+        XCTAssertTrue(history.isEmpty)
+    }
+
+    /// 送ってIDが替わっただけなら続けて戻せる。Notionで書き換わっていたら戻せなくする。
+    func testHistoryAfterReload() throws {
+        let lines = try nestedLines()
+        let sent = lines.map { EditLine(id: $0.id == "e" ? "new" : $0.id, copying: $0) }
+        XCTAssertEqual(LineHistory.renames(from: lines, to: sent), ["e": "new"])
+        var changed = lines
+        changed.updateLine("c") { $0.draft = p("Notionで書いた") }
+        XCTAssertNil(LineHistory.renames(from: lines, to: changed))
+        XCTAssertNil(LineHistory.renames(from: lines, to: Array(lines.dropLast())))
+    }
+
+    func testMoveBackAndRestore() throws {
+        let before = try nestedLines()
+        var lines = before
+        let back = try XCTUnwrap(lines.moveBack("d"))
+        lines.apply(.init(id: "d", parentID: nil, after: "e"))
+        XCTAssertNotEqual(lines, before)
+        lines.apply(back)
+        XCTAssertEqual(lines, before)
+
+        let place = try XCTUnwrap(lines.moveBack("c"))
+        let line = try XCTUnwrap(lines.line("c"))
+        lines.removeLine("c")
+        lines.restore(line, parentID: place.parentID, after: place.after)
+        XCTAssertEqual(lines, before)
+    }
+
+    func testCursorAfterUndo() {
+        XCTAssertEqual(LineHistory.cursor(from: "卵と牛乳", to: "卵"), 1)
+        XCTAssertEqual(LineHistory.cursor(from: "卵パン", to: "卵と牛乳とパン"), 5, "戻った文字の後ろ")
+        XCTAssertEqual(LineHistory.cursor(from: "", to: "卵"), 1)
+        XCTAssertEqual(LineHistory.cursor(from: "ああ", to: "あ"), 1)
+    }
+
     // MARK: - 字下げした行（issue #44）
 
     private func stored(_ id: String, _ type: String, _ children: [StoredBlock] = []) throws -> StoredBlock {
@@ -338,5 +395,16 @@ final class LineEditingTests: XCTestCase {
 
     func testNumberingFromKinds() {
         XCTAssertEqual(BlockNumbering.numbers(kinds: [true, true, false, true]), [1, 2, nil, 1])
+    }
+}
+
+private extension EditLine {
+    /// 中身はそのままで、IDだけを替えたもの。
+    init(id: String, copying line: EditLine) {
+        self.init(id: id, draft: line.draft ?? EditableBlock(kind: .paragraph, text: ""))
+        draft = line.draft
+        stored = line.stored
+        children = line.children
+        storedChecked = line.storedChecked
     }
 }
