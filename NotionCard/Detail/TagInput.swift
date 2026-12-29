@@ -94,6 +94,20 @@ enum TagInput {
         return matched.filter { attached.contains($0.name) } + matched.filter { !attached.contains($0.name) }
     }
 
+    /// タグ画面を開いてから、そのタグをどう変えたか。付けて外した（元に戻した）ときは nil。
+    enum PickerChange: String {
+        case added = "付けた"
+        case removed = "外した"
+    }
+
+    static func pickerChange(_ name: String, original: Set<String>, attached: Set<String>) -> PickerChange? {
+        switch (original.contains(name), attached.contains(name)) {
+        case (false, true): .added
+        case (true, false): .removed
+        default: nil
+        }
+    }
+
     /// タグ画面の「＋「#xx」を作る」：検索の文字と同じ名前の選択肢が無いとき。先頭の # は取る。
     static func newTagName(search: String, options: [SelectOption]) -> String? {
         var name = search.trimmingCharacters(in: .whitespaces)
