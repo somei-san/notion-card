@@ -205,7 +205,7 @@ struct NoteDetailView: View {
         .onChange(of: focusedID) { old, new in
             if let new, !model.settings.toldAboutReminder, let line = lines.line(new), EditGuide.warnsAboutReminder(line) {
                 try? model.setToldAboutReminder()
-                guide = EditGuide(EditGuide.reminder, isLong: true)
+                guide = EditGuide.reminder
             }
             if new != nil, old == nil {
                 chain.enqueue { [model, pageID = pageID] in await model.beginEditing(pageID: pageID) }
