@@ -1351,9 +1351,10 @@ struct KeyboardToolbar: View {
             .foregroundStyle(Palette.text)
             .disabled(current == nil)
             .accessibilityLabel("行の種類")
-            .barGlass(Circle(), id: "left", in: glass)
+            // Circle だと、横長のバーから戻るときに、枠の中央に丸が現れて滑る
+            .barGlass(Capsule(), id: "left", in: glass)
             Spacer()
-            closeButton.barGlass(Circle(), id: "right", in: glass)
+            closeButton.barGlass(Capsule(), id: "right", in: glass)
         }
     }
 
