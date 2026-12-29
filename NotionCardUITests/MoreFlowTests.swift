@@ -349,6 +349,8 @@ final class MoreFlowTests: UITestCase {
         onion.press(forDuration: 0.6, thenDragTo: handle("じゃがいも 3個"), withVelocity: .slow, thenHoldForDuration: 0.3)
         tap(app.alerts.buttons["キャンセル"])
         waitToDisappear(app.alerts.firstMatch)
+        // 元の場所へ戻る動きが終わるまで待つ
+        waitUntilStill(textLine("玉ねぎ 2個"))
         XCTAssertLessThan(textLine("玉ねぎ 2個").frame.minY, textLine("にんじん 1本").frame.minY, "やめたら元の場所")
 
         onion.press(forDuration: 0.6, thenDragTo: handle("じゃがいも 3個"), withVelocity: .slow, thenHoldForDuration: 0.3)
