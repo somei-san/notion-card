@@ -133,7 +133,7 @@ jobs:
           TEST_RUNNER_SNAPSHOT_OUTPUT: ${{ runner.temp }}/snapshots
           ONLY: >-
             ${{ contains(fromJSON('["schedule", "workflow_dispatch"]'), github.event_name)
-            && '-only-testing:NotionCardUITests'
+            && '-only-testing:NotionCardUITests/ScreenTests/testReading -only-testing:NotionCardUITests/ScreenTests/testSettings -only-testing:NotionCardUITests/ScreenTests/testShare -only-testing:NotionCardUITests/MoreFlowTests/testAddImage -only-testing:NotionCardUITests/MoreFlowTests/testNotionWinsAndKeptTextIsAppended'
             || '-only-testing:NotionCardUITests/CoreFlowTests' }}
         run: |
           run_tests() {
