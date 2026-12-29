@@ -18,6 +18,17 @@ public actor NoteStore {
     /// 一覧の＋で作り、まだ画面を閉じていないノート（仮のID）。何か書くまでは作成を送らない（空なら作らないため）。
     /// アプリを終了したら忘れる。
     var heldNewPages: Set<String> = []
+    /// 消した画像。「戻す」で元に戻せるように、アプリが動いている間だけ覚えておく
+    var deletedImages: [String: DeletedImage] = [:]
+    /// ノートを閉じるまで、Notionに送らない「画像を消す」（戻したときに、Notionの画像に触らずに済むように）
+    var heldImageDeletes: Set<String> = []
+
+    struct DeletedImage {
+        let json: Data
+        /// Notionにまだ送っていなかった画像なら、ファイルの名前と種類
+        let unsent: SharedNote.Image?
+    }
+
     /// 前にアプリが終了したとき、まだNotionに作っていなかったノート（仮のID）。
     /// 画面を閉じたときの片付けが済んでいないかもしれないので、最初に使うときに `finishLeftNotes` で済ませる。
     var leftNewPages: Set<String>

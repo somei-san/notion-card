@@ -116,6 +116,8 @@ final class DemoNotion: HTTPTransport, @unchecked Sendable {
             return appendBlocks(to: id, input)
         case ("GET", "blocks", nil):
             return changeBlock(id) { $0 }.map(markingChildren)
+        case ("PATCH", "blocks", nil) where input["in_trash"] as? Bool == false:
+            return restoreBlock(id)
         case ("PATCH", "blocks", nil):
             return changeBlock(id) { Self.merging(input, into: $0) }.map(markingChildren)
         case ("DELETE", "blocks", nil):
@@ -240,13 +242,32 @@ final class DemoNotion: HTTPTransport, @unchecked Sendable {
             let new = change(blocks[index])
             guard removes || !NSDictionary(dictionary: new).isEqual(to: blocks[index]) else { return new }
             var edited = blocks
-            if removes { edited.remove(at: index) } else { edited[index] = new }
+            if removes {
+                edited.remove(at: index)
+                state["trash"] = list("trash") + [["parent": parent, "index": index, "block": blocks[index]]]
+            } else { edited[index] = new }
             children[parent] = edited
             touchPage(of: parent)
             save()
             return new
         }
         return nil
+    }
+
+    /// ゴミ箱から、元の場所に戻す。
+    private func restoreBlock(_ id: String) -> JSON? {
+        var trash = list("trash")
+        guard let found = trash.lastIndex(where: { ($0["block"] as? JSON)?["id"] as? String == id }),
+              let block = trash[found]["block"] as? JSON, let parent = trash[found]["parent"] as? String
+        else { return nil }
+        var blocks = children[parent] ?? []
+        blocks.insert(block, at: min(trash[found]["index"] as? Int ?? 0, blocks.count))
+        children[parent] = blocks
+        trash.remove(at: found)
+        state["trash"] = trash
+        touchPage(of: parent)
+        save()
+        return block
     }
 
     /// 中に行があるかは、行を足したり消したりするたびに変わる。

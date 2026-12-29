@@ -250,6 +250,29 @@ final class LineEditingTests: XCTestCase {
         XCTAssertTrue(history.isEmpty)
     }
 
+    /// 読み込めなかった画像の分は戻す分から外し、空になった1回は無くす。
+    func testHistoryForgetsFailedImages() {
+        var history = LineHistory()
+        history.record(.title("前"))
+        history.beginGroup()
+        history.record(.remove(id: "a"))
+        history.record(.remove(id: "b"))
+        history.endGroup()
+        history.forgetInsertion(of: "a")
+        XCTAssertEqual(history.steps.last?.changes, [.remove(id: "b")])
+        history.forgetInsertion(of: "b")
+        XCTAssertEqual(history.steps.map(\.changes), [[.title("前")]])
+    }
+
+    /// 準備中の画像は端末に無いので、書き込むときの目印には、その前の行を使う。
+    func testSavedAnchorSkipsPreparingImages() {
+        let lines = ["a", "b", "c", "d"].map { EditLine(id: $0, draft: p($0)) }
+        XCTAssertEqual(lines.savedAnchor("c", preparing: ["b", "c"]), "a")
+        XCTAssertEqual(lines.savedAnchor("d", preparing: ["b", "c"]), "d")
+        XCTAssertNil(lines.savedAnchor("b", preparing: ["a", "b"]))
+        XCTAssertNil(lines.savedAnchor(nil, preparing: ["a"]))
+    }
+
     /// 送ってIDが替わっただけなら続けて戻せる。Notionで書き換わっていたら戻せなくする。
     func testHistoryAfterReload() throws {
         let lines = try nestedLines()

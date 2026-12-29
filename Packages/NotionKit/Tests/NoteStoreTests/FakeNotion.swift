@@ -33,6 +33,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
     private let lock = NSLock()
     private var _pages: [Page] = []
     private var _bodies: [String: [FakeBlock]] = [:]
+    private var _trash: [String: (pageID: String, index: Int, block: FakeBlock)] = [:]
     private var _requests: [String] = []
     /// 1回で返す件数（ページ送りを試すため小さくできる）。
     var pageSize = 100
@@ -244,6 +245,12 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
                 let error: [String: Any] = ["object": "error", "status": 404, "code": "object_not_found", "message": path]
                 return (try JSONSerialization.data(withJSONObject: error), response(url, 404))
             }
+            lock.withLock {
+                // ページのすぐ下のブロックだけ、ゴミ箱から戻せる
+                for (pageID, blocks) in _bodies {
+                    if let index = blocks.firstIndex(where: { $0.id == id }) { _trash[id] = (pageID, index, block) }
+                }
+            }
             removeBlock(id)
             var deleted = blockJSON(block)
             deleted["in_trash"] = true
@@ -254,6 +261,13 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             body = childrenJSON(of: String(id), cursor: cursor)
         } else if path.hasPrefix("/v1/blocks/"), method == "GET" || method == "PATCH" {
             let id = String(path.dropFirst("/v1/blocks/".count))
+            if method == "PATCH", json?["in_trash"] as? Bool == false {
+                lock.withLock {
+                    guard let trashed = _trash.removeValue(forKey: id) else { return }
+                    let count = _bodies[trashed.pageID]?.count ?? 0
+                    _bodies[trashed.pageID, default: []].insert(trashed.block, at: min(trashed.index, count))
+                }
+            }
             if method == "PATCH", let type = findBlock(id)?.type, let content = json?[type] as? [String: Any] {
                 updateBlock(id) { block in
                     if let checked = content["checked"] as? Bool { block.checked = checked }

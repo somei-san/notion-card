@@ -30,6 +30,13 @@ extension Array where Element == EditLine {
         return search(self, parentID: nil)
     }
 
+    /// 端末に書き込むときに使う、すぐ前の行。まだ準備中の画像（`preparing`）は端末に無いので、その前の行にする。
+    func savedAnchor(_ id: String?, preparing: Set<String>) -> String? {
+        var id = id
+        while let current = id, preparing.contains(current) { id = moveBack(current)?.after }
+        return id
+    }
+
     /// その行を含む、いちばん外側の行。
     func outermost(containing id: String) -> EditLine? {
         first { $0.id == id || $0.children.line(id) != nil }

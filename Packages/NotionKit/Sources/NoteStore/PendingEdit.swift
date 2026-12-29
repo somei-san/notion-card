@@ -13,6 +13,7 @@ public enum PendingEdit: Codable, Equatable, Sendable {
     case trashPage(TrashPage)
     case moveBlock(MoveBlock)
     case removeMoved(RemoveMoved)
+    case restoreImage(RestoreImage)
 
     public struct CreatePage: Codable, Equatable, Sendable {
         public var pageID: String
@@ -92,6 +93,12 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         public var copied: Data
     }
 
+    /// Notionに「消す」を送ったあとの画像を、Notionのゴミ箱から戻す。
+    public struct RestoreImage: Codable, Equatable, Sendable {
+        public var blockID: String
+        public var pageID: String
+    }
+
     public var pageID: String {
         switch self {
         case let .createPage(edit): return edit.pageID
@@ -103,6 +110,7 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case let .trashPage(edit): return edit.pageID
         case let .moveBlock(edit): return edit.pageID
         case let .removeMoved(edit): return edit.pageID
+        case let .restoreImage(edit): return edit.pageID
         }
     }
 
@@ -114,6 +122,7 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case let .deleteBlock(edit): return edit.blockID
         case let .moveBlock(edit): return edit.blockID
         case let .removeMoved(edit): return edit.blockID
+        case let .restoreImage(edit): return edit.blockID
         case .createPage, .setTitle, .changeTags, .trashPage: return nil
         }
     }
@@ -169,6 +178,10 @@ public enum PendingEdit: Codable, Equatable, Sendable {
             edit.blockID = swap(edit.blockID)
             edit.pageID = swap(edit.pageID)
             return .removeMoved(edit)
+        case var .restoreImage(edit):
+            edit.blockID = swap(edit.blockID)
+            edit.pageID = swap(edit.pageID)
+            return .restoreImage(edit)
         }
     }
 
@@ -202,7 +215,7 @@ struct EditQueue: Equatable {
 
     mutating func enqueue(_ edit: PendingEdit) {
         switch edit {
-        case .createPage, .insertBlock, .trashPage, .removeMoved:
+        case .createPage, .insertBlock, .trashPage, .removeMoved, .restoreImage:
             append(edit)
 
         case let .moveBlock(move):
@@ -365,6 +378,14 @@ struct EditQueue: Equatable {
         else { return nil }
         entries.remove(at: index)
         return delete
+    }
+
+    /// まだ送っていない（送っている途中でもない）「画像を足す」の、ファイルの名前と種類。
+    func unsentImage(blockID: String) -> SharedNote.Image? {
+        for entry in entries where entry.seq != sendingSeq {
+            if case let .insertBlock(insert) = entry.edit, insert.blockID == blockID { return insert.image }
+        }
+        return nil
     }
 
     /// 1件を、同じ順番のまま別の操作に入れ替える。
