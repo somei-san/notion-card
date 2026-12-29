@@ -106,6 +106,14 @@ struct NoteDetailView: View {
         let after: String?
     }
 
+    /// 足す画像。
+    private struct NewImage {
+        /// 行に振る仮のID
+        let id: String
+        let image: SharedNote.Image
+        let data: Data
+    }
+
     /// 同期で更新されていれば新しい方。
     private var current: NoteSummary {
         model.note(id: pageID) ?? note
@@ -1324,11 +1332,13 @@ struct NoteDetailView: View {
             let directory = FileManager.default.temporaryDirectory.appendingPathComponent("images-\(UUID().uuidString)", isDirectory: true)
             try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
             defer { try? FileManager.default.removeItem(at: directory) }
-            var loaded: [(image: SharedNote.Image, data: Data)] = []
+            var loaded: [NewImage] = []
             for index in 0 ..< count {
-                if let photo = await load(index, directory), let data = try? Data(contentsOf: photo.file) {
-                    loaded.append((photo.image, data))
-                }
+                guard let photo = await load(index, directory), let data = try? Data(contentsOf: photo.file) else { continue }
+                // 行を出すとすぐ読みに来るので、先に置く
+                let id = NoteStore.newLocalID()
+                guard (try? model.keepImage(data, id: id)) != nil else { continue }
+                loaded.append(NewImage(id: id, image: photo.image, data: data))
             }
             if loaded.count < count { guide = EditGuide("読み込めない画像がありました") }
             // 読んでいる間に、行が送られてIDが替わったり、消えたりしていることがある
@@ -1341,17 +1351,17 @@ struct NoteDetailView: View {
         }
     }
 
-    private func insertImages(_ images: [(image: SharedNote.Image, data: Data)], after: String?) {
+    private func insertImages(_ images: [NewImage], after: String?) {
         var after = after
         history.beginGroup()
         withAnimation(switchAnimation) {
-            for (image, data) in images {
-                let id = NoteStore.newLocalID()
+            for new in images {
+                let id = new.id
                 guard let stored = try? NoteStore.imageBlock(id: id) else { continue }
                 history.record(.remove(id: id))
                 lines.insertLine(EditLine(stored: stored, editable: true), after: after)
                 chain.enqueue { [model, pageID = pageID, after] in
-                    await model.insertImage(pageID: pageID, after: after, image: image, data: data, id: id)
+                    await model.insertImage(pageID: pageID, after: after, image: new.image, data: new.data, id: id)
                 }
                 after = id
             }

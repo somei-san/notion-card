@@ -170,7 +170,9 @@ final class MoreFlowTests: UITestCase {
             UIColor.systemTeal.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 300, height: 200))
         }
-        app.typeKey("v", modifierFlags: .command)
+        // ⌘V は、同じシミュレーターで2回目から届かないことがある。iPhoneでの操作と同じように、長く押して出るメニューから貼り付ける
+        line.press(forDuration: 1)
+        tap(app.descendants(matching: .any).matching(NSPredicate(format: "label IN %@", ["ペースト", "Paste"])).firstMatch)
         waitForNotion("貼り付けた画像") { notionLines(of: "trip").map(\.type).filter { $0 == "image" }.count == before.filter { $0 == "image" }.count + 1 }
         let types = notionLines(of: "trip").map(\.type)
         XCTAssertEqual(types.firstIndex(of: "image"), 1, "書いている行のすぐ下")

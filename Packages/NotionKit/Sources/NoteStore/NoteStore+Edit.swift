@@ -141,7 +141,8 @@ extension NoteStore {
     public func insertImage(
         pageID: String, after afterBlockID: String?, image: SharedNote.Image, data: Data, id: String, at now: Date = Date()
     ) throws {
-        try pendingImages.save(data, blockID: id)
+        // 画面が先に置いていれば、書き直さない
+        if pendingImages.file(blockID: id) == nil { try pendingImages.save(data, blockID: id) }
         do {
             try insert(pageID: pageID, after: afterBlockID, id: id, block: EditableBlock(kind: .paragraph, text: ""), image: image,
                        json: try Self.imageJSON(id: id, editedAt: now), at: now)

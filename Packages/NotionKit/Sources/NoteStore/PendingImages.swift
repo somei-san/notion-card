@@ -17,7 +17,8 @@ public struct PendingImages: Sendable {
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
 
-    func save(_ data: Data, blockID: String) throws {
+    /// 画面に行を出す前に置く。あとから置くと、行が先に読みに来て「読み込めませんでした」になる。
+    public func save(_ data: Data, blockID: String) throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         #if os(iOS)
         try data.write(to: url(blockID), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
