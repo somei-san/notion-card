@@ -18,6 +18,7 @@ class UITestCase: XCTestCase {
     }
 
     override func tearDown() {
+        print("TRACE", (try? String(contentsOf: directory.appendingPathComponent("trace.txt"), encoding: .utf8)) ?? "none")
         if let run = testRun, run.failureCount > 0 { Self.saveFailedScreen(name) }
         try? FileManager.default.removeItem(at: directory)
     }

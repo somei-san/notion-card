@@ -1317,6 +1317,7 @@ struct NoteDetailView: View {
     }
 
     private func pasteImages(_ providers: [NSItemProvider]) {
+        LineUITextView.trace("pasteImages canEdit=\(canEdit) focused=\(focusedID ?? "nil") providers=\(providers.map(\.registeredTypeIdentifiers))")
         guard canEdit, let place = currentImagePlace else { return }
         let images = providers.filter { $0.hasItemConformingToTypeIdentifier(UTType.image.identifier) }
         addImages(count: images.count, at: place) { index, directory in
@@ -1340,6 +1341,7 @@ struct NoteDetailView: View {
                 guard (try? model.keepImage(data, id: id)) != nil else { continue }
                 loaded.append(NewImage(id: id, image: photo.image, data: data))
             }
+            LineUITextView.trace("loaded \(loaded.count)/\(count)")
             if loaded.count < count { guide = EditGuide("読み込めない画像がありました") }
             // 読んでいる間に、行が送られてIDが替わったり、消えたりしていることがある
             var after = place.after

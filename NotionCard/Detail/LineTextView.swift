@@ -1021,11 +1021,20 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
     var onPasteImages: (([NSItemProvider]) -> Void)?
 
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(paste(_:)), onPasteImages != nil, UIPasteboard.general.hasImages { return true }
+        if action == #selector(paste(_:)), onPasteImages != nil, UIPasteboard.general.hasImages { Self.trace("canPaste"); return true }
+        if action == #selector(paste(_:)) { Self.trace("cannot? handler=\(onPasteImages != nil) types=\(UIPasteboard.general.types)") }
         return super.canPerformAction(action, withSender: sender)
     }
 
+    static func trace(_ text: String) {
+        guard let folder = ProcessInfo.processInfo.environment["UITEST_DIRECTORY"] else { return }
+        let file = URL(fileURLWithPath: folder).appendingPathComponent("trace.txt")
+        let old = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        try? (old + "\(Date().timeIntervalSince1970) \(text)\n").write(to: file, atomically: true, encoding: .utf8)
+    }
+
     override func paste(_ sender: Any?) {
+        Self.trace("paste handler=\(onPasteImages != nil) hasImages=\(UIPasteboard.general.hasImages) types=\(UIPasteboard.general.types) hasStrings=\(UIPasteboard.general.hasStrings)")
         if let onPasteImages, UIPasteboard.general.hasImages, !Self.hasText(UIPasteboard.general) {
             onPasteImages(UIPasteboard.general.itemProviders)
         } else {
