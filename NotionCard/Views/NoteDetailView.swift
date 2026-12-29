@@ -55,6 +55,10 @@ struct NoteDetailView: View {
     @State private var rowHeights = RowHeights()
     /// 動かしてよいか確認している並び替え。画面ではもう動かしてある
     @State private var moveToConfirm: LineMove?
+    /// 動かし終わって収まるまで、中の行をまとめて動かす行（docs/editing.md 2.6）
+    @State private var groupedID: String?
+    /// 動かしてよいか確認している字下げ（issue #150）
+    @State private var indentToConfirm: PendingIndent?
     /// キーボードを出さずに、日付のカレンダーだけを開いている（docs/editing.md 2.5）
     @State private var isCalendarOnly = false
 
@@ -62,8 +66,8 @@ struct NoteDetailView: View {
     @State private var guide: EditGuide?
     /// 選んだ文字に付けるリンクの開く先を聞いている（docs/editing.md 2.10）
     @State private var linkEdit: LinkEdit?
-    /// 窓を出してから、元の行に戻るまで。書いている途中として扱い、行を読み直さない（送り終えて行のIDが替わると、付ける先を見失う）
-    @State private var isEditingLink = false
+    /// リンクや字下げの窓を出してから、元の行に戻るまで。書いている途中として扱い、行を読み直さない（送り終えて行のIDが替わると、付ける先を見失う）
+    @State private var isAsking = false
 
     private static let titleID = "title"
 
@@ -73,6 +77,13 @@ struct NoteDetailView: View {
         let after: String?
         /// 動かす前に、すぐ前にあった行（やめたときに戻す）
         let from: String?
+    }
+
+    /// 確認している字下げと、終わったら戻るカーソルの位置。
+    private struct PendingIndent {
+        let lineID: String
+        let indent: LineIndent
+        let cursor: Int
     }
 
     /// 同期で更新されていれば新しい方。
@@ -203,7 +214,7 @@ struct NoteDetailView: View {
                     await model.endEditing()
                     model.sendPendingEdits(after: .seconds(1))
                 }
-                if isReordering || isEditingLink {
+                if isReordering || isAsking {
                     // 終わってから読み直す
                     reloadWhenDone = true
                 } else if reloadWhenDone {
@@ -224,7 +235,17 @@ struct NoteDetailView: View {
         } message: { _ in
             Text("動かした" + MovedLine.explanation)
         }
-        .modifier(LinkAlert(edit: $linkEdit, onSave: { finishLink($0, url: $1) }, onCancel: { resumeWriting(after: $0) }))
+        .alert("この行を動かしますか？", isPresented: Binding(get: { indentToConfirm != nil }, set: { _ in }), presenting: indentToConfirm) { pending in
+            Button("動かす") { finishIndent(pending, moves: true) }
+            Button("動かして、今後は表示しない") {
+                try? model.setSkipsMoveWarning(true)
+                finishIndent(pending, moves: true)
+            }
+            Button("キャンセル", role: .cancel) { finishIndent(pending, moves: false) }
+        } message: { _ in
+            Text("動かした" + MovedLine.explanation)
+        }
+        .modifier(LinkAlert(edit: $linkEdit, onSave: { finishLink($0, url: $1) }, onCancel: { resumeWriting($0.lineID, offset: $0.range.upperBound) }))
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
                 edits: kept,
@@ -260,7 +281,7 @@ struct NoteDetailView: View {
         if sent != pageID { resolvedPageID = sent }
         // 書いている間も「送信待ち」の印だけは新しくする（送り終えたのに残って見えないように）
         pendingIDs = await model.pendingBlockIDs(pageID: pageID)
-        guard focusedID == nil, !isReordering, !isEditingLink else {
+        guard focusedID == nil, !isReordering, !isAsking else {
             reloadWhenDone = true
             return
         }
@@ -277,7 +298,7 @@ struct NoteDetailView: View {
             loaded = await model.blocks(pageID: pageID)
             loadedTitle = await model.title(pageID: pageID)
         } while chain.revision != readRevision
-        guard focusedID == nil, !isReordering, !isEditingLink else {
+        guard focusedID == nil, !isReordering, !isAsking else {
             reloadWhenDone = true
             return
         }
@@ -448,32 +469,65 @@ struct NoteDetailView: View {
                 try await model.imageFile(pageID: pageID, block: block)
             }
         )
-        let rows = CheckedGrouping.rows(
+        let checkedRows = CheckedGrouping.rows(
             ids: shown.map(\.id), checked: shown.map(\.isCheckedToDo),
             grouped: groupsChecked, expanded: isCheckedExpanded,
             addAt: showsAddItem ? addPosition + (isAddingItem ? 1 : 0) : nil,
             hidden: hiddenIDs
         )
-        let movable = movableIDs(rows)
-        let checkedStart = rows.firstIndex(where: \.isCheckedHeader).map { $0 + 1 } ?? rows.count
-        // 1つの ForEach に並べる。上下のまとまりを別の ForEach に分けると、チェックで移るたびに
+        let movable = movableIDs(checkedRows)
+        let checkedStart = checkedRows.firstIndex(where: \.isCheckedHeader).map { $0 + 1 } ?? checkedRows.count
+        let rows = checkedRows.enumerated().flatMap { position, row -> [ShownRow] in
+            guard case let .line(index, _) = row else { return [ShownRow(position: position, content: .other(row))] }
+            let line = shown[index]
+            let next = nextRow(checkedRows, after: position, in: shown)
+            let flat = FlatLine.flatten(line, number: numbers[index], next: next)
+            // つまんで動かしている行は、中の行とまとめて1枚の板に載せる
+            let isGrouped = line.id == groupedID
+            return (isGrouped ? Array(flat.prefix(1)) : flat).map {
+                ShownRow(position: position, content: .line($0, outermostID: line.id, grouped: isGrouped ? Array(flat.dropFirst()) : []))
+            }
+        }
+        // 1つの ForEach に並べる。上下のまとまりや、字下げした行を別の ForEach に分けると、チェックや字下げで移るたびに
         // 入力欄が作り直されて、反応が遅れ、キーボードも閉じる
         return VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(rows.enumerated()), id: \.element.id) { position, row in
-                switch row {
-                case let .line(index, _):
-                    reorderable(shown[index]) {
-                        lineRow(shown[index], number: numbers[index], context: context,
-                                next: nextRow(rows, after: position, in: shown),
-                                handle: movable.contains(shown[index].id) ? handle(shown[index], movable: movable) : nil)
+            ForEach(rows) { row in
+                switch row.content {
+                case let .line(flat, outermostID, grouped):
+                    reorderable(flat.line.id, outermostID: outermostID) {
+                        flatRow(flat, context: context,
+                                handle: movable.contains(flat.line.id) ? handle(flat.line, movable: movable) : nil)
+                        if !grouped.isEmpty { flatRows(grouped, context: context).transition(.identity) }
                     }
                     // 付ける・付けないを行ごとに分けると、チェックで移るときに入力欄が作り直されるので、全部の行に付ける
-                    .transition(.unroll(index: max(position - checkedStart, 0), count: max(rows.count - checkedStart, 1)))
-                case .addItem:
+                    .transition(.unroll(index: max(row.position - checkedStart, 0), count: max(checkedRows.count - checkedStart, 1)))
+                case .other(.addItem):
                     addItemRow.padding(.leading, handleInset)
-                case let .checkedHeader(count):
+                case let .other(.checkedHeader(count)):
                     checkedHeader(count: count)
+                case .other(.line):
+                    EmptyView()
                 }
+            }
+        }
+    }
+
+    /// 画面に並べる1行分。字下げした行も、外側の行と同じ並びに入れる。
+    private struct ShownRow: Identifiable {
+        enum Content {
+            /// - `grouped`: まとめて動かすために、この行と一緒に出す中の行
+            case line(FlatLine, outermostID: String, grouped: [FlatLine])
+            case other(CheckedGrouping.Row)
+        }
+
+        /// いちばん外側の行の並びでの位置
+        let position: Int
+        let content: Content
+
+        var id: String {
+            switch content {
+            case let .line(flat, _, _): return flat.line.id
+            case let .other(row): return row.id
             }
         }
     }
@@ -507,18 +561,18 @@ struct NoteDetailView: View {
     }
 
     /// 動かしているときの、浮いた見た目とずれを付ける。
-    private func reorderable(_ line: EditLine, @ViewBuilder content: () -> some View) -> some View {
-        let isLifted = reorder?.id == line.id
+    private func reorderable(_ id: String, outermostID: String, @ViewBuilder content: () -> some View) -> some View {
+        let isLifted = reorder?.id == id
         return VStack(alignment: .leading, spacing: 0) { content() }
             .padding(.leading, handleInset)
             .frame(maxWidth: .infinity, alignment: .leading)
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { [rowHeights] height in
-                rowHeights.values[line.id] = height
+                rowHeights.values[id] = height
             }
             .lifted(isLifted, inset: -12, reduceMotion: reduceMotion)
             // 中の文字とボックスが別々に動いて見えないよう、行を1つのまとまりとして動かす
             .geometryGroup()
-            .offset(y: reorder?.offset(of: line.id) ?? 0)
+            .offset(y: reorder?.offset(of: outermostID) ?? 0)
             // つまんだ行は指にぴったりつける。よける行だけ動きをつける
             .animation(isLifted || reduceMotion ? nil : ReorderMotion.settle, value: reorder?.target)
             .zIndex(isLifted ? 1 : 0)
@@ -564,7 +618,11 @@ struct NoteDetailView: View {
         guard !isReordering else { return }
         // 変換中の文字は、ここで確定して本文に入れる
         LineUITextView.commitMarkedTextInFocus()
-        reorder = LineReorder(id: id, ids: movable, heights: rowHeights.values)
+        // 行の高さは、中の行も合わせたもの
+        var heights: [String: CGFloat] = [:]
+        for line in lines { heights[line.id] = line.shownIDs.compactMap { rowHeights.values[$0] }.reduce(0, +) }
+        groupedID = id
+        reorder = LineReorder(id: id, ids: movable, heights: heights)
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
     }
 
@@ -584,6 +642,11 @@ struct NoteDetailView: View {
     /// 画面の行を動かし、確認が要るなら出す。
     private func finishMove(_ id: String, _ destination: LineReorder.Destination) {
         var move: LineMove?
+        Task {
+            // 板が収まってから、中の行を元の並びに戻す
+            try? await Task.sleep(for: .milliseconds(500))
+            if reorder == nil { groupedID = nil }
+        }
         withAnimation(reduceMotion ? nil : ReorderMotion.settle) {
             reorder = nil
             if case let .after(after) = destination, let index = lines.firstIndex(where: { $0.id == id }) {
@@ -625,12 +688,12 @@ struct NoteDetailView: View {
         Task { await reload() }
     }
 
-    @ViewBuilder
-    private func lineRow(_ line: EditLine, number: Int?, context: BlockContext, depth: Int = 0,
-                         next: BodyText.Next = .text, handle: AnyView? = nil) -> some View {
-        // 中に行があれば、その先頭がすぐ下の行になる
-        let below = line.isColumnList ? next : line.children.first?.asNext ?? next
-        Group {
+    private func flatRow(_ flat: FlatLine, context: BlockContext, handle: AnyView? = nil) -> some View {
+        let line = flat.line
+        let number = flat.number
+        let depth = flat.depth
+        let below = flat.next
+        return Group {
             if let draft = line.draft {
                 EditableLineRow(
                     id: line.id,
@@ -653,7 +716,7 @@ struct NoteDetailView: View {
                     currentBlock: { lines.line(line.id)?.draft },
                     onStyle: { styleChanged(line.id, $0) },
                     onLink: { range, url in
-                        isEditingLink = true
+                        isAsking = true
                         linkEdit = LinkEdit(lineID: line.id, block: draft, range: range, url: url)
                     },
                     onCalendarOnly: { isCalendarOnly = $0 }
@@ -672,30 +735,22 @@ struct NoteDetailView: View {
             }
         }
         .overlay(alignment: .leading) { handle }
-        if !line.children.isEmpty, !line.isColumnList {
-            childRows(line.children, context: context, depth: depth + 1, next: next)
-                .padding(.leading, line.isListItem ? ListLayout.childIndent : ListLayout.otherChildIndent)
-        }
+        .padding(.leading, flat.indent)
     }
 
     /// 段組み：左の列から順に縦に並べる。中の行は、外の行と同じように書ける。
     private func columnRows(_ line: EditLine, context: BlockContext, depth: Int) -> some View {
         ColumnStack(columns: line.children.filter { !$0.children.isEmpty }) { column in
-            childRows(column.children, context: context, depth: depth)
+            flatRows(FlatLine.flatten(column.children, depth: depth), context: context)
         }
     }
 
-    /// 字下げした行や、段組みの列の中の行。外側の行と同じように、文字をタップしてそのまま書ける。
-    private func childRows(_ children: [EditLine], context: BlockContext, depth: Int,
-                           next: BodyText.Next = .text) -> AnyView {
-        let numbers = BlockNumbering.numbers(kinds: children.map(\.numberingKind))
+    /// 段組みの列の中の行と、まとめて動かしている中の行。外側の行と同じように、文字をタップしてそのまま書ける。
+    private func flatRows(_ rows: [FlatLine], context: BlockContext) -> AnyView {
         // 行の中に行が入る形なので、型を消さないと書けない
-        return AnyView(
+        AnyView(
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(children.enumerated()), id: \.element.id) { index, child in
-                    lineRow(child, number: numbers[index], context: context, depth: depth,
-                            next: index + 1 < children.count ? children[index + 1].asNext : next)
-                }
+                ForEach(rows) { flatRow($0, context: context) }
             }
         )
     }
@@ -798,7 +853,8 @@ struct NoteDetailView: View {
             current: kind,
             onPick: { changeKind(to: $0) },
             onDone: { focusedID = nil },
-            tagSuggestions: tagSuggestions
+            tagSuggestions: tagSuggestions,
+            indent: indentButtons
         )
     }
 
@@ -948,19 +1004,19 @@ struct NoteDetailView: View {
         if let draft = lines.line(edit.lineID)?.draft, draft.text == edit.block.text {
             styleChanged(edit.lineID, draft.restyled(in: edit.range) { $0.link = url })
         }
-        resumeWriting(after: edit, movesCursor: true)
+        resumeWriting(edit.lineID, offset: edit.range.upperBound, movesCursor: true)
     }
 
     /// 窓が閉じると、iOSが元の行に戻して文字を選び直すことがある。そのまま打つと選んだ文字が消えるので、付けたあとは後ろへカーソルを動かす。
-    private func resumeWriting(after edit: LinkEdit, movesCursor: Bool = false) {
+    private func resumeWriting(_ lineID: String, offset: Int, movesCursor: Bool = false) {
         Task {
-            // 開く先を聞く窓が閉じ終わる前だと、キーボードが出ない
+            // 窓が閉じ終わる前だと、キーボードが出ない
             try? await Task.sleep(for: .milliseconds(400))
-            isEditingLink = false
-            let isBack = movesCursor && focusedID == edit.lineID
-            if focusedID == nil || isBack, lines.line(edit.lineID)?.draft != nil {
-                cursorRequest = .init(id: edit.lineID, offset: edit.range.upperBound)
-                focusedID = edit.lineID
+            isAsking = false
+            let isBack = movesCursor && focusedID == lineID
+            if focusedID == nil || isBack, lines.line(lineID)?.draft != nil {
+                cursorRequest = .init(id: lineID, offset: offset)
+                focusedID = lineID
             } else if focusedID == nil, reloadWhenDone {
                 reloadWhenDone = false
                 await reload()
@@ -1111,6 +1167,56 @@ struct NoteDetailView: View {
         withAnimation(switchAnimation) { save(draft.converted(to: kind), to: id) }
     }
 
+    // MARK: - 字下げ（docs/editing.md 2.12、issue #150）
+
+    /// 書いている行の字下げを、上げる・下げるときの動き。できなければ nil。
+    private func indent(_ direction: LineIndent.Direction) -> LineIndent? {
+        guard let id = focusedID, let line = lines.outermost(containing: id) else { return nil }
+        // すぐ上に見えている行（「チェック済み」のまとまりはまたがない）
+        let previous = lines.prefix { $0.id != line.id }.last {
+            !hiddenIDs.contains($0.id) && (!groupsChecked || $0.isCheckedToDo == line.isCheckedToDo)
+        }
+        return LineIndent(direction, of: id, in: lines, previous: previous?.id)
+    }
+
+    private var indentButtons: KeyboardToolbar.IndentButtons? {
+        guard let id = focusedID, isWritingBlank || lines.line(id).map(LineIndent.canShift) == true else { return nil }
+        return .init(
+            onShallower: indent(.shallower).map { _ in { shiftIndent(.shallower) } },
+            onDeeper: indent(.deeper).map { _ in { shiftIndent(.deeper) } }
+        )
+    }
+
+    private func shiftIndent(_ direction: LineIndent.Direction) {
+        // 変換中の文字は、ここで確定して本文に入れる
+        LineUITextView.commitMarkedTextInFocus()
+        guard let id = focusedID, let indent = indent(direction) else { return }
+        // 開いてから足した行だけなら、消えるもの（リマインドやコメント）はまだ無い
+        if model.settings.skipsMoveWarning || indent.moves.allSatisfy({ PendingEdit.isLocalID($0.id) }) {
+            apply(indent)
+        } else {
+            isAsking = true
+            indentToConfirm = PendingIndent(lineID: id, indent: indent, cursor: LineUITextView.cursorInFocus ?? 0)
+        }
+    }
+
+    private func apply(_ indent: LineIndent) {
+        withAnimation(switchAnimation) {
+            for move in indent.moves { lines.apply(move) }
+        }
+        chain.enqueue { [model, pageID = pageID] in
+            for move in indent.moves {
+                await model.moveBlock(pageID: pageID, blockID: move.id, under: move.parentID, after: move.after)
+            }
+        }
+    }
+
+    private func finishIndent(_ pending: PendingIndent, moves: Bool) {
+        indentToConfirm = nil
+        if moves { apply(pending.indent) }
+        resumeWriting(pending.lineID, offset: pending.cursor)
+    }
+
     private func toggle(_ blockID: String, _ checked: Bool) {
         // 空の項目の四角を押したら、チェックせずに書き始める
         if blockID == blankID {
@@ -1251,6 +1357,41 @@ struct EditLine: Identifiable, Equatable {
         if let stored, case .numberedListItem = stored.block.content { return true }
         return false
     }
+}
+
+/// 字下げした行も外側の行と同じ1つの並びにしたもの。段組みの中の行は、段組みの行がまとめて出す。
+struct FlatLine: Identifiable {
+    let line: EditLine
+    /// 番号付きリストの番号
+    let number: Int?
+    let depth: Int
+    /// 字下げの幅
+    let indent: CGFloat
+    /// すぐ下に来るもの
+    let next: BodyText.Next
+
+    var id: String { line.id }
+
+    static func flatten(_ lines: [EditLine], depth: Int = 0, indent: CGFloat = 0, next: BodyText.Next = .text) -> [FlatLine] {
+        let numbers = BlockNumbering.numbers(kinds: lines.map(\.numberingKind))
+        return lines.indices.flatMap { index in
+            flatten(lines[index], number: numbers[index], depth: depth, indent: indent,
+                    next: index + 1 < lines.count ? lines[index + 1].asNext : next)
+        }
+    }
+
+    static func flatten(_ line: EditLine, number: Int?, depth: Int = 0, indent: CGFloat = 0, next: BodyText.Next) -> [FlatLine] {
+        let children = line.isColumnList ? [] : line.children
+        // 中に行があれば、その先頭がすぐ下の行になる
+        let row = FlatLine(line: line, number: number, depth: depth, indent: indent, next: children.first?.asNext ?? next)
+        let childIndent = line.isListItem ? ListLayout.childIndent : ListLayout.otherChildIndent
+        return [row] + flatten(children, depth: depth + 1, indent: indent + childIndent, next: next)
+    }
+}
+
+extension EditLine {
+    /// この行と、下に1行ずつ出す中の行のID
+    var shownIDs: [String] { [id] + (isColumnList ? [] : children.flatMap(\.shownIDs)) }
 }
 
 /// 端末への書き込みを、打った順に1つずつ行う（足した行をすぐ書き換えても順番が入れ替わらないように）。

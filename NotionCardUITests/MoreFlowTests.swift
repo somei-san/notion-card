@@ -75,6 +75,39 @@ final class MoreFlowTests: UITestCase {
         XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
     }
 
+    /// 箇条書きの字下げを上げ下げする。足したばかりの行は聞かずに、前からある行は確認してから動かし、続けて書ける
+    func testShiftIndent() {
+        launch()
+        openNote("読みたい本")
+        startNewLine()
+        XCTAssertFalse(app.buttons["字下げする"].exists, "普通の行では出さない")
+        type("- ")
+        type("宇宙の話")
+        tap(app.buttons["字下げする"])
+        waitForNotion("字下げした行") { notionLines(of: "books-2").map(\.text) == ["宇宙の話"] }
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        type("と星")
+        waitForNotion("続けて書いた文字") { notionLines(of: "books-2").map(\.text) == ["宇宙の話と星"] }
+
+        tap(textLine("はじめての編み物"))
+        waitForFocus(textLine("はじめての編み物"))
+        tap(app.buttons["字下げする"])
+        tap(app.alerts.buttons["キャンセル"])
+        waitForFocus(textLine("はじめての編み物"))
+        XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
+        tap(app.buttons["字下げする"])
+        tap(app.alerts.buttons["動かす"])
+        waitForNotion("中の行ごと字下げ") {
+            notionLines(of: "books").map(\.text) == ["星の図鑑"] && notionLines(of: "books-1").map(\.text) == ["はじめての編み物"]
+        }
+        waitForFocus(textLine("はじめての編み物"))
+        tap(app.buttons["字下げを戻す"])
+        tap(app.alerts.buttons["動かす"])
+        waitForNotion("元の字下げ") { notionLines(of: "books").map(\.text) == ["星の図鑑", "はじめての編み物"] }
+        let moved = notionLines(of: "books").last?.id ?? ""
+        waitForNotion("中の行も一緒") { notionLines(of: moved).map(\.text) == ["宇宙の話と星"] }
+    }
+
     /// 段組みの中を書く：改行した行は同じ列に入り、列の先頭で消しても前の列とつながらない
     func testEditColumns() {
         launch()

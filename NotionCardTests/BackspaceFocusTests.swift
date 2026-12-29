@@ -17,7 +17,8 @@ final class BackspaceFocusTests: XCTestCase {
         try? FileManager.default.removeItem(at: directory)
     }
 
-    private func openNote(_ pageID: String) async throws {
+    @discardableResult
+    private func openNote(_ pageID: String) async throws -> AppModel {
         directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let notion = DemoNotion(url: directory.appendingPathComponent("notion.json"), isOffline: false)
@@ -46,6 +47,7 @@ final class BackspaceFocusTests: XCTestCase {
             NoteDetailView(note: note, tagPropertyID: nil)
         }.environment(model).environment(NetworkMonitor()))
         window.makeKeyAndVisible()
+        return model
     }
 
     private func field(_ lineID: String) -> LineUITextView? {
@@ -98,5 +100,31 @@ final class BackspaceFocusTests: XCTestCase {
 
         joined.insertText("と")
         try await wait("続けて書ける") { joined.text == "星の図鑑とはじめての編み物" }
+    }
+
+    /// 字下げを上げ下げしても、同じ入力欄のまま書き続けられる（作り直すとキーボードが一度隠れる）。issue #150
+    func testKeyboardStaysWhenShiftingIndent() async throws {
+        let model = try await openNote("curry")
+        try model.setSkipsMoveWarning(true)
+        try await wait("本文が出る") { field("curry-2")?.text == "にんじん 1本" }
+        let line = try XCTUnwrap(field("curry-2"))
+        let focus = FocusRecorder(line)
+        XCTAssertTrue(line.becomeFirstResponder())
+        line.selectedRange = NSRange(location: 2, length: 0)
+        try await wait("字下げできる") { line.toolbarHost.rootView.indent?.onDeeper != nil }
+        XCTAssertNil(line.toolbarHost.rootView.indent?.onShallower, "字下げしていない行は、これ以上戻せない")
+        let left = line.convert(CGPoint.zero, to: nil).x
+
+        line.toolbarHost.rootView.indent?.onDeeper?()
+        try await wait("右へ動く") { line.window != nil && line.convert(CGPoint.zero, to: nil).x > left + 20 }
+        XCTAssertIdentical(field("curry-2"), line, "入力欄を作り直さない")
+        focus.assertFocused("字下げしても、書いている状態のまま")
+        XCTAssertEqual(line.selectedRange, NSRange(location: 2, length: 0))
+
+        try await wait("戻せるようになる") { line.toolbarHost.rootView.indent?.onShallower != nil }
+        line.toolbarHost.rootView.indent?.onShallower?()
+        try await wait("元の位置へ戻る") { abs(line.convert(CGPoint.zero, to: nil).x - left) < 1 }
+        XCTAssertIdentical(field("curry-2"), line)
+        focus.assertFocused("戻しても、書いている状態のまま")
     }
 }

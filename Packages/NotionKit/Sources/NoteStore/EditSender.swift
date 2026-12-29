@@ -256,10 +256,15 @@ public struct EditSender: Sendable {
             try await giveUpMove(move, seq: seq, message: Self.cannotMoveNotice)
             return
         }
+        if let parentID = move.parentID, try await !isAlive(blockID: parentID) {
+            // 動かす先の親がNotionで消されていた
+            try await giveUpMove(move, seq: seq, message: Self.notionWinsNotice)
+            return
+        }
         let anchor = try await anchor(after: move.afterBlockID, blockID: move.blockID, pageID: move.pageID)
         let added: [RawBlock]
         do {
-            added = try await client.appendBlocksRaw(parentID: move.pageID, children: [copy.requestBody], after: anchor)
+            added = try await client.appendBlocksRaw(parentID: move.parentID ?? move.pageID, children: [copy.requestBody], after: anchor)
         } catch NotionError.api(400, _, _) {
             // Notionが受け付けない中身だった。止めたままにせず、元の並びに戻す
             try await giveUpMove(move, seq: seq, message: Self.cannotMoveNotice)

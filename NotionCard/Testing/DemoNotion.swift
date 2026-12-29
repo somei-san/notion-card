@@ -111,13 +111,13 @@ final class DemoNotion: HTTPTransport, @unchecked Sendable {
         case ("PATCH", "pages", nil):
             return updatePage(id, input)
         case ("GET", "blocks", "children"):
-            return Self.page(children[id] ?? [])
+            return Self.page((children[id] ?? []).map(markingChildren))
         case ("PATCH", "blocks", "children"):
             return appendBlocks(to: id, input)
         case ("GET", "blocks", nil):
-            return changeBlock(id) { $0 }
+            return changeBlock(id) { $0 }.map(markingChildren)
         case ("PATCH", "blocks", nil):
-            return changeBlock(id) { Self.merging(input, into: $0) }
+            return changeBlock(id) { Self.merging(input, into: $0) }.map(markingChildren)
         case ("DELETE", "blocks", nil):
             return changeBlock(id, removes: true) { $0.merging(["in_trash": true]) { $1 } }
         default:
@@ -249,11 +249,23 @@ final class DemoNotion: HTTPTransport, @unchecked Sendable {
         return nil
     }
 
+    /// 中に行があるかは、行を足したり消したりするたびに変わる。
+    private func markingChildren(_ block: JSON) -> JSON {
+        let id = block["id"] as? String ?? ""
+        return block.merging(["has_children": children[id]?.isEmpty == false]) { $1 }
+    }
+
+    /// 送られてきた行を、中の行ごと作る。
+    private func makeBlock(_ input: JSON) -> JSON {
+        let type = input["type"] as? String ?? "paragraph"
+        let id = newID("block")
+        var content = input[type] as? JSON ?? [:]
+        if let inner = content.removeValue(forKey: "children") as? [JSON] { children[id] = inner.map(makeBlock) }
+        return Self.merging(input.merging([type: content]) { $1 }, into: DemoData.block(id, type, [:]))
+    }
+
     private func appendBlocks(to parent: String, _ input: JSON) -> JSON {
-        let added = (input["children"] as? [JSON] ?? []).map { child -> JSON in
-            let type = child["type"] as? String ?? "paragraph"
-            return Self.merging(child, into: DemoData.block(newID("block"), type, [:]))
-        }
+        let added = (input["children"] as? [JSON] ?? []).map(makeBlock)
         var blocks = children[parent] ?? []
         let position = input["position"] as? JSON
         var index = position?["type"] as? String == "start" ? 0 : blocks.count

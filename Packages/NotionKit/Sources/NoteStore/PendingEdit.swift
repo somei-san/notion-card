@@ -66,14 +66,18 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         public var pageID: String
     }
 
-    /// ページのすぐ下のブロックを、別の場所へ動かす（並び替え：issue #58）。
+    /// ブロックを、別の場所へ動かす（並び替え：issue #58、字下げの上げ下げ：issue #150）。
     public struct MoveBlock: Codable, Equatable, Sendable {
         public var blockID: String
         public var pageID: String
-        /// このブロックの後ろへ動かす。nil ならページの先頭。
+        /// このブロックの後ろへ動かす。nil なら先頭（ページか、`parentID` のブロックの中の）。
         public var afterBlockID: String?
-        /// 動かす前に、すぐ前にあったブロック。nil ならページの先頭にあった。
+        /// 動かす前に、すぐ前にあったブロック。nil なら先頭にあった。
         public var fromAfterBlockID: String?
+        /// 動かした先の親。nil ならページのすぐ下。
+        public var parentID: String?
+        /// 動かす前の親。nil ならページのすぐ下。
+        public var fromParentID: String?
     }
 
     /// 動かした先に同じ中身のブロックを作れたあとで、元のブロックを消す。
@@ -108,6 +112,15 @@ public enum PendingEdit: Codable, Equatable, Sendable {
         case let .moveBlock(edit): return edit.blockID
         case let .removeMoved(edit): return edit.blockID
         case .createPage, .setTitle, .changeTags, .trashPage: return nil
+        }
+    }
+
+    /// そのブロックを目印（すぐ前の行か親）にして、置き場所を決めているか。
+    func isPlaced(by id: String) -> Bool {
+        switch self {
+        case let .insertBlock(edit): return [edit.afterBlockID, edit.parentID].contains(id)
+        case let .moveBlock(edit): return [edit.afterBlockID, edit.parentID].contains(id)
+        default: return false
         }
     }
 
@@ -146,6 +159,8 @@ public enum PendingEdit: Codable, Equatable, Sendable {
             edit.pageID = swap(edit.pageID)
             edit.afterBlockID = edit.afterBlockID.map(swap)
             edit.fromAfterBlockID = edit.fromAfterBlockID.map(swap)
+            edit.parentID = edit.parentID.map(swap)
+            edit.fromParentID = edit.fromParentID.map(swap)
             return .moveBlock(edit)
         case var .removeMoved(edit):
             edit.blockID = swap(edit.blockID)
@@ -232,10 +247,13 @@ struct EditQueue: Equatable {
             }
             // 足してまだ送っていないブロックを消したら、両方捨てる。
             // そのブロックの後ろに足すはずだった操作は、消したブロックの位置（その前）に付け替える。
-            // 動かしていたら位置が決まらないので、まとめずに順番どおり送る。
+            // 動かしていたら位置が決まらず、中に足した行があればその親が要るので、まとめずに順番どおり送る。
             let hasMoves = entries.contains { entry in
-                guard case let .moveBlock(e) = entry.edit else { return false }
-                return e.blockID == delete.blockID || e.afterBlockID == delete.blockID
+                switch entry.edit {
+                case let .moveBlock(e): return [e.blockID, e.afterBlockID, e.parentID].contains(delete.blockID)
+                case let .insertBlock(e): return e.parentID == delete.blockID
+                default: return false
+                }
             }
             if !hasMoves, let index = index(where: { if case let .insertBlock(e) = $0 { return e.blockID == delete.blockID }; return false }),
                case let .insertBlock(insert) = entries[index].edit {
@@ -305,13 +323,7 @@ struct EditQueue: Equatable {
         if let last, case let .moveBlock(existing) = entries[last].edit {
             let later = entries[(last + 1)...].map(\.edit)
             // 動かしたあとで、このブロックの後ろに置いたものがあれば、前の移動も要る
-            let isAnchor = later.contains { edit in
-                switch edit {
-                case let .insertBlock(e): return e.afterBlockID == move.blockID
-                case let .moveBlock(e): return e.afterBlockID == move.blockID
-                default: return false
-                }
-            }
+            let isAnchor = later.contains { $0.isPlaced(by: move.blockID) }
             if !isAnchor {
                 entries.remove(at: last)
                 // ほかの行の並びが変わっていないときだけ、「元の場所」を引き継げる
@@ -324,12 +336,29 @@ struct EditQueue: Equatable {
                 }
                 if !reordered {
                     move.fromAfterBlockID = existing.fromAfterBlockID
+                    move.fromParentID = existing.fromParentID
                     // 元の場所に戻した：作り直さない
-                    if move.afterBlockID == move.fromAfterBlockID { return }
+                    if move.afterBlockID == move.fromAfterBlockID, move.parentID == move.fromParentID { return }
                 }
             }
+        } else if let index = index(where: { if case let .insertBlock(e) = $0 { return e.blockID == move.blockID }; return false }),
+                  case var .insertBlock(insert) = entries[index].edit,
+                  !entries.contains(where: { $0.edit.isPlaced(by: move.blockID) }) {
+            // まだ送っていない行なら、足す場所を変えるだけ。
+            // 新しい場所の目印になる行が先に届くように、列の最後へ回す
+            entries.remove(at: index)
+            insert.afterBlockID = move.afterBlockID
+            insert.parentID = move.parentID
+            append(.insertBlock(insert))
+            return
         }
         append(.moveBlock(move))
+    }
+
+    /// 1件を、同じ順番のまま別の操作に入れ替える。
+    mutating func replaceEntry(seq: Int, with edit: PendingEdit) {
+        guard let index = entries.firstIndex(where: { $0.seq == seq }) else { return }
+        entries[index].edit = edit
     }
 
     /// 仮のIDを本当のIDに付け替える（Notionに作れたとき）。
