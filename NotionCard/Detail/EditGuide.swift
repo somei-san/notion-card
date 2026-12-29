@@ -6,6 +6,7 @@ import SwiftUI
 struct EditGuide: Equatable {
     /// なぜ出たかを先に言う見出し。付いた案内は説明が長いので、読み終えられるよう長めに出し、「Notionで開く」は置かない
     let title: String?
+    /// 改行で分けた文は、間をあけて出す
     let message: String
     /// 同じ案内を続けて出したときも、消えるまでの時間を数え直す
     private let id = UUID()
@@ -22,20 +23,20 @@ struct EditGuide: Equatable {
     static let kindOfParent = "字下げした行が付いているので、種類はNotionで変えられます"
     static let removingParent = "字下げした行が付いているので、消す・つなげるのはNotionでできます"
 
-    /// リマインドはAPIから見えず、行を書き換えると消える。付いていそうな、時刻のある日付の行で知らせる（docs/editing.md 2.5）。
-    static var reminder: EditGuide {
-        EditGuide(
-            "リマインドが付いていても、このアプリでは分かりません。書き換えると、日付は残りますが、リマインドは解除されます。",
-            title: "時刻付きの日付が入った行です"
-        )
-    }
-
-    /// 書き始めた行で、リマインドが消えることを知らせるか。アプリで足してまだ送っていない行には、リマインドは無い。
-    static func warnsAboutReminder(_ line: EditLine) -> Bool {
-        guard !PendingEdit.isLocalID(line.id), let text = line.draft?.text else { return false }
-        return DateMention.segments(of: text).contains { segment in
-            if case let .date(date) = segment { date.hasTime } else { false }
+    /// 書き始めた行に時刻のある日付があれば、リマインドが解除されることを知らせる（docs/editing.md 2.5）。
+    /// リマインドはAPIから見えないので、付いていそうな行で出す。アプリで足してまだ送っていない行には、リマインドは無い。
+    static func reminder(for line: EditLine) -> EditGuide? {
+        guard !PendingEdit.isLocalID(line.id), let text = line.draft?.text else { return nil }
+        for case let .date(date) in DateMention.segments(of: text) where date.hasTime {
+            return EditGuide(
+                """
+                リマインドが付いているかは、アプリでは分かりません。
+                付いていた場合、この行を書き換えると解除されます。日付は残ります。
+                """,
+                title: "「@\(DateLabel.text(date))」が入った行です"
+            )
         }
+        return nil
     }
 
     /// 書けないブロックを押したときの案内。押したときの動きがほかにあるもの（画像、対応しないブロック）と、
@@ -80,7 +81,9 @@ struct EditGuideBar: View {
                 if let title = guide.title {
                     Text(title).font(.system(size: 15, weight: .semibold))
                 }
-                Text(guide.message).font(.system(size: 14))
+                ForEach(guide.message.components(separatedBy: "\n"), id: \.self) { sentence in
+                    Text(sentence).font(.system(size: 14))
+                }
             }
             .foregroundStyle(Palette.text)
             .frame(maxWidth: .infinity, alignment: .leading)

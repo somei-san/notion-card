@@ -203,9 +203,9 @@ struct NoteDetailView: View {
             }
         }
         .onChange(of: focusedID) { old, new in
-            if let new, !model.settings.toldAboutReminder, let line = lines.line(new), EditGuide.warnsAboutReminder(line) {
+            if let new, !model.settings.toldAboutReminder, let reminder = lines.line(new).flatMap(EditGuide.reminder(for:)) {
                 try? model.setToldAboutReminder()
-                guide = EditGuide.reminder
+                guide = reminder
             }
             if new != nil, old == nil {
                 chain.enqueue { [model, pageID = pageID] in await model.beginEditing(pageID: pageID) }
