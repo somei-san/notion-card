@@ -39,7 +39,7 @@ struct SettingsSheet: View {
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("閉じる") { dismiss() }
+                    BarSymbolButton("閉じる", .close) { dismiss() }
                 }
             }
         }

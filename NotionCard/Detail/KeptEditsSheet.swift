@@ -58,7 +58,7 @@ struct KeptEditsSheet: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("完了") { dismiss() }
+                    BarSymbolButton("閉じる", .close) { dismiss() }
                 }
             }
         }

@@ -27,11 +27,11 @@ struct ShareSheetView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button(model.context == nil ? "閉じる" : "やめる", action: onCancel)
+                    BarSymbolButton(model.context == nil ? "閉じる" : "やめる", .close, action: onCancel)
                 }
                 if model.context != nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("完了", action: onDone).disabled(model.isLoading)
+                        BarSymbolButton("完了", .done, action: onDone).disabled(model.isLoading)
                     }
                 }
             }
