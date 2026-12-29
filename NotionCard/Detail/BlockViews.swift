@@ -16,23 +16,25 @@ struct BlockContext {
     var loadImage: ((Block) async throws -> URL)?
 }
 
-/// 本文の文字の大きさと行間。iPhoneのNotionの画像から測った値に合わせる（docs/spec.md 4.6）。
+/// 本文の文字の大きさと行間。どれも、アプリの設定の倍率（`TextScale`）を掛けた値。iPhoneのNotionの画像から測った値に合わせる（docs/spec.md 4.6）。
 /// 書ける行（`EditableLineRow`）と読むだけの行（`BlockView`）で同じ値を使う。
 enum BodyText {
-    static let title: CGFloat = 34
-    static let heading1: CGFloat = 28
-    static let heading2: CGFloat = 22
-    static let heading3: CGFloat = 20
-    static let size: CGFloat = 17
-    static let code: CGFloat = 14.5
+    static var title: CGFloat { 34 * TextScale.current }
+    static var heading1: CGFloat { 28 * TextScale.current }
+    static var heading2: CGFloat { 22 * TextScale.current }
+    static var heading3: CGFloat { 20 * TextScale.current }
+    static var size: CGFloat { 17 * TextScale.current }
+    static var code: CGFloat { 14.5 * TextScale.current }
+    static var table: CGFloat { 14 * TextScale.current }
+    static var caption: CGFloat { 13 * TextScale.current }
     /// 折り返した行の間に足す高さ
-    static let lineSpacing: CGFloat = 3.7
+    static var lineSpacing: CGFloat { 3.7 * TextScale.current }
     /// 見出しの上に足す余白（前の行の下の余白とは別に）
-    static let heading1Top: CGFloat = 24.5
-    static let heading2Top: CGFloat = 20
-    static let heading3Top: CGFloat = 16
+    static var heading1Top: CGFloat { 24.5 * TextScale.current }
+    static var heading2Top: CGFloat { 20 * TextScale.current }
+    static var heading3Top: CGFloat { 16 * TextScale.current }
     /// 囲みや画像など、文字の行でないものの下の余白
-    static let boxGap: CGFloat = 18
+    static var boxGap: CGFloat { 18 * TextScale.current }
 
     /// すぐ下に来るもの。下の余白は、次に来るもので変わる
     enum Next {
@@ -43,7 +45,7 @@ enum BodyText {
 
     /// 文字の行の下の余白。
     static func gap(isList: Bool = false, next: Next) -> CGFloat {
-        switch next {
+        let gap: CGFloat = switch next {
         // 続く項目は、段落より近づける
         case .list: isList ? 10 : 20
         case .text: 20
@@ -51,9 +53,10 @@ enum BodyText {
         case .toDo: 6
         case .toggle: 12
         case .divider: 16.5
-        case .box: boxGap
+        case .box: 18
         case .end: 0
         }
+        return gap * TextScale.current
     }
 
     static func lineSpacing(for size: CGFloat) -> CGFloat {

@@ -41,6 +41,20 @@ final class AppSettingsCompatibilityTests: XCTestCase {
         XCTAssertFalse(settings.toldAboutReminder, "リマインドの知らせは、まだ出していない")
     }
 
+    /// 文字の大きさ：まん中がはじめの大きさ。知らない段階が保存されていたら、はじめの大きさにする（issue #142）
+    func testTextSizeStep() throws {
+        XCTAssertEqual(TextScale.scale(step: TextScale.standard), 1)
+        XCTAssertEqual(TextScale.standard, TextScale.steps.count / 2)
+        XCTAssertEqual(TextScale.steps, TextScale.steps.sorted())
+        var settings = AppSettings()
+        settings.textSizeStep = 5
+        XCTAssertEqual(try JSONDecoder().decode(AppSettings.self, from: JSONEncoder().encode(settings)), settings)
+        let unknown = try JSONDecoder().decode(AppSettings.self, from: Data(#"{"textSizeStep":99}"#.utf8))
+        XCTAssertEqual(unknown.textSizeStep, TextScale.standard)
+        XCTAssertEqual(ListText.scaled(10, for: .large, scale: 1.2), 12)
+        XCTAssertEqual(ListText.scaled(10, for: .large, scale: 0.9), 9, "アプリの設定では小さくもできる")
+    }
+
     func testAppearanceAndLockRoundTrip() throws {
         var settings = AppSettings()
         settings.appearance = .dark
