@@ -16,6 +16,7 @@ struct NoteCardView: View {
     var isMerged = false
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -41,7 +42,7 @@ struct NoteCardView: View {
 
             if !note.preview.isEmpty {
                 let lines = NoteListLogic.cardLines(note.preview, openToDosFirst: openToDosFirst)
-                FadingCutLayout(maxLines: maxLines, fontSize: ListText.scaled(PreviewMetrics.fontSize, for: typeSize)) {
+                FadingCutLayout(maxLines: maxLines, fontSize: ListText.scaled(PreviewMetrics.fontSize, for: typeSize, scale: textScale)) {
                     VStack(alignment: .leading, spacing: PreviewMetrics.lineSpacing) {
                         // 切れる所より先は並べない。1つ多く並べて、続きがあることを伝える
                         ForEach(Array(lines.prefix(maxLines + 1).enumerated()), id: \.offset) { _, line in
@@ -67,7 +68,7 @@ struct NoteCardView: View {
                             .listFont(12)
                             .foregroundStyle(Palette.sub)
                             .padding(.leading, tags.isEmpty ? 0 : 2)
-                            .frame(height: ListText.scaled(20, for: typeSize))
+                            .frame(height: ListText.scaled(20, for: typeSize, scale: textScale))
                             .accessibilityLabel("まだNotionへ送れていません")
                     }
                 }
@@ -185,8 +186,9 @@ private struct PreviewLineView: View {
     let lineLimit: Int
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.textScale) private var textScale
 
-    private var fontSize: CGFloat { ListText.scaled(PreviewMetrics.fontSize, for: typeSize) }
+    private var fontSize: CGFloat { ListText.scaled(PreviewMetrics.fontSize, for: typeSize, scale: textScale) }
 
     var body: some View {
         switch line {
@@ -218,6 +220,7 @@ struct SmallTagChip: View {
     let option: SelectOption
 
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.textScale) private var textScale
 
     var body: some View {
         let colors = TagColors.of(option.color)
@@ -226,7 +229,7 @@ struct SmallTagChip: View {
             .lineLimit(1)
             .foregroundStyle(colors.foreground)
             .padding(.horizontal, 7)
-            .frame(height: ListText.scaled(20, for: typeSize))
+            .frame(height: ListText.scaled(20, for: typeSize, scale: textScale))
             .background(colors.background, in: Capsule())
     }
 }

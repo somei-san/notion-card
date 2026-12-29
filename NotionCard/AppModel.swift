@@ -17,7 +17,9 @@ final class AppModel {
     }
 
     private(set) var phase: Phase = .needsToken
-    private(set) var settings: AppSettings
+    private(set) var settings: AppSettings {
+        didSet { TextScale.current = TextScale.scale(step: settings.textSizeStep) }
+    }
 
     /// DBごとの同期の進み具合。
     private(set) var syncStatuses: [String: SyncStatus] = [:]
@@ -95,6 +97,8 @@ final class AppModel {
         client = makeClient(tokenStore)
         imageLoader = ImageLoader(cache: imageCache, client: client, transport: imageTransport)
         settings = settingsStore.load()
+        // init の中では didSet が動かない
+        TextScale.current = TextScale.scale(step: settings.textSizeStep)
         showFirstTags()
         updatePhase()
     }
@@ -228,6 +232,12 @@ final class AppModel {
 
     func setAppearance(_ appearance: Appearance) throws {
         settings.appearance = appearance
+        try settingsStore.save(settings)
+    }
+
+    func setTextSizeStep(_ step: Int) throws {
+        guard step != settings.textSizeStep, TextScale.steps.indices.contains(step) else { return }
+        settings.textSizeStep = step
         try settingsStore.save(settings)
     }
 
