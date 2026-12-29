@@ -400,6 +400,24 @@ final class MoreFlowTests: UITestCase {
         waitForNotion("行の先頭に書いた文字") { names().contains("赤いにんじん 1本") }
     }
 
+    /// 文章と混ざったToDoは、四角を少し押してつかみ、動かす。すぐ離せば、チェックが変わるだけ
+    func testDragToDoAmongText() {
+        launch()
+        openNote("朝のトースト")
+        let toDo = { self.notionLines(of: "toast").first { $0.text == "バターを買う" } }
+        let box = handle("バターを買う")
+        tap(box)
+        waitForValue(app.buttons["バターを買う"], "完了")
+        waitForNotion("短く押したチェック") { toDo()?.checked == true }
+
+        box.press(forDuration: 0.6, thenDragTo: textLine("バターは焼く前にぬる。"), withVelocity: .slow, thenHoldForDuration: 0.3)
+        tap(app.alerts.buttons["動かす"])
+        waitForNotion("動かしたToDo") {
+            notionLines(of: "toast").map(\.text) == ["バターを買う", "バターは焼く前にぬる。"]
+        }
+        XCTAssertEqual(toDo()?.checked, true, "動かしただけでは、チェックは変わらない")
+    }
+
     /// 並べ替えのつまみ。
     private func handle(_ text: String) -> XCUIElement {
         app.descendants(matching: .any)["\(text)を並び替える"]
