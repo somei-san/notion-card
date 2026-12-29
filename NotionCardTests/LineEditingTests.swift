@@ -378,14 +378,19 @@ final class LineEditingTests: XCTestCase {
     /// リマインドが付いているかは分からないので、時刻のある日付の行で知らせる（docs/editing.md 2.5）
     func testReminderGuideForLinesWithTimedDate() throws {
         func warns(_ text: String, id: String = "a") -> Bool {
-            EditGuide.warnsAboutReminder(EditLine(id: id, draft: p(text)))
+            EditGuide.reminder(for: EditLine(id: id, draft: p(text))) != nil
         }
         let timed = DateMention(start: "2026-12-25T09:00:00.000+09:00").token
         XCTAssertTrue(warns("提出は" + timed + "まで"))
         XCTAssertFalse(warns(DateMention(start: "2026-12-25").token), "時刻の無い日付")
         XCTAssertFalse(warns("9:00に提出"))
         XCTAssertFalse(warns(timed, id: NoteStore.newLocalID()), "アプリで足して、まだ送っていない行")
-        XCTAssertFalse(EditGuide.warnsAboutReminder(EditLine(stored: try stored("a", "divider"), editable: true)), "書けない行")
+        XCTAssertNil(EditGuide.reminder(for: EditLine(stored: try stored("a", "divider"), editable: true)), "書けない行")
+
+        // 見出しで、押した行のどの日付の話かを言う。時刻の無い日付が先にあっても、時刻のある日付を出す
+        let date = DateMention(start: "2020-12-24T09:00:00.000+09:00")
+        let line = EditLine(id: "a", draft: p(DateMention(start: "2020-12-01").token + "と" + date.token))
+        XCTAssertEqual(EditGuide.reminder(for: line)?.title, "「@\(DateLabel.text(date))」が入った行です")
     }
 
     func testNumberingFromKinds() {

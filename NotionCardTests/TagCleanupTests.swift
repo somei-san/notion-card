@@ -82,8 +82,7 @@ final class TagCleanupTests: XCTestCase {
     }
 
     private func ask(_ model: AppModel) async {
-        model.askAboutEmptiedTags()
-        await model.tagTasks.check?.value
+        await model.askAboutEmptiedTags(isOnline: true)
     }
 
     func testAsksThenRemovesAfterUndoTime() async throws {
@@ -115,6 +114,36 @@ final class TagCleanupTests: XCTestCase {
         XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
         XCTAssertNil(model.tagCleanup.undoable)
         XCTAssertEqual(tagPatches, 0)
+    }
+
+    func testAsksWithoutWaitingForNotion() async throws {
+        let model = try await modelAfterRemovingTag()
+        let before = transport.requests.count
+        await ask(model)
+        XCTAssertEqual(model.tagCleanup.question?.names, ["料理"])
+        XCTAssertEqual(transport.requests.count, before, "閉じた瞬間に出せるよう、通信を待たない")
+    }
+
+    func testOfflineDoesNotAsk() async throws {
+        let model = try await modelAfterRemovingTag()
+        await model.askAboutEmptiedTags(isOnline: false)
+        await ask(model)
+        XCTAssertNil(model.tagCleanup.question, "つながったあとで、関係ないときに聞かない")
+    }
+
+    func testTagUsedInNotionIsKeptAndTells() async throws {
+        let model = try await modelAfterRemovingTag(undoTime: .milliseconds(50))
+        // 端末には無いが、Notionでは別のノートに付いている
+        transport.stub("POST", "/v1/data_sources/ds-1/query",
+                       json: #"{"object":"list","results":[\#(pageJSON(tags: ["料理"]))],"next_cursor":null,"has_more":false}"#)
+        await ask(model)
+        await model.removeEmptiedTags()
+        await model.tagTasks.countdown?.value
+        await model.tagTasks.removal?.value
+
+        XCTAssertEqual(tagPatches, 0)
+        XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
+        XCTAssertEqual(model.tagCleanup.message, "「#料理」はNotionで使われているので、残しました")
     }
 
     func testKeepDoesNotAskAgain() async throws {
@@ -156,7 +185,7 @@ final class TagCleanupTests: XCTestCase {
         await model.tagTasks.removal?.value
 
         XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
-        XCTAssertEqual(model.tagCleanup.message, "「#料理」を消せませんでした。タグは残っています")
+        XCTAssertEqual(model.tagCleanup.message, "「#料理」を削除できませんでした。タグは残っています")
     }
 
     // MARK: - タグの並べ替え（issue #64）
