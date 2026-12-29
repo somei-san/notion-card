@@ -654,16 +654,21 @@ struct NoteDetailView: View {
             .offset(x: -ToDoLayout.handleInset))
     }
 
-    /// 箇条書きの「•」や番号に重ねる、見えないつまみ（issue #143）。少し押すとつかめ、すぐ離すと行の先頭から書ける。
+    /// 箇条書きの「•」や番号、ToDoの四角に重ねる、見えないつまみ（issue #143）。少し押すとつかめる。
+    /// すぐ離すと、「•」や番号は行の先頭から書け、四角はチェックが変わる。
     /// 同じ字下げの行の中で動かす。いちばん外側なら、ほかの種類の行の間へも動かせる。
     private func listGrip(_ line: EditLine, rows: [CheckedGrouping.Row]) -> AnyView? {
-        guard canEdit, line.isListItem, let place = lines.place(of: line.id) else { return nil }
+        guard canEdit, line.isListItem || line.isToDo, let place = lines.place(of: line.id) else { return nil }
         let movable: [String]
         if place.parentID == nil {
             movable = rows.compactMap { if case let .line(_, id) = $0, id != blankID { return id } else { return nil } }
         } else {
             movable = siblings(of: line.id).map(\.id)
         }
+        // ToDoでは、チェックを押せる範囲とぴったり重ねる
+        let size = line.isToDo
+            ? CGSize(width: ToDoLayout.tapWidth, height: ToDoLayout.boxHeight)
+            : CGSize(width: ListLayout.textOffset + ListLayout.gripOutset, height: ListLayout.gripHeight)
         return AnyView(
             DragHandle(
                 label: handleLabel(line),
@@ -678,7 +683,9 @@ struct NoteDetailView: View {
                     ))
                 },
                 onTap: {
-                    if line.draft != nil {
+                    if line.isToDo {
+                        toggle(line.id, !line.isCheckedToDo)
+                    } else if line.draft != nil {
                         cursorRequest = .init(id: line.id, offset: 0)
                         focusedID = line.id
                     } else if let block = line.stored?.block, let message = EditGuide.message(for: block) {
@@ -686,8 +693,8 @@ struct NoteDetailView: View {
                     }
                 }
             )
-            .frame(width: ListLayout.textOffset + ListLayout.gripOutset, height: ListLayout.gripHeight)
-            .offset(x: -ListLayout.gripOutset)
+            .frame(width: size.width, height: size.height)
+            .offset(x: line.isToDo ? -ToDoLayout.tapOutset : -ListLayout.gripOutset)
         )
     }
 
@@ -1823,7 +1830,7 @@ struct EditableLineRow: View {
                     .font(.system(size: 22))
                     .foregroundStyle(block.checked ? Palette.faint : Palette.sub)
                     .padding(.leading, tapOutset)
-                    .frame(width: tapOutset + ToDoLayout.textOffset, height: 48, alignment: .leading)
+                    .frame(width: tapOutset + ToDoLayout.textOffset, height: ToDoLayout.boxHeight, alignment: .leading)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -1905,6 +1912,8 @@ struct EditableLineRow: View {
 /// ToDoの行の寸法。文字はチェックボックスのすぐ右に置き、押せる幅は左の余白へ広げて56ptを保つ。
 enum ToDoLayout {
     static let tapWidth: CGFloat = 56
+    /// 押せる範囲の高さ。1行だけの行の高さと同じ
+    static let boxHeight: CGFloat = 48
     /// 押せる範囲を、行の左端より外（画面の余白）へ広げる幅
     static let tapOutset: CGFloat = 20
     /// 行の左端から文字までの幅
