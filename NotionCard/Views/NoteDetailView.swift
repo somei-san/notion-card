@@ -178,9 +178,9 @@ struct NoteDetailView: View {
                 setTag(option, on: on)
             }
         }
-        // タグ画面で付け外しを終えてから、0件になったタグを消すか聞く（issue #19）
+        // タグ画面で付け外しを終えてから、0件になったタグを削除するかすぐ聞く（issue #19）
         .onChange(of: isShowingTagPicker) { _, isShowing in
-            if !isShowing { chain.enqueue { [model] in model.askAboutEmptiedTags() } }
+            if !isShowing { chain.enqueue { [model, network] in await model.askAboutEmptiedTags(isOnline: network.isOnline) } }
         }
         // 開いたとき、同期で本文が変わったとき、送信が済んだときに読み直す
         .task(id: ReloadKey(edited: current.lastEditedTime, revision: model.pendingRevision)) {

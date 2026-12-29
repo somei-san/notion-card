@@ -307,6 +307,38 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
     }
 
+    /// 最後の1件からタグを外す → 画面を閉じるとすぐ聞かれる → 元に戻す → もう一度外して削除（issue #19）
+    func testRemoveEmptiedTag() {
+        launch()
+        openNote("読みたい本")
+        func detach() {
+            tap(app.buttons["タグ：読書"])
+            let row = app.buttons["#読書"]
+            waitForValue(row, "付いている")
+            row.tap()
+            waitForValue(row, "付いていない、変更あり")
+            XCTAssertFalse(app.alerts.firstMatch.exists, "付け外しの途中では聞かない")
+            goBack()
+        }
+        detach()
+        let alert = app.alerts["タグ「#読書」を一覧から削除しますか？"]
+        wait(alert, timeout: 3)
+        tap(alert.buttons["タグを削除"])
+        tap(app.buttons["元に戻す"])
+
+        // 元に戻したタグは、また付けられる
+        tap(app.buttons["タグ：なし"])
+        let row = app.buttons["#読書"]
+        waitForValue(row, "付いていない")
+        row.tap()
+        goBack()
+        detach()
+        wait(alert, timeout: 3)
+        tap(alert.buttons["タグを削除"])
+        waitForNotion("削除したタグ") { notionTagOrder() == ["料理", "買い物", "仕事"] }
+        XCTAssertTrue(notionPages().contains { $0.id == "books" }, "ノートは消えない")
+    }
+
     /// 一覧のカードのタグを押すと、ノートは開かずに、そのタグの一覧になる（issue #146）
     func testCardTagOpensTagList() {
         launch()

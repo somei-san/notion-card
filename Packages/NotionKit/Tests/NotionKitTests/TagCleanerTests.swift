@@ -91,7 +91,7 @@ final class TagCleanerTests: XCTestCase {
             ["filter": NSNull(), "quick_filters": ["タグ": ["multi_select": ["contains": ["買い物"]]]]],
         ]
 
-        let names = try await cleaner.removable(["料理", "買い物", "旅行"], propertyID: "tag", dataSourceID: "ds")
+        let names = try await cleaner.remove(["料理", "買い物", "旅行"], propertyID: "tag", dataSourceID: "ds").removed
 
         XCTAssertEqual(names, ["旅行"])
     }
@@ -106,16 +106,16 @@ final class TagCleanerTests: XCTestCase {
 
     func testCountsAgainWhenNotionStillShowsTheRemovedTag() async throws {
         server.staleQueries = 1
-        let first = try await cleaner.removable(["旅行"], propertyID: "tag", dataSourceID: "ds")
+        let first = try await cleaner.remove(["旅行"], propertyID: "tag", dataSourceID: "ds").removed
         XCTAssertEqual(first, [])
 
         server.staleQueries = 1
-        let retried = try await cleaner.removable(["旅行"], propertyID: "tag", dataSourceID: "ds", retryDelays: [.zero])
+        let retried = try await cleaner.remove(["旅行"], propertyID: "tag", dataSourceID: "ds", retryDelays: [.zero]).removed
         XCTAssertEqual(retried, ["旅行"])
     }
 
     func testUnknownTagIsIgnored() async throws {
-        let names = try await cleaner.removable(["まだ無い"], propertyID: "tag", dataSourceID: "ds")
+        let names = try await cleaner.remove(["まだ無い"], propertyID: "tag", dataSourceID: "ds").removed
         XCTAssertEqual(names, [])
     }
 }
