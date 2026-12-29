@@ -137,7 +137,7 @@ final class MarkedTextTests: XCTestCase {
         mark("@")
         await settle()
         XCTAssertEqual(try coordinator.dateCandidates.map(\.title), ["今日", "明日"], "確定する前から候補を出す")
-        XCTAssertEqual(field.bar.height, KeyboardToolbar.rowHeight * 3, "縦に3行")
+        XCTAssertEqual(field.bar.height, KeyboardToolbar.height(rows: 3), "縦に3行")
         XCTAssertNotNil(field.markedTextRange, "候補を出しても変換は切れない")
 
         try coordinator.insertDate(christmas, in: field)
@@ -147,7 +147,7 @@ final class MarkedTextTests: XCTestCase {
         XCTAssertEqual(box.text, christmas.token + " ")
         XCTAssertEqual(field.textWithDates, box.text)
         XCTAssertEqual(field.selectedRange, NSRange(location: 2, length: 0))
-        XCTAssertEqual(field.bar.height, KeyboardToolbar.rowHeight)
+        XCTAssertEqual(field.bar.height, KeyboardToolbar.height(rows: 1))
     }
 
     func testBackspaceRemovesWholeDate() async {

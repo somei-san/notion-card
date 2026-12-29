@@ -56,7 +56,6 @@ struct DateCalendarView: View {
         .padding(.horizontal, 16)
         .padding(.bottom, bottomInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Palette.page)
         .foregroundStyle(Palette.text)
         .contentShape(Rectangle())
         .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
