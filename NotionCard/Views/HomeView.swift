@@ -199,6 +199,7 @@ struct HomeView: View {
     private func syncNotice(_ database: RegisteredDatabase) -> SyncNotice {
         let mergedPages = model.notes.filter { model.mergedPageIDs.contains($0.id) }.count
         return SyncNotice.make(
+            hasLoaded: model.hasLoadedNotes(dataSourceID: database.dataSourceID),
             isOnline: network.isOnline,
             syncFailed: model.syncErrorMessage != nil && !model.isDisconnected,
             isDisconnected: model.isDisconnected,
