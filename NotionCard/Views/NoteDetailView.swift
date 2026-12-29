@@ -198,9 +198,9 @@ struct NoteDetailView: View {
                 setTag(option, on: on)
             }
         }
-        // タグ画面で付け外しを終えてから、0件になったタグを消すか聞く（issue #19）
+        // タグ画面で付け外しを終えてから、0件になったタグを削除するかすぐ聞く（issue #19）
         .onChange(of: isShowingTagPicker) { _, isShowing in
-            if !isShowing { chain.enqueue { [model] in model.askAboutEmptiedTags() } }
+            if !isShowing { chain.enqueue { [model, network] in await model.askAboutEmptiedTags(isOnline: network.isOnline) } }
         }
         // 開いたとき、同期で本文が変わったとき、送信が済んだときに読み直す
         .task(id: ReloadKey(edited: current.lastEditedTime, revision: model.pendingRevision)) {
@@ -212,9 +212,9 @@ struct NoteDetailView: View {
             }
         }
         .onChange(of: focusedID) { old, new in
-            if let new, !model.settings.toldAboutReminder, let line = lines.line(new), EditGuide.warnsAboutReminder(line) {
+            if let new, !model.settings.toldAboutReminder, let reminder = lines.line(new).flatMap(EditGuide.reminder(for:)) {
                 try? model.setToldAboutReminder()
-                guide = EditGuide(EditGuide.reminder, isLong: true)
+                guide = reminder
             }
             if new != nil, old == nil {
                 chain.enqueue { [model, pageID = pageID] in await model.beginEditing(pageID: pageID) }
