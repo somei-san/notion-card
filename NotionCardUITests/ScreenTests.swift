@@ -56,6 +56,22 @@ final class ScreenTests: UITestCase {
         tap(app.buttons["アプリ全体"])
         wait(app.buttons["データベースを追加"])
         assertScreen("app-settings")
+
+        // 文字を大きくすると、一覧も開いたノートも大きくなる（issue #142）
+        let reset = app.buttons["初期値に戻す"]
+        XCTAssertFalse(reset.isEnabled)
+        app.sliders["文字の大きさ"].adjust(toNormalizedSliderPosition: 1)
+        XCTAssertTrue(reset.isEnabled)
+        tap(app.buttons["閉じる"])
+        wait(card("朝のトースト"))
+        assertScreen("home-large-text")
+        openNote("定例の準備")
+        assertScreen("detail-large-text")
+        backToList()
+        tap(app.buttons["設定"])
+        tap(app.buttons["アプリ全体"])
+        tap(reset)
+        XCTAssertFalse(reset.isEnabled)
     }
 
     /// 初めてチェックしたときの説明
