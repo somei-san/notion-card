@@ -16,19 +16,15 @@ extension View {
         #endif
     }
 
-    /// キーボードの代わりに出すもの（カレンダー、文字の色）の下地。上の角だけ丸い。
+    /// キーボードの代わりに出すもの（カレンダー、文字の色）の下地。
+    /// iOS 26からは、キーボードと同じ下地をiOSが後ろに敷く。重ねて敷くと、二重に見えて色も変わる。
     @ViewBuilder
-    func inputPanelGlass() -> some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous)
-        #if compiler(>=6.2)
+    func inputPanelBackground() -> some View {
         if #available(iOS 26, *) {
-            glassEffect(.regular, in: shape)
+            self
         } else {
-            barMaterial(shape)
+            barMaterial(UnevenRoundedRectangle(topLeadingRadius: 26, topTrailingRadius: 26, style: .continuous))
         }
-        #else
-        barMaterial(shape)
-        #endif
     }
 
     private func barMaterial(_ shape: some Shape) -> some View {

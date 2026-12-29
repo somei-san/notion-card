@@ -217,8 +217,8 @@ final class KeyboardBarTests: XCTestCase {
         let hit = { (x: CGFloat) in bar.hitTest(CGPoint(x: x, y: y), with: nil) }
         let button = KeyboardToolbar.sideMargin + KeyboardToolbar.rowHeight / 2
         XCTAssertNil(hit(bar.bounds.midX), "間を押したとき")
-        // iOS 25までは、キーボードを載せているiOSの部品がバーの後ろで受け取ってしまい、本文までは届かない
-        if #available(iOS 26, *) {
+        // iOS 26までは、キーボードを載せているiOSの部品がバーの後ろで受け取ってしまい、本文までは届かない
+        if #available(iOS 27, *) {
             let barWindow = try XCTUnwrap(bar.window)
             XCTAssertNil(barWindow.hitTest(bar.convert(CGPoint(x: bar.bounds.midX, y: y), to: nil), with: nil), "本文まで届く")
         }
