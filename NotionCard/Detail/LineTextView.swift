@@ -1149,6 +1149,15 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         next.becomeFirstResponder()
     }
 
+    /// 下から出る画面に隠れないよう、`lineID` の行までスクロールする。余白が広がり終わってから。
+    static func reveal(_ lineID: String) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+            let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            guard let field = windows.lazy.compactMap({ find(lineID, in: $0) }).first, let scroll = field.enclosingScroll else { return }
+            scroll.scrollRectToVisible(field.convert(field.bounds.insetBy(dx: 0, dy: -12), to: scroll), animated: true)
+        }
+    }
+
     private static func find(_ lineID: String, in view: UIView) -> LineUITextView? {
         if let field = view as? LineUITextView { return field.lineID == lineID ? field : nil }
         return view.subviews.lazy.compactMap { find(lineID, in: $0) }.first
@@ -1191,6 +1200,8 @@ struct KeyboardToolbar: View {
     var onDone: () -> Void
     /// 「Aa」のメニューの「画像」（2.14）
     var onPickImages: (() -> Void)?
+    /// 「Aa」のメニューの「絵文字と色」。コールアウトを書いているときだけ（2.16）
+    var onLook: (() -> Void)?
     /// `#タグ` を打っている間は、種類の切り替えの代わりにタグの候補を出す（docs/editing.md 2.3）
     var tagSuggestions: TagSuggestions?
     /// `@` を打っている間は、日付の候補を縦に積んで出す（2.5）
@@ -1427,6 +1438,11 @@ struct KeyboardToolbar: View {
             Menu {
                 if let onPickImages {
                     Button(action: onPickImages) { Label("画像", systemImage: "photo") }
+                }
+                if let onLook {
+                    Button(action: onLook) { Label("絵文字と色", systemImage: "paintpalette") }
+                }
+                if onPickImages != nil || onLook != nil {
                     Divider()
                 }
                 ForEach(Self.kinds, id: \.kind) { item in

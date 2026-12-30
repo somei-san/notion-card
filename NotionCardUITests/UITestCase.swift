@@ -61,7 +61,7 @@ class UITestCase: XCTestCase {
     typealias JSON = [String: Any]
     private var notionFile: URL { directory.appendingPathComponent("notion.json") }
 
-    private func notion() -> JSON {
+    func notion() -> JSON {
         guard let data = try? Data(contentsOf: notionFile) else { return [:] }
         return (try? JSONSerialization.jsonObject(with: data) as? JSON) ?? [:]
     }

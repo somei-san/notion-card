@@ -70,6 +70,8 @@ struct NoteDetailView: View {
     @State private var guide: EditGuide?
     /// 選んだ文字に付けるリンクの開く先を聞いている（docs/editing.md 2.10）
     @State private var linkEdit: LinkEdit?
+    /// 絵文字と色を選んでいるコールアウト（docs/editing.md 2.16）
+    @State private var lookTarget: LookTarget?
     /// リンクや字下げの窓を出してから、元の行に戻るまで。書いている途中として扱い、行を読み直さない（送り終えて行のIDが替わると、付ける先を見失う）
     @State private var isAsking = false
 
@@ -189,6 +191,10 @@ struct NoteDetailView: View {
                     .transition(.opacity)
             }
         }
+        // 絵文字と色を選んでいる間は、いちばん下のコールアウトも、選ぶ画面の上まで持ち上げられるようにする
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if let lookTarget { Color.clear.frame(height: lookTarget.pickerHeight) }
+        }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: guide)
         // 下に出す案内もキーボードの上に来るように、案内より外側に付ける
         .modifier(KeyboardInset())
@@ -279,6 +285,11 @@ struct NoteDetailView: View {
         .photosPicker(isPresented: $isPickingImages, selection: $pickedImages, maxSelectionCount: 10, selectionBehavior: .ordered, matching: .images)
         .onChange(of: isPickingImages) { _, isPicking in
             if !isPicking { finishPicking() }
+        }
+        .sheet(item: $lookTarget, onDismiss: finishLook) { target in
+            CalloutLookPicker(look: lines.line(target.id)?.draft?.box ?? .init()) { pickLook($0, for: target.id) }
+                .presentationDetents([.height(target.pickerHeight)])
+                .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
@@ -849,6 +860,7 @@ struct NoteDetailView: View {
                     onToggle: { toggle(line.id, !draft.checked) },
                     onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
                     onWriteBelow: { writeBelow(line.id) },
+                    onLook: { openLook(line.id) },
                     onBackspaceAtStart: { backspaceAtStart(line.id) },
                     onEndEditing: { if line.id == blankID { isAddingItem = false } },
                     tagInput: tagInput(for: line.id),
@@ -1026,6 +1038,7 @@ struct NoteDetailView: View {
             onPick: { changeKind(to: $0) },
             onDone: { focusedID = nil },
             onPickImages: canEdit ? { pickImages() } : nil,
+            onLook: kind == .callout ? { if let focusedID { openLook(focusedID) } } : nil,
             tagSuggestions: tagSuggestions,
             indent: indentButtons
         )
@@ -1179,6 +1192,34 @@ struct NoteDetailView: View {
     private func styleChanged(_ id: String, _ block: EditableBlock) {
         guard let draft = lines.line(id)?.draft, draft.text == block.text, draft != block else { return }
         save(block, to: id)
+    }
+
+    /// 絵文字を押したとき、「Aa」の「絵文字と色」を選んだとき。
+    private func openLook(_ id: String) {
+        guard !isReordering, !isAsking else { return }
+        // 変換中の文字は、ここで確定して本文に入れる
+        LineUITextView.commitMarkedTextInFocus()
+        guard let look = lines.line(id)?.draft?.box else { return }
+        // 開いている間に行を読み直すと、選んだ先を見失う
+        isAsking = true
+        focusedID = nil
+        lookTarget = LookTarget(id: id, pickerHeight: CalloutLookPicker.height(showsEmoji: look.emoji != nil))
+        LineUITextView.reveal(id)
+    }
+
+    private func pickLook(_ look: EditableBlock.Box, for id: String) {
+        guard let draft = lines.line(id)?.draft, draft.kind == .callout, draft.box != look else { return }
+        withAnimation(switchAnimation) { save(draft.with(box: look), to: id) }
+    }
+
+    private func finishLook() {
+        isAsking = false
+        // キーボードを出さずに変えたときも送る
+        model.sendPendingEdits(after: .seconds(1))
+        if reloadWhenDone {
+            reloadWhenDone = false
+            Task { await reload() }
+        }
     }
 
     /// リンクを付ける・直す・外す（`url` が nil なら外す）。終わったら、選んでいた文字の後ろから書き続けられるようにする。
@@ -1906,6 +1947,12 @@ extension EditLine {
     var shownIDs: [String] { [id] + (showsChildrenInside ? [] : children.flatMap(\.shownIDs)) }
 }
 
+/// 絵文字と色を選んでいるコールアウト。
+struct LookTarget: Identifiable, Equatable {
+    let id: String
+    let pickerHeight: CGFloat
+}
+
 /// 端末への書き込みを、打った順に1つずつ行う（足した行をすぐ書き換えても順番が入れ替わらないように）。
 @MainActor
 final class EditChain {
@@ -1949,6 +1996,8 @@ struct EditableLineRow: View {
     var onReturn: (Int) -> Void
     /// 枠の下のすき間を押した
     var onWriteBelow: (() -> Void)?
+    /// コールアウトの絵文字を押した
+    var onLook: (() -> Void)?
     var onBackspaceAtStart: () -> Void
     var onEndEditing: (() -> Void)?
     var tagInput: LineTextView.TagInputCallbacks?
@@ -2050,11 +2099,19 @@ struct EditableLineRow: View {
             Rectangle().fill(Palette.text).frame(width: ListLayout.quoteBar).padding(.bottom, style.bottom)
         case .callout:
             if let emoji = block.box.emoji {
-                Text(emoji)
-                    .font(.system(size: BoxLayout.emojiSize))
-                    .padding(.top, BoxLayout.calloutVertical)
-                    .onTapGesture { startWriting(at: 0) }
-                    .accessibilityHidden(true)
+                // 絵文字は小さいので、枠の左の余白も押せるようにする
+                Button { onLook?() } label: {
+                    Text(emoji)
+                        .font(.system(size: BoxLayout.emojiSize))
+                        .padding(.leading, side)
+                        .padding(.top, BoxLayout.calloutVertical)
+                        .padding(.bottom, BoxLayout.calloutVertical - 2)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, -side)
+                .accessibilityLabel("コールアウトの絵文字と色")
+                .accessibilityValue(emoji)
             }
         case .paragraph, .heading1, .heading2, .heading3, .code:
             EmptyView()
