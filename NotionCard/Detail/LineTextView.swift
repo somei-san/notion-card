@@ -6,7 +6,7 @@ import UIKit
 /// 全文画面の中で、そのまま書ける1行（docs/editing.md 2.2）。
 ///
 /// SwiftUIの TextField では「行の先頭での削除」を受け取れないので、UITextView を包む。
-/// - 改行（Return）は文字に入れず `onReturn` に渡す（次の行を作る）
+/// - 改行（Return）は文字に入れず `onReturn` に渡す（次の行を作る）。枠の中（コールアウト、コード）では文字に入れる
 /// - 先頭での削除は `onBackspaceAtStart` に渡す（前の行とつなげる・消す）
 /// - キーボードの上に丸いボタン（Aa のメニュー・閉じる）を出す
 struct LineTextView: UIViewRepresentable {
@@ -17,6 +17,8 @@ struct LineTextView: UIViewRepresentable {
     var bold = false
     var struck = false
     var dimmed = false
+    /// コード：等幅の文字で、打ったままにする（自動の修正や、「"」の置き換えをしない）
+    var isCode = false
     var placeholder: String?
     /// 行の上下の余白。欄の外に `padding` で付けると、そこを押しても入力が始まらないので、欄の中に入れる
     var verticalInsets = VerticalInsets()
@@ -27,6 +29,8 @@ struct LineTextView: UIViewRepresentable {
     /// キーボードの上の道具の行
     var toolbar: KeyboardToolbar?
     var onReturn: ((_ cursor: Int) -> Void)?
+    /// 枠の中で、改行を文字として入れるか（false なら `onReturn`）。枠でない行では nil
+    var insertsNewline: ((_ text: String, _ cursor: Int) -> Bool)?
     var onBackspaceAtStart: (() -> Void)?
     /// この行からカーソルが離れたとき（見えている文字を書き込んだあと）
     var onEndEditing: (() -> Void)?
@@ -96,6 +100,7 @@ struct LineTextView: UIViewRepresentable {
         view.lineID = id
         view.onPasteImages = onPasteImages
         view.setVerticalInsets(verticalInsets)
+        view.setTypesAsIs(isCode)
         context.coordinator.isDark = context.environment.colorScheme == .dark
         context.coordinator.openURL = context.environment.openURL
         let attributes = textAttributes
@@ -136,9 +141,11 @@ struct LineTextView: UIViewRepresentable {
     }
 
     fileprivate var textAttributes: [NSAttributedString.Key: Any] {
-        let font = UIFont.systemFont(ofSize: BodyText.scaled(fontSize), weight: bold ? .bold : .regular)
+        let size = BodyText.scaled(fontSize)
+        let font = isCode ? UIFont.monospacedSystemFont(ofSize: size, weight: .regular)
+            : UIFont.systemFont(ofSize: size, weight: bold ? .bold : .regular)
         let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = BodyText.lineSpacing(for: fontSize)
+        paragraph.lineSpacing = isCode ? BodyText.codeLineSpacing : BodyText.lineSpacing(for: fontSize)
         var attributes: [NSAttributedString.Key: Any] = [
             .font: font,
             .foregroundColor: dimmed ? UIColor(Palette.faint) : UIColor(Palette.text),
@@ -153,8 +160,8 @@ struct LineTextView: UIViewRepresentable {
         var attributes = textAttributes
         guard !style.isPlain else { return attributes }
         let weight: UIFont.Weight = bold || style.bold ? .bold : .regular
-        let font = style.code
-            ? UIFont.monospacedSystemFont(ofSize: BodyText.scaled(fontSize * 0.88), weight: weight)
+        let font = style.code || isCode
+            ? UIFont.monospacedSystemFont(ofSize: BodyText.scaled(isCode ? fontSize : fontSize * 0.88), weight: weight)
             : UIFont.systemFont(ofSize: BodyText.scaled(fontSize), weight: weight)
         attributes[.font] = style.italic ? SlantedFont.italic(font) : font
         if style.italic { attributes[.uprightFont] = font }
@@ -181,6 +188,7 @@ struct LineTextView: UIViewRepresentable {
         let bold: Bool
         let struck: Bool
         let dimmed: Bool
+        let isCode: Bool
         // 日付は画像で描くので、変わったら描き直す
         let dark: Bool
         /// カレンダーを開いている日付の位置
@@ -193,6 +201,7 @@ struct LineTextView: UIViewRepresentable {
             bold = view.bold
             struck = view.struck
             dimmed = view.dimmed
+            isCode = view.isCode
             self.dark = dark
             self.selectedDate = selectedDate
             today = Calendar.current.startOfDay(for: Date())
@@ -674,6 +683,8 @@ struct LineTextView: UIViewRepresentable {
                 return false
             }
             guard text == "\n" else { return true }
+            if let insertsNewline = parent.insertsNewline, let view = textView as? LineUITextView,
+               range.length > 0 || insertsNewline(view.textWithDates, prefix.count) { return true }
             parent.onReturn?(prefix.count)
             return false
         }
@@ -692,11 +703,17 @@ struct LineTextView: UIViewRepresentable {
             updateQuery(textView)
             updateDateQuery(textView)
             updateSelectedStyle(textView)
+            // 枠は書くほど下へ伸びるので、キーボードの後ろに入らないようにする
+            if parent.insertsNewline != nil { (textView as? LineUITextView)?.revealCursor() }
         }
 
         private func writeText(_ textView: UITextView) {
             hasUnwrittenText = false
-            var newText = DateAttachment.text(of: textView.attributedText).replacingOccurrences(of: "\n", with: " ")
+            var newText = DateAttachment.text(of: textView.attributedText)
+            // 枠の中と、Notionで行の中に改行を入れてある行では、改行を残す
+            if parent.insertsNewline == nil, !parent.text.contains("\n") {
+                newText = newText.replacingOccurrences(of: "\n", with: " ")
+            }
             if newText.hasPrefix(staleShortcut) {
                 newText.removeFirst(staleShortcut.count)
             } else {
@@ -879,6 +896,20 @@ final class LineUITextView: UITextView, UIGestureRecognizerDelegate {
         guard textContainerInset != inset else { return }
         textContainerInset = inset
         placeholderTop.constant = insets.top
+    }
+
+    /// コードを書くとき：打ったままの文字にする。
+    func setTypesAsIs(_ asIs: Bool) {
+        guard markedTextRange == nil, (autocorrectionType == .no) != asIs else { return }
+        autocorrectionType = asIs ? .no : .default
+        spellCheckingType = asIs ? .no : .default
+        autocapitalizationType = asIs ? .none : .sentences
+        smartQuotesType = asIs ? .no : .default
+        smartDashesType = asIs ? .no : .default
+        // 書いている途中で種類を変えたとき。画面の更新が済んでから
+        DispatchQueue.main.async { [weak self] in
+            if let self, isFirstResponder { reloadInputViews() }
+        }
     }
 
     // MARK: - 日付
@@ -1240,6 +1271,8 @@ struct KeyboardToolbar: View {
         (.numberedListItem, "番号付きリスト", "1. "),
         (.toDo, "ToDo", "[] "),
         (.quote, "引用", "> "),
+        (.callout, "コールアウト", nil),
+        (.code, "コード", "```"),
     ]
 
     var body: some View {

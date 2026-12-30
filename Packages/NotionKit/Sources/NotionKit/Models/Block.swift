@@ -169,9 +169,10 @@ public struct Block: Decodable, Equatable, Sendable {
     public struct Code: Decodable, Equatable, Sendable {
         public let richText: [RichText]
         public let language: String?
+        public let caption: [RichText]?
 
         enum CodingKeys: String, CodingKey {
-            case language
+            case language, caption
             case richText = "rich_text"
         }
     }

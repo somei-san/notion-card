@@ -34,6 +34,7 @@ enum BodyText {
     static var code: CGFloat { 14.5 * TextScale.current }
     static var table: CGFloat { 14 * TextScale.current }
     static var caption: CGFloat { 13 * TextScale.current }
+    static let codeLineSpacing: CGFloat = 6.7
     /// 折り返した行の間に足す高さ
     static var lineSpacing: CGFloat { 3.7 * TextScale.current }
     /// 見出しの上に足す余白（前の行の下の余白とは別に）
@@ -94,6 +95,18 @@ enum ListLayout {
     static let quoteBar: CGFloat = 3
     /// 引用の縦線から文字まで
     static let quoteSpacing: CGFloat = 22
+}
+
+/// コールアウトとコードの枠の寸法。書ける行と読むだけの行で同じ値を使う。
+enum BoxLayout {
+    static let radius: CGFloat = 10
+    static let calloutSide: CGFloat = 18
+    static let calloutVertical: CGFloat = 22.5
+    /// 絵文字から文字まで
+    static let emojiSpacing: CGFloat = 8
+    static let emojiSize: CGFloat = 18
+    static let codeSide: CGFloat = 24
+    static let codeVertical: CGFloat = 20
 }
 
 /// 項目の頭の「•」や番号。文字の1行目と高さをそろえる。
@@ -314,12 +327,12 @@ struct BlockView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 Text(code.richText.plainText)
                     .font(.system(size: BodyText.code, design: .monospaced))
-                    .lineSpacing(6.7)
+                    .lineSpacing(BodyText.codeLineSpacing)
                     .textSelection(.enabled)
-                    .padding(.horizontal, 24)
-                    .padding(.vertical, 20)
+                    .padding(.horizontal, BoxLayout.codeSide)
+                    .padding(.vertical, BoxLayout.codeVertical)
             }
-            .background(Palette.codeBackground, in: RoundedRectangle(cornerRadius: 10))
+            .background(Palette.codeBackground, in: RoundedRectangle(cornerRadius: BoxLayout.radius))
             .padding(.bottom, BodyText.boxGap)
         case .divider:
             Rectangle().fill(Palette.line).frame(height: 1)

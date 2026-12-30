@@ -202,21 +202,21 @@ enum StyledText {
 extension EditableBlock {
     private var characterStyles: [TextStyle] { StyledText.expand(runs, count: text.count) }
 
-    private init(kind: Kind, characters: [Character], styles: [TextStyle], checked: Bool) {
+    private init(kind: Kind, characters: [Character], styles: [TextStyle], checked: Bool, box: Box) {
         // 日付はリンクにできない（Notionが受け取らない）
         var styles = styles
         for (index, character) in characters.enumerated() where styles[index].link != nil && DateMention(token: character) != nil {
             styles[index].link = nil
         }
-        self.init(kind: kind, text: String(characters), checked: checked, runs: StyledText.runs(styles))
+        self.init(kind: kind, text: String(characters), checked: checked, runs: StyledText.runs(styles), box: box)
     }
 
     /// 文字を書き換えたもの。変わっていない文字の装飾は残す。
     public func replacingText(with newText: String) -> EditableBlock {
-        guard !runs.isEmpty else { return EditableBlock(kind: kind, text: newText, checked: checked) }
+        guard !runs.isEmpty else { return EditableBlock(kind: kind, text: newText, checked: checked, runs: [], box: box) }
         let new = Array(newText)
         return EditableBlock(kind: kind, characters: new,
-                             styles: StyledText.replacing(Array(text), characterStyles, with: new), checked: checked)
+                             styles: StyledText.replacing(Array(text), characterStyles, with: new), checked: checked, box: box)
     }
 
     /// その位置（文字数）に打つ文字に付く装飾。
@@ -244,12 +244,14 @@ extension EditableBlock {
     public func restyled(in range: Range<Int>, _ change: (inout TextStyle) -> Void) -> EditableBlock {
         var styles = characterStyles
         for index in range.clamped(to: 0 ..< styles.count) { change(&styles[index]) }
-        return EditableBlock(kind: kind, characters: Array(text), styles: styles, checked: checked)
+        return EditableBlock(kind: kind, characters: Array(text), styles: styles, checked: checked, box: box)
     }
 
-    /// 種類だけを変えたもの。
+    /// 種類だけを変えたもの。コードにするときは、装飾と日付をただの文字にする。
     public func converted(to kind: Kind) -> EditableBlock {
-        EditableBlock(kind: kind, text: text, checked: checked, runs: runs)
+        if kind == self.kind { return self }
+        if kind == .code { return EditableBlock(kind: .code, text: plainText) }
+        return EditableBlock(kind: kind, text: text, checked: checked, runs: runs)
     }
 
     /// 文字の一部だけにしたもの。URLそのままのリンクを途中で切ったら、開く先も残った文字にそろえる。
@@ -261,20 +263,20 @@ extension EditableBlock {
         return EditableBlock(
             kind: kind, characters: part,
             styles: StyledText.followingURLs(part, Array(styles[range]), bare: StyledText.bareLinks(characters, styles)),
-            checked: checked
+            checked: checked, box: box
         )
     }
 
     /// 後ろに `other` の文字をつなげたもの。
     public func appending(_ other: EditableBlock) -> EditableBlock {
         EditableBlock(kind: kind, characters: Array(text + other.text),
-                      styles: characterStyles + other.characterStyles, checked: checked)
+                      styles: characterStyles + other.characterStyles, checked: checked, box: box)
     }
 
-    /// 同じ内容か。Notionがリンクの書き方をそろえただけの違いは、同じとみる。
+    /// 同じ内容か。Notionがリンクや絵文字の書き方をそろえただけの違いは、同じとみる。
     public func isSameContent(as other: EditableBlock) -> Bool {
         func canonical(_ block: EditableBlock) -> EditableBlock {
-            var block = block
+            var block = block.withCanonicalEmoji
             for index in block.runs.indices {
                 block.runs[index].style.link = block.runs[index].style.link.map(LinkText.canonical)
             }

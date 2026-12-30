@@ -45,6 +45,66 @@ final class EditSenderTests: XCTestCase {
         EditableBlock(kind: .toDo, text: text, checked: checked)
     }
 
+    // MARK: - コールアウトとコード（docs/editing.md 2.15）
+
+    func testCalloutAndCodeKeepTheirLook() async throws {
+        notion.setBody("p1", [
+            .init(id: "c1", type: "callout", text: "鍵は受付", extra: Data(#"{"icon":{"type":"emoji","emoji":"🔑"},"color":"red_background"}"#.utf8)),
+            .init(id: "c2", type: "callout", text: "地図", extra: Data(#"{"icon":{"type":"external","external":{"url":"https://example.com/a.png"}}}"#.utf8)),
+            .init(id: "k1", type: "code", text: "a = 1", extra: Data(#"{"language":"python"}"#.utf8)),
+        ])
+        notion.pages[0].lastEdited = "2026-12-19T10:00:00.000Z"
+        try await engine.sync(dataSourceID: "ds-1")
+        for (id, text) in [("c1", "鍵は受付\n2階"), ("c2", "地図2"), ("k1", "a = 1\n\nb = 2")] {
+            let stored = try await store.blocks(pageID: "p1").first { $0.block.id == id }
+            let block = try XCTUnwrap(EditableBlock(try XCTUnwrap(stored).block))
+            try await store.updateBlock(pageID: "p1", blockID: id, to: block.replacingText(with: text))
+        }
+        _ = try await sender.flush()
+
+        XCTAssertEqual(notion.body(of: "p1").map(\.text), ["鍵は受付\n2階", "地図2", "a = 1\n\nb = 2"])
+        XCTAssertEqual(notion.body(of: "p1")[0].extraContent["color"] as? String, "red_background")
+        XCTAssertEqual(notion.body(of: "p1")[2].extraContent["language"] as? String, "python")
+        let sent = notion.lastBody("PATCH /v1/blocks/c2")?["callout"] as? [String: Any]
+        XCTAssertNotNil(sent)
+        XCTAssertNil(sent?["icon"], "画像のアイコンには触らない")
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    func testNewCalloutAndCode() async throws {
+        let id = try await store.insertBlock(pageID: "p1", after: "x1", block: EditableBlock(kind: .callout, text: "鍵"))
+        try await store.updateBlock(pageID: "p1", blockID: "x1", to: EditableBlock(kind: .paragraph, text: "メモ").converted(to: .code))
+        _ = try await sender.flush()
+
+        let body = notion.body(of: "p1").suffix(2)
+        XCTAssertEqual(body.map(\.type), ["code", "callout"])
+        XCTAssertEqual(body.first?.extraContent["language"] as? String, "plain text", "言語が無いと、Notionが受け付けない")
+        XCTAssertEqual(body.last?.extraContent["color"] as? String, "gray_background")
+        XCTAssertEqual((body.last?.extraContent["icon"] as? [String: Any])?["emoji"] as? String, "💡")
+
+        // 送ったあとに続けて書いても、Notionと食い違っていることにならない
+        try await store.updateBlock(pageID: "p1", blockID: id, to: EditableBlock(kind: .callout, text: "鍵2"))
+        _ = try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").last?.text, "鍵2")
+        let kept = try await store.keptEdits(pageID: "p1")
+        XCTAssertTrue(kept.isEmpty)
+    }
+
+    func testCodeWithCaptionIsReadOnly() throws {
+        func code(_ caption: String) throws -> Block {
+            try Block.decode(json: Data(#"{"id":"k","type":"code","last_edited_time":"2026-12-01T00:00:00.000Z","code":{"rich_text":[],"language":"swift","caption":\#(caption)}}"#.utf8))
+        }
+        XCTAssertNotNil(EditableBlock(try code("[]")))
+        XCTAssertNil(EditableBlock(try code(#"[{"type":"text","plain_text":"例","href":null,"annotations":{"bold":false,"italic":false,"strikethrough":false,"underline":false,"code":false,"color":"default"}}]"#)))
+    }
+
+    /// 前の版が積んだ送信待ちには、枠の見た目が入っていない。
+    func testDecodesEditsWithoutBox() throws {
+        let old = try JSONDecoder().decode(EditableBlock.self, from: Data(#"{"kind":"quote","text":"a","checked":false}"#.utf8))
+        XCTAssertEqual(old, EditableBlock(kind: .quote, text: "a"))
+    }
+
     // MARK: - 端末に積む
 
     func testTitleIsReadableRightAfterWriting() async throws {

@@ -380,6 +380,49 @@ final class LineEditingTests: XCTestCase {
         XCTAssertEqual([line].toDoCount.total, 1)
     }
 
+    // MARK: - コールアウトとコード（docs/editing.md 2.15）
+
+    func testReturnStaysInsideBox() {
+        func result(_ kind: EditableBlock.Kind, _ text: String, at cursor: Int? = nil) -> LineEditing.ReturnResult {
+            LineEditing.onReturn(EditableBlock(kind: kind, text: text), cursor: cursor ?? text.count)
+        }
+        func box(_ kind: EditableBlock.Kind, _ text: String) -> EditableBlock { EditableBlock(kind: kind, text: text) }
+
+        XCTAssertEqual(result(.callout, "鍵"), .newLine)
+        XCTAssertEqual(result(.callout, "鍵\n"), .split(current: box(.callout, "鍵"), next: p("")))
+        XCTAssertEqual(result(.callout, "鍵\n", at: 1), .newLine, "途中の改行では出ない")
+        XCTAssertEqual(result(.callout, ""), .convert(p("")))
+
+        XCTAssertEqual(result(.code, ""), .newLine)
+        XCTAssertEqual(result(.code, "a\n"), .newLine, "空の行1つでは出ない")
+        XCTAssertEqual(result(.code, "a\n\n"), .split(current: box(.code, "a"), next: p("")))
+        XCTAssertEqual(result(.code, "\n\n"), .convert(p("")))
+
+        XCTAssertEqual(LineEditing.onReturn(box(.callout, "鍵\n"), cursor: 2, hasInner: true), .newLine, "中に行が続いていれば出ない")
+    }
+
+    func testCodeShortcutAndBackspace() {
+        XCTAssertEqual(LineEditing.applyingShortcut(p("```"))?.kind, .code)
+        let code = EditableBlock(kind: .code, text: "a\nb")
+        XCTAssertEqual(LineEditing.onBackspaceAtStart(code, previous: p("前"), hasPrevious: true), .convert(p("a\nb")))
+    }
+
+    /// 書けるコールアウトの中の行は、枠の中で書ける。
+    func testLinesInsideCallout() throws {
+        var line = EditLine(stored: try stored("c", "callout", [stored("i", "bulleted_list_item")]), editable: true)
+        XCTAssertEqual(line.draft?.kind, .callout)
+        XCTAssertNotNil(line.children.first?.draft)
+        XCTAssertFalse(line.canChangeKind, "中の行ごと消えるので、種類は変えない")
+        XCTAssertEqual(FlatLine.flatten([line]).map(\.id), ["c"], "中の行は枠の中に出す")
+        XCTAssertNil([line].calloutToLeave(from: "i"))
+        line.children.append(EditLine(id: "blank", draft: p("")))
+        XCTAssertEqual([line].calloutToLeave(from: "blank"), "c")
+
+        let readOnly = EditLine(stored: try stored("c", "callout", [stored("i", "paragraph")]), editable: false)
+        XCTAssertTrue(readOnly.children.isEmpty, "読むだけのときは、今までどおり1つのブロックで出す")
+        XCTAssertEqual(EditLine(id: "e", draft: EditableBlock(kind: .callout, text: "")).groupingItem, .other, "空の枠も隠さない")
+    }
+
     // MARK: - 書けない所を押したときの案内
 
     func testGuideForReadOnlyBlocks() throws {
