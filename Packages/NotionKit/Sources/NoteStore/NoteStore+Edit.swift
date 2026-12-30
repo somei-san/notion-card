@@ -208,12 +208,16 @@ extension NoteStore {
         try recomputeSummary(pageID: pageID)
     }
 
-    /// ブロックを消す。書けないブロックは消さない（Notionで消す）。画像だけは、足したのを「戻す」ときに消す。
+    /// ブロックを消す。書けないブロックは、画像のほかは消さない（Notionで消す）。
     public func deleteBlock(pageID rawPageID: String, blockID rawBlockID: String, at now: Date = Date()) throws {
         let pageID = try resolvedID(rawPageID)
         let blockID = try resolvedID(rawBlockID)
         let before = try pendingCheckBefore(blockID: blockID) ?? editableBlock(pageID: pageID, blockID: blockID)
-        guard try before != nil || isImage(pageID: pageID, blockID: blockID) else { return }
+        let isImage = try before == nil && self.isImage(pageID: pageID, blockID: blockID)
+        guard before != nil || isImage else { return }
+        if isImage, let json = try blockJSON(pageID: pageID, blockID: blockID) {
+            deletedImages[rawBlockID] = DeletedImage(json: json, unsent: try editQueue().unsentImage(blockID: blockID))
+        }
         try db.transaction {
             try db.prepare("DELETE FROM pending_checks WHERE block_id = ?").run(.text(blockID))
             try deleteLocalBlock(pageID: pageID, blockID: blockID)
@@ -255,6 +259,53 @@ extension NoteStore {
             }
             try touch(pageID: pageID, at: now)
         }
+        try recomputeSummary(pageID: pageID)
+    }
+
+    /// 本文の画像を消す（docs/editing.md 2.14）。`sendHeldImageDeletes` を呼ぶまで、Notionへは送らない。
+    public func deleteImage(pageID: String, blockID: String, at now: Date = Date()) throws {
+        try deleteBlock(pageID: pageID, blockID: blockID, at: now)
+        if deletedImages[blockID] != nil { heldImageDeletes.insert(blockID) }
+    }
+
+    /// 待たせていた「画像を消す」を、送れるようにする（ノートを閉じた・アプリを離れたとき）。
+    public func sendHeldImageDeletes() {
+        heldImageDeletes = []
+    }
+
+    /// 消した画像を元の場所に戻す。IDは変わらない。
+    /// 「消す」をまだ送っていなければ取りやめ、送ったあとなら、Notionのゴミ箱から戻す。
+    public func restoreImage(
+        pageID rawPageID: String, blockID rawBlockID: String, under rawParentID: String?, after rawAfterBlockID: String?, at now: Date = Date()
+    ) throws {
+        guard let deleted = deletedImages[rawBlockID] else { return }
+        let pageID = try resolvedID(rawPageID)
+        let blockID = try resolvedID(rawBlockID)
+        let parentID = try rawParentID.map(resolvedID) ?? pageID
+        let afterBlockID = try rawAfterBlockID.map(resolvedID)
+        guard try blockJSON(pageID: pageID, blockID: blockID) == nil,
+              var object = try JSONSerialization.jsonObject(with: deleted.json) as? [String: Any]
+        else { return }
+        // 送っている間に消したときは、覚えておいた中身は仮のIDのまま
+        object["id"] = blockID
+        let json = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
+        try db.transaction {
+            try insertLocalBlock(pageID: pageID, parentID: parentID, after: afterBlockID, id: blockID, json: json)
+            var queue = try editQueue()
+            if queue.cancelDelete(blockID: blockID) != nil {
+                try writeQueue(queue)
+            } else if let image = deleted.unsent {
+                try enqueue(.insertBlock(.init(
+                    blockID: blockID, pageID: pageID, afterBlockID: afterBlockID, block: EditableBlock(kind: .paragraph, text: ""),
+                    parentID: parentID == pageID ? nil : parentID, image: image
+                )))
+            } else {
+                try enqueue(.restoreImage(.init(blockID: blockID, pageID: pageID)))
+            }
+            try touch(pageID: pageID, at: now)
+        }
+        deletedImages[rawBlockID] = nil
+        heldImageDeletes.remove(rawBlockID)
         try recomputeSummary(pageID: pageID)
     }
 
@@ -424,6 +475,7 @@ extension NoteStore {
         let statement = try db.prepare("SELECT seq, page_id, payload, last_error FROM pending_edits ORDER BY seq")
         // 同じノートの中では順番を守る。止まっているノートがあっても、ほかのノートの分は送る
         var waiting = deferredPages
+        let heldDeletes = Set(try heldImageDeletes.map(resolvedID))
         while try statement.step() {
             let pageID = statement.text(1)
             if waiting.contains(pageID) { continue }
@@ -433,6 +485,8 @@ extension NoteStore {
                 continue
             }
             let entry = EditQueue.Entry(seq: statement.int(0), edit: try decoder.decode(PendingEdit.self, from: statement.blob(2)))
+            // 消した画像を目印にする操作は無いので、後の操作は先に送ってよい
+            if case let .deleteBlock(delete) = entry.edit, heldDeletes.contains(delete.blockID) { continue }
             sendingSeq = entry.seq
             return entry
         }

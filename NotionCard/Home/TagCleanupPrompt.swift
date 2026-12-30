@@ -21,6 +21,7 @@ struct TagCleanupPrompt: ViewModifier {
                 if let tags = state.undoable {
                     bar("タグ\(tags.label)を削除しました") {
                         Button("元に戻す") { Task { await model.undoTagRemoval() } }
+                            .accessibilityIdentifier("undo-tag-removal")
                             .font(.system(size: 14, weight: .semibold))
                             .frame(minHeight: 44)
                     }

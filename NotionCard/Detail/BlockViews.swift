@@ -14,6 +14,13 @@ struct BlockContext {
     var onToggle: ((String, Bool) -> Void)?
     /// 画像のファイルを取る（保存済みなら端末から）。無ければ画像は出さず枠だけにする。
     var loadImage: ((Block) async throws -> URL)?
+    /// 画像を長く押すと出るメニュー。書けない所の画像では nil（出さない）
+    var imageActions: ImageActions?
+
+    struct ImageActions {
+        var writeBelow: () -> Void
+        var delete: () -> Void
+    }
 }
 
 /// 本文の文字の大きさと行間。どれも、アプリの設定の倍率（`TextScale`）を掛けた値。iPhoneのNotionの画像から測った値に合わせる（docs/spec.md 4.6）。

@@ -90,6 +90,11 @@ extension NotionClient {
         _ = try await sendData(Endpoint(method: "DELETE", path: "blocks/\(id)"))
     }
 
+    /// 消したブロックをゴミ箱から戻す。`PATCH /v1/blocks/{id}`
+    public func restoreBlock(id: String) async throws {
+        _ = try await sendData(Endpoint(method: "PATCH", path: "blocks/\(id)", body: try jsonBody(["in_trash": false])))
+    }
+
     private func jsonBody(_ object: [String: Any]) throws -> Data {
         try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
     }

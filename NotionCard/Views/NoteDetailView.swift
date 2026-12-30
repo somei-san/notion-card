@@ -79,6 +79,10 @@ struct NoteDetailView: View {
     /// 写真を選び始めたときに書いていた所
     @State private var imagePlace: ImagePlace?
 
+    /// 選んだばかりで、まだ読み込んでいる画像の行。場所だけ取って灰色の枠を出し、端末にはまだ無い
+    @State private var preparingIDs: Set<String> = []
+    @State private var imageTask: Task<Void, Never>?
+
     /// 「戻す」で戻す分（issue #149）
     @State private var history = LineHistory()
 
@@ -104,14 +108,6 @@ struct NoteDetailView: View {
         let cursor: Int
         /// この行のすぐ下に足す。nil なら本文の先頭
         let after: String?
-    }
-
-    /// 足す画像。
-    private struct NewImage {
-        /// 行に振る仮のID
-        let id: String
-        let image: SharedNote.Image
-        let data: Data
     }
 
     /// 同期で更新されていれば新しい方。
@@ -219,6 +215,7 @@ struct NoteDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: $isShowingTagPicker) {
             TagPickerView(options: tagOptions, initiallyAttached: attachedTagNames) { option, on in
+                history.record(on ? .detachTag(option) : .attachTag(option))
                 setTag(option, on: on)
             }
         }
@@ -293,17 +290,37 @@ struct NoteDetailView: View {
         }
         // 閉じずにNotionへ切り替えて確かめることがあるので、離れたときにも移して、すぐ送る
         .onChange(of: scenePhase) { _, phase in
-            if phase == .background { groupToggledInBackground() }
+            if phase == .background {
+                chain.enqueue { [model] in
+                    await model.sendHeldImageDeletes()
+                    model.sendPendingEdits(after: .zero)
+                }
+                groupToggledInBackground()
+            }
         }
         .onDisappear {
             chain.enqueue { [model] in await model.endEditing() }
             if !isShowingTagPicker { groupToggled() }
             // タグ画面へ移っただけのときは、まだ書いている途中
-            if startsWriting, !isShowingTagPicker {
+            let finishes = startsWriting && !isShowingTagPicker
+            let releases = !isShowingTagPicker
+            let finish: @MainActor () -> Void = { [model, chain, pageID = pageID] in
                 // 何も書いていなければ作らない。タイトルが空なら本文の1行目をタイトルにする
-                chain.enqueue { [model, pageID = pageID] in await model.finishNewNote(pageID: pageID) }
+                if finishes { chain.enqueue { await model.finishNewNote(pageID: pageID) } }
+                chain.enqueue {
+                    if releases { await model.sendHeldImageDeletes() }
+                    model.sendPendingEdits(after: .zero)
+                }
             }
-            chain.enqueue { [model] in model.sendPendingEdits(after: .zero) }
+            if let imageTask, !preparingIDs.isEmpty {
+                // 選んだ画像を足し終えてから。先に閉じると、画像だけの新しいノートが空とみなされて消える
+                Task { @MainActor in
+                    await imageTask.value
+                    finish()
+                }
+            } else {
+                finish()
+            }
         }
     }
 
@@ -332,7 +349,7 @@ struct NoteDetailView: View {
         if sent != pageID { resolvedPageID = sent }
         // 書いている間も「送信待ち」の印だけは新しくする（送り終えたのに残って見えないように）
         pendingIDs = await model.pendingBlockIDs(pageID: pageID)
-        guard focusedID == nil, !isReordering, !isAsking else {
+        guard focusedID == nil, !isReordering, !isAsking, preparingIDs.isEmpty else {
             reloadWhenDone = true
             return
         }
@@ -357,7 +374,7 @@ struct NoteDetailView: View {
                 if resolved != new { renames = nil }
             }
         } while chain.revision != readRevision
-        guard focusedID == nil, !isReordering, !isAsking else {
+        guard focusedID == nil, !isReordering, !isAsking, preparingIDs.isEmpty else {
             reloadWhenDone = true
             return
         }
@@ -785,8 +802,9 @@ struct NoteDetailView: View {
     private func commitMove(_ move: LineMove) {
         moveToConfirm = nil
         history.record(.move(move.back))
+        let after = savedAnchor(move.move.after)
         chain.enqueue { [model, pageID = pageID] in
-            await model.moveBlock(pageID: pageID, blockID: move.move.id, under: move.move.parentID, after: move.move.after)
+            await model.moveBlock(pageID: pageID, blockID: move.move.id, under: move.move.parentID, after: after)
         }
         reloadAfterReorder()
     }
@@ -842,6 +860,10 @@ struct NoteDetailView: View {
                 )
             } else if line.isColumnList {
                 columnRows(line, context: context, depth: depth)
+            } else if preparingIDs.contains(line.id) {
+                ImagePlaceholder(label: "画像を準備しています").padding(.bottom, BodyText.boxGap)
+            } else if let stored = line.stored, line.isImage, canEdit {
+                imageRow(line.id, stored: stored, context: context, next: below)
             } else if let stored = line.stored {
                 // 字下げした行は下で1行ずつ出すので、ここでは親の行だけ
                 BlockView(stored: line.children.isEmpty ? stored : StoredBlock(block: stored.block, children: []),
@@ -856,6 +878,33 @@ struct NoteDetailView: View {
         .overlay(alignment: .leading) { handle }
         .overlay(alignment: .topLeading) { grip }
         .padding(.leading, flat.indent)
+    }
+
+    /// 書けるノートの画像。長く押すと消せて、下のすき間を押すと、そこに書ける（docs/editing.md 2.14）。
+    private func imageRow(_ id: String, stored: StoredBlock, context: BlockContext, next: BodyText.Next) -> some View {
+        var context = context
+        context.imageActions = .init(
+            writeBelow: {
+                Task {
+                    // メニューが閉じ終わる前だと、キーボードが出ない
+                    try? await Task.sleep(for: .milliseconds(400))
+                    writeBelow(id)
+                }
+            },
+            delete: { removeImage(id) }
+        )
+        return BlockView(stored: stored, number: nil, context: context, depth: 0, next: next)
+            .overlay(alignment: .bottom) {
+                // すき間は細いので、画像の下の端も少し含める
+                Color.clear
+                    .frame(height: BodyText.boxGap + 6)
+                    .contentShape(Rectangle())
+                    .onTapGesture { writeBelow(id) }
+                    .accessibilityElement()
+                    .accessibilityLabel("画像の下に書く")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { writeBelow(id) }
+            }
     }
 
     /// 段組み：左の列から順に縦に並べる。中の行は、外の行と同じように書ける。
@@ -1266,8 +1315,9 @@ struct NoteDetailView: View {
     private func insertLine(_ block: EditableBlock, after afterID: String?) -> String {
         let id = NoteStore.newLocalID()
         lines.insertLine(EditLine(id: id, draft: block), after: afterID)
+        let saved = savedAnchor(afterID)
         chain.enqueue { [model, pageID = pageID] in
-            await model.insertBlock(pageID: pageID, after: afterID, block: block, id: id)
+            await model.insertBlock(pageID: pageID, after: saved, block: block, id: id)
         }
         cursorRequest = .init(id: id, offset: 0)
         focusedID = id
@@ -1324,49 +1374,117 @@ struct NoteDetailView: View {
         }
     }
 
-    /// 画像を順に読んで送れる大きさにし、そろったらまとめて足す（「戻す」では1回で全部戻る）。
+    /// 先に場所を取って灰色の枠を出し、画像を1枚ずつ読んで送れる大きさにして、できた順に差し替える（「戻す」では1回で全部戻る）。
     private func addImages(
         count: Int, at place: ImagePlace, load: @escaping @MainActor (Int, URL) async -> ShareImage?
     ) {
-        Task { @MainActor in
-            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("images-\(UUID().uuidString)", isDirectory: true)
-            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            defer { try? FileManager.default.removeItem(at: directory) }
-            var loaded: [NewImage] = []
-            for index in 0 ..< count {
-                guard let photo = await load(index, directory), let data = try? Data(contentsOf: photo.file) else { continue }
-                // 行を出すとすぐ読みに来るので、先に置く
-                let id = NoteStore.newLocalID()
-                guard (try? model.keepImage(data, id: id)) != nil else { continue }
-                loaded.append(NewImage(id: id, image: photo.image, data: data))
-            }
-            if loaded.count < count { guide = EditGuide("読み込めない画像がありました") }
-            // 読んでいる間に、行が送られてIDが替わったり、消えたりしていることがある
-            var after = place.after
-            if let id = after, lines.line(id) == nil {
-                let sent = await model.resolvedID(id)
-                after = lines.line(sent) != nil ? sent : lines.last?.id
-            }
-            insertImages(loaded, after: after)
-        }
-    }
-
-    private func insertImages(_ images: [NewImage], after: String?) {
-        var after = after
+        guard count > 0 else { return }
+        let ids = (0 ..< count).map { _ in NoteStore.newLocalID() }
+        var after = place.after
+        if let id = after, lines.line(id) == nil { after = lines.last?.id }
         history.beginGroup()
         withAnimation(switchAnimation) {
-            for new in images {
-                let id = new.id
+            for id in ids {
                 guard let stored = try? NoteStore.imageBlock(id: id) else { continue }
                 history.record(.remove(id: id))
+                preparingIDs.insert(id)
                 lines.insertLine(EditLine(stored: stored, editable: true), after: after)
-                chain.enqueue { [model, pageID = pageID, after] in
-                    await model.insertImage(pageID: pageID, after: after, image: new.image, data: new.data, id: id)
-                }
                 after = id
             }
         }
         history.endGroup()
+
+        let previous = imageTask
+        imageTask = Task { @MainActor in
+            await previous?.value
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent("images-\(UUID().uuidString)", isDirectory: true)
+            try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: directory) }
+            var failed = false
+            for (index, id) in ids.enumerated() {
+                // 待っている間に「戻す」で消していたら、読まない
+                guard lines.line(id) != nil else {
+                    preparingIDs.remove(id)
+                    continue
+                }
+                if let photo = await load(index, directory), let data = try? Data(contentsOf: photo.file) {
+                    failed = !finishPreparing(id, image: photo.image, data: data) || failed
+                } else {
+                    failed = true
+                    dropPreparing(id)
+                }
+            }
+            if failed { guide = EditGuide("読み込めない画像がありました") }
+            reloadAfterReorder()
+        }
+    }
+
+    /// 灰色の枠を画像に替え、端末に書き込む。置けなければ枠を消して false。
+    private func finishPreparing(_ id: String, image: SharedNote.Image, data: Data) -> Bool {
+        guard lines.line(id) != nil else {
+            preparingIDs.remove(id)
+            return true
+        }
+        // 画像を出すとすぐ読みに来るので、先に置く
+        guard (try? model.keepImage(data, id: id)) != nil else {
+            dropPreparing(id)
+            return false
+        }
+        let after = savedAnchor(id)
+        preparingIDs.remove(id)
+        chain.enqueue { [model, pageID = pageID] in
+            await model.insertImage(pageID: pageID, after: after, image: image, data: data, id: id)
+        }
+        return true
+    }
+
+    private func dropPreparing(_ id: String) {
+        preparingIDs.remove(id)
+        history.forgetInsertion(of: id)
+        withAnimation(switchAnimation) { lines.removeLine(id) }
+    }
+
+    /// 端末に書き込むときの、すぐ前の行。準備中の画像は端末に無いので、とばす。
+    private func savedAnchor(_ id: String?) -> String? {
+        lines.savedAnchor(id, preparing: preparingIDs)
+    }
+
+    /// 画像のすぐ下に書く。すぐ下が書ける行なら、足さずにそこへ移る。
+    private func writeBelow(_ id: String) {
+        guard !isReordering, !isAsking, let place = lines.place(of: id) else { return }
+        // 変換中の文字は、ここで確定して本文に入れる
+        LineUITextView.commitMarkedTextInFocus()
+        let siblings = self.siblings(of: id)
+        if place.index + 1 < siblings.count, siblings[place.index + 1].draft != nil {
+            cursorRequest = .init(id: siblings[place.index + 1].id, offset: 0)
+            focusedID = siblings[place.index + 1].id
+            return
+        }
+        withAnimation(switchAnimation) {
+            history.record(.remove(id: insertLine(EditableBlock(kind: .paragraph, text: ""), after: id)))
+        }
+    }
+
+    /// 画像を消す。Notionに送るのはノートを閉じてから（それまでは「戻す」で、Notionに触らずに戻せる）。
+    private func removeImage(_ id: String) {
+        guard let image = lines.line(id)?.stored, let back = lines.moveBack(id) else { return }
+        history.beginGroup()
+        withAnimation(switchAnimation) {
+            // 段組みの列は空にしない（docs/editing.md 2.2）
+            if let parentID = back.parentID, let parent = lines.line(parentID), parent.isColumn, parent.children.count == 1 {
+                let blank = NoteStore.newLocalID()
+                let block = EditableBlock(kind: .paragraph, text: "")
+                history.record(.remove(id: blank))
+                lines.insertLine(EditLine(id: blank, draft: block), after: id)
+                chain.enqueue { [model, pageID = pageID] in
+                    await model.insertBlock(pageID: pageID, after: id, block: block, id: blank)
+                }
+            }
+            history.record(.restoreImage(image, parentID: back.parentID, after: back.after))
+            lines.removeLine(id)
+        }
+        history.endGroup()
+        chain.enqueue { [model, pageID = pageID] in await model.deleteImage(pageID: pageID, blockID: id) }
     }
 
     // MARK: - 戻す（docs/editing.md 2.13、issue #149）
@@ -1396,8 +1514,9 @@ struct NoteDetailView: View {
                 }
                 let newID = NoteStore.newLocalID()
                 lines.restore(EditLine(id: newID, draft: block), parentID: parentID, after: after)
+                let saved = savedAnchor(after)
                 chain.enqueue { [model, pageID = pageID] in
-                    await model.restoreBlock(pageID: pageID, deletedID: oldID, as: newID, block: block, under: parentID, after: after)
+                    await model.restoreBlock(pageID: pageID, deletedID: oldID, as: newID, block: block, under: parentID, after: saved)
                 }
                 history.rename([oldID: newID])
                 changes = changes.map { $0.renamed([oldID: newID]) }
@@ -1447,13 +1566,24 @@ struct NoteDetailView: View {
             if lines.line(id)?.children.isEmpty == true { deleteLine(id) }
         case let .move(move):
             lines.apply(move)
+            let after = savedAnchor(move.after)
             chain.enqueue { [model, pageID = pageID] in
-                await model.moveBlock(pageID: pageID, blockID: move.id, under: move.parentID, after: move.after)
+                await model.moveBlock(pageID: pageID, blockID: move.id, under: move.parentID, after: after)
             }
         case let .title(title):
             writeTitle(title)
         case let .detachTag(option):
             setTag(option, on: false)
+        case let .attachTag(option):
+            setTag(option, on: true)
+        case let .restoreImage(image, parentID, after):
+            let id = image.block.id
+            guard lines.line(id) == nil else { return }
+            lines.restore(EditLine(stored: image, editable: true), parentID: parentID, after: after)
+            let saved = savedAnchor(after)
+            chain.enqueue { [model, pageID = pageID] in
+                await model.restoreImage(pageID: pageID, blockID: id, under: parentID, after: saved)
+            }
         case .restore:
             break
         }
@@ -1539,15 +1669,17 @@ struct NoteDetailView: View {
 
     private func apply(_ indent: LineIndent) {
         history.beginGroup()
+        var saved: [LineIndent.Move] = []
         withAnimation(switchAnimation) {
             for move in indent.moves {
                 if let back = lines.moveBack(move.id) { history.record(.move(back)) }
                 lines.apply(move)
+                saved.append(.init(id: move.id, parentID: move.parentID, after: savedAnchor(move.after)))
             }
         }
         history.endGroup()
-        chain.enqueue { [model, pageID = pageID] in
-            for move in indent.moves {
+        chain.enqueue { [model, pageID = pageID, saved] in
+            for move in saved {
                 await model.moveBlock(pageID: pageID, blockID: move.id, under: move.parentID, after: move.after)
             }
         }
@@ -1635,6 +1767,8 @@ struct EditLine: Identifiable, Equatable {
     var isColumnList: Bool {
         stored?.block.content == .columnList && children.contains { !$0.children.isEmpty }
     }
+
+    var isImage: Bool { stored?.block.type == "image" }
 
     /// 段組みの列
     var isColumn: Bool { stored?.block.content == .column }

@@ -15,10 +15,14 @@ struct LineHistory: Equatable {
         case remove(id: String)
         /// 消した行を、元の場所に戻す
         case restore(id: String, EditableBlock, parentID: String?, after: String?)
+        /// 消した画像を、元の場所に戻す。戻してもIDは変わらない
+        case restoreImage(StoredBlock, parentID: String?, after: String?)
         case move(LineIndent.Move)
         case title(String)
-        /// `#タグ` で付けたタグを外す
+        /// 付けたタグを外す
         case detachTag(SelectOption)
+        /// 外したタグを付ける
+        case attachTag(SelectOption)
     }
 
     /// 1回で戻す分。`changes` は戻す順。
@@ -69,6 +73,12 @@ struct LineHistory: Equatable {
 
     mutating func removeAll() { steps = [] }
 
+    /// 足せなかった行（読み込めなかった画像）を、戻す分から外す。
+    mutating func forgetInsertion(of id: String) {
+        for index in steps.indices { steps[index].changes.removeAll { $0 == .remove(id: id) } }
+        steps.removeAll { $0.changes.isEmpty }
+    }
+
     private mutating func push(_ step: Step) {
         steps.append(step)
         if steps.count > Self.limit { steps.removeFirst() }
@@ -117,8 +127,10 @@ extension LineHistory.Change {
         case let .remove(id): return .remove(id: new(id))
         case let .restore(id, block, parentID, after):
             return .restore(id: new(id), block, parentID: parentID.map(new), after: after.map(new))
+        case let .restoreImage(image, parentID, after):
+            return .restoreImage(image, parentID: parentID.map(new), after: after.map(new))
         case let .move(move): return .move(.init(id: new(move.id), parentID: move.parentID.map(new), after: move.after.map(new)))
-        case .title, .detachTag: return self
+        case .title, .detachTag, .attachTag: return self
         }
     }
 }

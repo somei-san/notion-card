@@ -196,6 +196,47 @@ final class MoreFlowTests: UITestCase {
         waitForFocus(line)
     }
 
+    /// 本文の画像：長く押したメニューで消して、「戻す」で戻せる。下のすき間を押すと、そこに書ける
+    func testDeleteImageAndWriteBelow() {
+        launch()
+        openNote("定例の準備")
+        let photo = app.buttons["会場の写真"]
+        let below = app.buttons["画像の下に書く"]
+        for _ in 0 ..< 6 where !(below.exists && below.isHittable) { app.swipeUp() }
+        waitUntilStill(photo)
+        let before = notionLines(of: "meeting")
+        func deletePhoto() {
+            photo.press(forDuration: 1)
+            tap(app.buttons["削除"])
+            waitToDisappear(photo)
+        }
+        deletePhoto()
+        tap(app.navigationBars.buttons["元に戻す"])
+        wait(photo)
+        XCTAssertEqual(notionLines(of: "meeting"), before)
+
+        // すき間とメニューのどちらからでも書ける。空の行があれば、足さずにそこへ移る
+        waitUntilStill(photo)
+        below.tap()
+        waitForKeyboard()
+        type("席は6つ")
+        waitForNotion("画像の下の文字") { notionLines(of: "meeting").map(\.text).last == "席は6つ" }
+        XCTAssertEqual(notionLines(of: "meeting").count, before.count + 1)
+        closeKeyboard()
+        waitUntilStill(photo)
+        photo.press(forDuration: 1)
+        tap(app.buttons["下に文字を書く"])
+        waitForFocus(textLine("席は6つ"))
+        closeKeyboard()
+
+        // 閉じると、Notionからも消える
+        waitUntilStill(photo)
+        deletePhoto()
+        backToList()
+        waitForNotion("消した画像") { !notionLines(of: "meeting").contains { $0.type == "image" } }
+        XCTAssertEqual(notionLines(of: "meeting").count, before.count)
+    }
+
     /// 段組みの中を書く：改行した行は同じ列に入り、列の先頭で消しても前の列とつながらない
     func testEditColumns() {
         launch()
@@ -474,6 +515,32 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(notionLines(of: "trip").contains { $0.text.contains("#") })
     }
 
+    /// タグ画面での付け外しも、ノートの「戻す」で1つずつ戻せる
+    func testUndoTagChanges() {
+        launch()
+        openNote("旅行の計画")
+        let undo = app.navigationBars.buttons["元に戻す"]
+        XCTAssertFalse(undo.exists)
+        tap(app.buttons["タグ：なし"])
+        for name in ["#料理", "#仕事"] {
+            let row = app.buttons[name]
+            waitForValue(row, "付いていない")
+            row.tap()
+            waitForValue(row, "付いている、変更あり")
+        }
+        app.buttons["#料理"].tap()
+        waitForValue(app.buttons["#料理"], "付いていない")
+        goBack()
+        wait(app.buttons["タグ：仕事"])
+        tap(undo)
+        wait(app.buttons["タグ：仕事、料理"])
+        tap(undo)
+        wait(app.buttons["タグ：料理"])
+        tap(undo)
+        wait(app.buttons["タグ：なし"])
+        waitToDisappear(undo)
+    }
+
     /// 最後の1件からタグを外す → 画面を閉じるとすぐ聞かれる → 元に戻す → もう一度外して削除（issue #19）
     func testRemoveEmptiedTag() {
         launch()
@@ -491,7 +558,8 @@ final class MoreFlowTests: UITestCase {
         let alert = app.alerts["タグ「#読書」を一覧から削除しますか？"]
         wait(alert, timeout: 3)
         tap(alert.buttons["タグを削除"])
-        tap(app.buttons["元に戻す"])
+        // 右上の「戻す」と同じ名前なので、IDで探す
+        tap(app.buttons["undo-tag-removal"])
 
         // 元に戻したタグは、また付けられる
         tap(app.buttons["タグ：なし"])

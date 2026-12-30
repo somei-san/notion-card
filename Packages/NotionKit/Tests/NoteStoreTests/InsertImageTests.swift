@@ -100,6 +100,89 @@ final class InsertImageTests: XCTestCase {
         XCTAssertEqual(types, ["bulleted_list_item", "paragraph"])
     }
 
+    // MARK: - 本文の画像を消して、戻す
+
+    /// Notionにある画像 `photo` を、宿と朝食の間に置く。
+    private func setUpPhoto() async throws {
+        notion.setBody("p1", [
+            .init(id: "a", type: "paragraph", text: "宿"), .init(id: "photo", type: "image"), .init(id: "b", type: "paragraph", text: "朝食"),
+        ])
+        notion.pages[0].lastEdited = "2026-12-19T10:00:00.000Z"
+        try await engine.sync(dataSourceID: "ds-1")
+        notion.resetRequests()
+    }
+
+    func testDeletedImageWaitsUntilTheNoteCloses() async throws {
+        try await setUpPhoto()
+        try await store.deleteImage(pageID: "p1", blockID: "photo")
+        try await store.insertBlock(pageID: "p1", after: "b", block: EditableBlock(kind: .paragraph, text: "夕食"))
+        try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").map(\.type), ["paragraph", "image", "paragraph", "paragraph"], "ほかの操作だけ先に送る")
+        var types = try await localTypes()
+        XCTAssertEqual(types, ["paragraph", "paragraph", "paragraph"])
+
+        await store.sendHeldImageDeletes()
+        try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").map(\.text), ["宿", "朝食", "夕食"])
+        types = try await localTypes()
+        XCTAssertEqual(types, ["paragraph", "paragraph", "paragraph"])
+    }
+
+    func testRestoreImageBeforeSending() async throws {
+        try await setUpPhoto()
+        try await store.deleteImage(pageID: "p1", blockID: "photo")
+        try await store.restoreImage(pageID: "p1", blockID: "photo", under: nil, after: "a")
+        await store.sendHeldImageDeletes()
+        try await sender.flush()
+        let ids = try await store.blocks(pageID: "p1").map(\.block.id)
+        XCTAssertEqual(ids, ["a", "photo", "b"])
+        XCTAssertTrue(notion.requests.isEmpty, "Notionの画像には触らない")
+    }
+
+    func testRestoreImageAfterSending() async throws {
+        try await setUpPhoto()
+        try await store.deleteImage(pageID: "p1", blockID: "photo")
+        await store.sendHeldImageDeletes()
+        try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").map(\.id), ["a", "b"])
+
+        try await store.restoreImage(pageID: "p1", blockID: "photo", under: nil, after: "a")
+        try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").map(\.id), ["a", "photo", "b"], "同じ画像がゴミ箱から戻る")
+        let ids = try await store.blocks(pageID: "p1").map(\.block.id)
+        XCTAssertEqual(ids, ["a", "photo", "b"])
+        let pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    /// 足したばかりで、まだ送っていない画像を消して戻す：あらためて送る。
+    func testRestoreUnsentImage() async throws {
+        let id = try await add(after: "a")
+        try await store.deleteImage(pageID: "p1", blockID: id)
+        var pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+        try await store.restoreImage(pageID: "p1", blockID: id, under: nil, after: "a")
+        try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").map(\.type), ["bulleted_list_item", "image", "paragraph"])
+        pending = try await store.pendingEdits()
+        XCTAssertTrue(pending.isEmpty)
+    }
+
+    /// 仮のIDで開いたままの画面から、送り終わった画像を消して戻す。
+    func testRestoreImageByLocalIDAfterItWasSent() async throws {
+        let id = try await add(after: "a")
+        try await sender.flush()
+        try await store.deleteImage(pageID: "p1", blockID: id)
+        try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").count, 3, "ノートを閉じるまで送らない")
+        try await store.restoreImage(pageID: "p1", blockID: id, under: nil, after: "a")
+        await store.sendHeldImageDeletes()
+        try await sender.flush()
+        XCTAssertEqual(notion.body(of: "p1").map(\.type), ["bulleted_list_item", "image", "paragraph"])
+        let types = try await localTypes()
+        XCTAssertEqual(types, ["bulleted_list_item", "image", "paragraph"])
+    }
+
     /// 字下げの親がNotionで消えていても、画像は失くさない。
     func testParentDeletedInNotion() async throws {
         _ = try await add(after: "a1")

@@ -195,11 +195,7 @@ struct ImageBlockView: View {
         VStack(alignment: .leading, spacing: 6) {
             switch phase {
             case .loading:
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(Palette.codeBackground)
-                    .frame(height: 180)
-                    .overlay(ProgressView())
-                    .accessibilityLabel("画像を読み込んでいます")
+                ImagePlaceholder(label: "画像を読み込んでいます")
             case let .loaded(uiImage):
                 Button {
                     showsFull = true
@@ -222,6 +218,13 @@ struct ImageBlockView: View {
             if !image.caption.isEmpty {
                 Text(RichTextRenderer.attributed(image.caption, baseSize: BodyText.caption))
                     .foregroundStyle(Palette.sub)
+            }
+        }
+        .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 8))
+        .contextMenu {
+            if let actions = context.imageActions {
+                Button(action: actions.writeBelow) { Label("下に文字を書く", systemImage: "text.append") }
+                Button(role: .destructive, action: actions.delete) { Label("削除", systemImage: "trash") }
             }
         }
         .padding(.bottom, BodyText.boxGap)
@@ -268,6 +271,20 @@ struct ImageBlockView: View {
         } catch {
             phase = .failed
         }
+    }
+}
+
+/// 画像が出るまでの、灰色の枠。
+struct ImagePlaceholder: View {
+    let label: String
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 8)
+            .fill(Palette.codeBackground)
+            .frame(height: 180)
+            .overlay(ProgressView())
+            .accessibilityElement()
+            .accessibilityLabel(label)
     }
 }
 

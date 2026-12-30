@@ -18,6 +18,8 @@ public struct EditSender: Sendable {
     public static let cannotMoveNotice = "この項目はNotionでしか動かせないので、元の順番に戻します"
     public static let movedTwiceNotice = "動かしている間にNotionで変更されたので、元の行も残しました"
 
+    public static let cannotRestoreNotice = "消した画像は、Notionのゴミ箱から戻せませんでした"
+
     private let client: NotionClient
     private let store: NoteStore
     private let now: @Sendable () -> Date
@@ -110,6 +112,8 @@ public struct EditSender: Sendable {
             try await moveBlock(move, seq: entry.seq)
         case let .removeMoved(moved):
             try await removeMoved(moved, seq: entry.seq)
+        case let .restoreImage(restore):
+            try await restoreImage(restore, seq: entry.seq)
         }
     }
 
@@ -270,6 +274,19 @@ public struct EditSender: Sendable {
             try await store.markNeedsRefetch(pageID: delete.pageID)
             try await store.setNotice(pageID: delete.pageID, message: Self.notionWinsNotice)
         }
+    }
+
+    /// ゴミ箱から戻す。Notionが戻す場所は決められないので、全文を取り直して、端末の並びをNotionに合わせる。
+    private func restoreImage(_ restore: PendingEdit.RestoreImage, seq: Int) async throws {
+        do {
+            try await client.restoreBlock(id: restore.blockID)
+        } catch NotionError.api(let status, _, _) where status == 404 || status == 400 {
+            // ゴミ箱からも消えていた
+            try await deferIfEditing(pageID: restore.pageID)
+            try await store.setNotice(pageID: restore.pageID, message: Self.cannotRestoreNotice)
+        }
+        try await store.removePendingEdit(seq: seq)
+        try await store.markNeedsRefetch(pageID: restore.pageID)
     }
 
     // MARK: - 並び替え（docs/editing.md 2.6）
