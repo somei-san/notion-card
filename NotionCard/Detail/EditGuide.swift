@@ -22,6 +22,11 @@ struct EditGuide: Equatable {
     /// 字下げした行を持つ行は、種類を変えたり消したりすると、Notionで字下げした行ごと消えてしまう。
     static let kindOfParent = "字下げした行が付いているので、種類はNotionで変えられます"
     static let removingParent = "字下げした行が付いているので、消す・つなげるのはNotionでできます"
+    static let kindOfCallout = "コールアウトの中にほかの行があるので、種類はNotionで変えられます"
+
+    static func kind(of line: EditLine) -> String {
+        line.draft?.kind == .callout ? kindOfCallout : kindOfParent
+    }
 
     /// 書き始めた行に時刻のある日付があれば、リマインドが解除されることを知らせる（docs/editing.md 2.5）。
     /// リマインドはAPIから見えないので、付いていそうな行で出す。アプリで足してまだ送っていない行には、リマインドは無い。

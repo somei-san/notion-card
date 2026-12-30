@@ -37,6 +37,15 @@ extension Array where Element == EditLine {
         return id
     }
 
+    /// `id` がコールアウトの中の、最後の空の段落なら、そのコールアウトのID。
+    func calloutToLeave(from id: String) -> String? {
+        guard let line = line(id), let draft = line.draft, draft.kind == .paragraph, draft.text.isEmpty, line.children.isEmpty,
+              let parentID = place(of: id)?.parentID, let parent = self.line(parentID),
+              parent.draft?.kind == .callout, parent.children.last?.id == id
+        else { return nil }
+        return parentID
+    }
+
     /// その行を含む、いちばん外側の行。
     func outermost(containing id: String) -> EditLine? {
         first { $0.id == id || $0.children.line(id) != nil }

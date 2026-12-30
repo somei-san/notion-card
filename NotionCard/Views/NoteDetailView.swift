@@ -842,10 +842,13 @@ struct NoteDetailView: View {
                     cursorRequest: $cursorRequest,
                     toolbar: toolbar,
                     isPending: unsentIDs.contains(line.id),
-                    next: below,
+                    next: line.showsChildrenInside ? line.children.first?.asNext ?? below : below,
+                    inner: line.showsChildrenInside && !line.children.isEmpty
+                        ? flatRows(FlatLine.flatten(line.children, depth: depth, next: .end), context: context) : nil,
                     tapOutset: depth == 0 && showsAddItem ? ToDoLayout.tapOutsetBesideHandle : ToDoLayout.tapOutset,
                     onToggle: { toggle(line.id, !draft.checked) },
                     onReturn: { cursor in returnPressed(line.id, cursor: cursor) },
+                    onWriteBelow: { writeBelow(line.id) },
                     onBackspaceAtStart: { backspaceAtStart(line.id) },
                     onEndEditing: { if line.id == blankID { isAddingItem = false } },
                     tagInput: tagInput(for: line.id),
@@ -1226,9 +1229,26 @@ struct NoteDetailView: View {
             return
         }
         guard let line = lines.line(id), let draft = line.draft else { return }
-        switch LineEditing.onReturn(draft, cursor: cursor) {
+        if let calloutID = lines.calloutToLeave(from: id) {
+            // コールアウトの中の、最後の空の行：その行を消して、枠の下へ出る
+            history.beginGroup()
+            history.record(.remove(id: insertLine(EditableBlock(kind: .paragraph, text: ""), after: calloutID)))
+            if let place = lines.moveBack(id) {
+                history.record(.restore(id: id, draft, parentID: place.parentID, after: place.after))
+            }
+            history.endGroup()
+            Task {
+                // 新しい行へ移る前に消すと、キーボードが一度隠れる
+                try? await Task.sleep(for: .milliseconds(300))
+                if lines.line(id)?.draft?.text.isEmpty == true { deleteLine(id) }
+            }
+            return
+        }
+        switch LineEditing.onReturn(draft, cursor: cursor, hasInner: !line.children.isEmpty) {
+        case .newLine:
+            break
         case let .convert(block):
-            if line.canChangeKind { save(block, to: id) } else { guide = EditGuide(EditGuide.kindOfParent) }
+            if line.canChangeKind { save(block, to: id) } else { guide = EditGuide(EditGuide.kind(of: line)) }
         case let .split(current, next):
             history.beginGroup()
             save(current, to: id)
@@ -1251,7 +1271,7 @@ struct NoteDetailView: View {
         // 子ブロックのある行は、つなげたり、消したり、種類を変えたりしない（子ごと消えてしまうため）
         guard let line = lines.line(id), let draft = line.draft, let place = lines.place(of: id) else { return }
         guard line.canChangeKind else {
-            guide = EditGuide(draft.kind == .paragraph ? EditGuide.removingParent : EditGuide.kindOfParent)
+            guide = EditGuide(draft.kind == .paragraph ? EditGuide.removingParent : EditGuide.kind(of: line))
             return
         }
         let previous: EditLine?
@@ -1455,7 +1475,8 @@ struct NoteDetailView: View {
         // 変換中の文字は、ここで確定して本文に入れる
         LineUITextView.commitMarkedTextInFocus()
         let siblings = self.siblings(of: id)
-        if place.index + 1 < siblings.count, siblings[place.index + 1].draft != nil {
+        // 下が別の枠なら、間に行を足す
+        if place.index + 1 < siblings.count, let next = siblings[place.index + 1].draft, !next.kind.isBox {
             cursorRequest = .init(id: siblings[place.index + 1].id, offset: 0)
             focusedID = siblings[place.index + 1].id
             return
@@ -1611,7 +1632,7 @@ struct NoteDetailView: View {
             startAddingItem()
             return
         }
-        if let last = lines.last, let draft = last.draft, draft.text.isEmpty, last.children.isEmpty {
+        if let last = lines.last, let draft = last.draft, draft.text.isEmpty, !draft.kind.isBox, last.children.isEmpty {
             cursorRequest = .init(id: last.id, offset: 0)
             focusedID = last.id
             return
@@ -1628,7 +1649,7 @@ struct NoteDetailView: View {
         }
         guard let id = focusedID, let line = lines.line(id), let draft = line.draft, draft.kind != kind else { return }
         guard line.canChangeKind else {
-            guide = EditGuide(EditGuide.kindOfParent)
+            guide = EditGuide(EditGuide.kind(of: line))
             return
         }
         withAnimation(switchAnimation) { save(draft.converted(to: kind), to: id) }
@@ -1755,7 +1776,7 @@ struct EditLine: Identifiable, Equatable {
     let id: String
     var draft: EditableBlock?
     var stored: StoredBlock?
-    /// 字下げした行。段組みでは列で、その `children` が列の中の行。
+    /// 字下げした行。段組みでは列で、その `children` が列の中の行。書けるコールアウトでは、枠の中の行。
     /// トグルや表のように自分の中に子を出すブロックでは空（`stored` の中にある）
     var children: [EditLine] = []
 
@@ -1767,6 +1788,9 @@ struct EditLine: Identifiable, Equatable {
     var isColumnList: Bool {
         stored?.block.content == .columnList && children.contains { !$0.children.isEmpty }
     }
+
+    /// 中の行を、この行の枠の中に出す（下に1行ずつ並べない）
+    var showsChildrenInside: Bool { isColumnList || draft?.kind == .callout }
 
     var isImage: Bool { stored?.block.type == "image" }
 
@@ -1790,6 +1814,8 @@ struct EditLine: Identifiable, Equatable {
     var groupingItem: CheckedGrouping.Item {
         if let draft {
             if draft.kind == .toDo { return .toDo(checked: draft.checked) }
+            // 空の枠も見えているので、隠さない
+            if draft.kind.isBox { return .other }
             return Self.isBlank(draft.text) && children.isEmpty ? .blank : .other
         }
         if let storedChecked { return .toDo(checked: storedChecked) }
@@ -1809,7 +1835,7 @@ struct EditLine: Identifiable, Equatable {
         id = stored.block.id
         self.stored = stored
         draft = editable ? EditableBlock(stored.block) : nil
-        if BlockView.showsChildrenBelow(stored.block) || [.columnList, .column].contains(stored.block.content) {
+        if BlockView.showsChildrenBelow(stored.block) || draft?.kind == .callout || [.columnList, .column].contains(stored.block.content) {
             children = stored.children.map { EditLine(stored: $0, editable: editable) }
         }
         if draft == nil, case let .toDo(toDo) = stored.block.content { storedChecked = toDo.checked }
@@ -1824,7 +1850,7 @@ struct EditLine: Identifiable, Equatable {
     /// 前の行から見た、この行の種類
     var asNext: BodyText.Next {
         if isListItem { return .list }
-        if let draft { return draft.kind == .toDo ? .toDo : .text }
+        if let draft { return draft.kind == .toDo ? .toDo : draft.kind.isBox ? .box : .text }
         return stored?.block.asNext ?? .text
     }
 
@@ -1858,7 +1884,7 @@ struct FlatLine: Identifiable {
     }
 
     static func flatten(_ line: EditLine, number: Int?, depth: Int = 0, indent: CGFloat = 0, next: BodyText.Next) -> [FlatLine] {
-        let children = line.isColumnList ? [] : line.children
+        let children = line.showsChildrenInside ? [] : line.children
         // 中に行があれば、その先頭がすぐ下の行になる
         let row = FlatLine(line: line, number: number, depth: depth, indent: indent, next: children.first?.asNext ?? next)
         let childIndent = line.isListItem ? ListLayout.childIndent : ListLayout.otherChildIndent
@@ -1877,7 +1903,7 @@ extension FlatLine {
 
 extension EditLine {
     /// この行と、下に1行ずつ出す中の行のID
-    var shownIDs: [String] { [id] + (isColumnList ? [] : children.flatMap(\.shownIDs)) }
+    var shownIDs: [String] { [id] + (showsChildrenInside ? [] : children.flatMap(\.shownIDs)) }
 }
 
 /// 端末への書き込みを、打った順に1つずつ行う（足した行をすぐ書き換えても順番が入れ替わらないように）。
@@ -1915,10 +1941,14 @@ struct EditableLineRow: View {
     var isPending = false
     /// すぐ下に来るもの
     var next = BodyText.Next.text
+    /// 枠の中の、文字の下に続く行（コールアウト）
+    var inner: AnyView?
     /// チェックを押せる範囲を、行の左端より外へ広げる幅
     var tapOutset = ToDoLayout.tapOutset
     var onToggle: () -> Void
     var onReturn: (Int) -> Void
+    /// 枠の下のすき間を押した
+    var onWriteBelow: (() -> Void)?
     var onBackspaceAtStart: () -> Void
     var onEndEditing: (() -> Void)?
     var tagInput: LineTextView.TagInputCallbacks?
@@ -1932,9 +1962,12 @@ struct EditableLineRow: View {
     /// 種類が変わっても入力欄は同じものを使い続けるよう、どの種類も同じ形に並べる。
     /// 種類ごとに `switch` で分けると入力欄が作り直されて、書いている間はキーボードが一度隠れる（issue #95）。
     var body: some View {
-        HStack(alignment: isList ? .top : .center, spacing: spacing) {
+        HStack(alignment: isList || block.kind.isBox ? .top : .center, spacing: spacing) {
             leading
-            field
+            VStack(alignment: .leading, spacing: 0) {
+                field
+                if let inner { inner.padding(.bottom, BoxLayout.calloutVertical) }
+            }
             if block.kind == .toDo, isPending {
                 Text("未送信")
                     .font(.system(size: 11))
@@ -1944,18 +1977,49 @@ struct EditableLineRow: View {
         // 引用の縦線は、文字の高さに合わせる
         .fixedSize(horizontal: false, vertical: block.kind == .quote)
         .frame(minHeight: block.kind == .toDo ? 48 : nil)
+        .padding(.horizontal, side)
         .background {
             // 入力欄が行の高さより少し小さい分も、押したら書き始める
             if block.kind == .toDo {
                 Color.clear.contentShape(Rectangle()).onTapGesture { startWriting(at: block.text.count) }
+            } else if block.kind.isBox {
+                RoundedRectangle(cornerRadius: BoxLayout.radius)
+                    .fill(block.kind == .callout ? CalloutBlockView.background(block.box.color) : Palette.codeBackground)
+                    .onTapGesture { startWriting(at: block.text.count) }
             }
+        }
+        .padding(.bottom, block.kind.isBox ? BodyText.boxGap : 0)
+        .overlay(alignment: .bottom) {
+            if block.kind.isBox, let onWriteBelow {
+                Color.clear
+                    .frame(height: BodyText.boxGap)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onWriteBelow)
+                    .accessibilityElement()
+                    .accessibilityLabel("枠の下に書く")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction(.default, onWriteBelow)
+            }
+        }
+    }
+
+    /// 枠の左右の余白
+    private var side: CGFloat {
+        switch block.kind {
+        case .callout: BoxLayout.calloutSide
+        case .code: BoxLayout.codeSide
+        default: 0
         }
     }
 
     private var isList: Bool { block.kind == .bulletedListItem || block.kind == .numberedListItem }
 
     private var spacing: CGFloat {
-        block.kind == .quote ? ListLayout.quoteSpacing : 0
+        switch block.kind {
+        case .quote: ListLayout.quoteSpacing
+        case .callout: BoxLayout.emojiSpacing
+        default: 0
+        }
     }
 
     /// 文字の左に置くもの
@@ -1984,7 +2048,15 @@ struct EditableLineRow: View {
             .accessibilityValue(block.checked ? "完了" : "未完了")
         case .quote:
             Rectangle().fill(Palette.text).frame(width: ListLayout.quoteBar).padding(.bottom, style.bottom)
-        case .paragraph, .heading1, .heading2, .heading3:
+        case .callout:
+            if let emoji = block.box.emoji {
+                Text(emoji)
+                    .font(.system(size: BoxLayout.emojiSize))
+                    .padding(.top, BoxLayout.calloutVertical)
+                    .onTapGesture { startWriting(at: 0) }
+                    .accessibilityHidden(true)
+            }
+        case .paragraph, .heading1, .heading2, .heading3, .code:
             EmptyView()
         }
     }
@@ -2007,6 +2079,9 @@ struct EditableLineRow: View {
         case .heading3: Style(size: BodyText.heading3, bold: true, top: BodyText.heading3Top, bottom: bottom)
         // 1行のとき、行の高さ48ptをほぼ埋める余白
         case .toDo: Style(size: BodyText.size, top: 12, bottom: 12)
+        case .callout:
+            Style(size: BodyText.size, top: BoxLayout.calloutVertical, bottom: inner == nil ? BoxLayout.calloutVertical : bottom)
+        case .code: Style(size: BodyText.code, top: BoxLayout.codeVertical, bottom: BoxLayout.codeVertical)
         }
     }
 
@@ -2027,6 +2102,7 @@ struct EditableLineRow: View {
     private var field: some View {
         let style = self.style
         let isDone = block.kind == .toDo && block.checked
+        let isCode = block.kind == .code
         return LineTextView(
             id: id,
             text: $text,
@@ -2034,18 +2110,23 @@ struct EditableLineRow: View {
             bold: style.bold,
             struck: isDone,
             dimmed: isDone,
+            isCode: isCode,
             verticalInsets: .init(top: style.top, bottom: style.bottom),
             focusedID: $focusedID,
             cursorRequest: $cursorRequest,
             toolbar: toolbar,
             onReturn: onReturn,
+            insertsNewline: block.kind.isBox ? { text, cursor in
+                LineEditing.onReturn(block.replacingText(with: text), cursor: cursor, hasInner: inner != nil) == .newLine
+            } : nil,
             onBackspaceAtStart: onBackspaceAtStart,
             onEndEditing: onEndEditing,
-            tagInput: tagInput,
+            // コードの `#` や `@` は、ただの文字
+            tagInput: isCode ? nil : tagInput,
             currentBlock: currentBlock,
-            onStyle: onStyle,
+            onStyle: isCode ? nil : onStyle,
             onLink: onLink,
-            allowsDates: true,
+            allowsDates: !isCode,
             onPasteImages: onPasteImages,
             onCalendarOnly: onCalendarOnly
         )

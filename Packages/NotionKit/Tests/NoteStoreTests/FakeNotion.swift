@@ -24,6 +24,13 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         /// 装飾のあるリッチテキスト（APIが返す形のJSON）。無ければ `text` から作る
         var decorated: Data?
         var created = "2026-12-01T00:00:00.000Z"
+        /// 文字のほかの値（コールアウトの `icon`・`color`、コードの `language`）のJSON
+        var extra: Data?
+
+        var extraContent: [String: Any] {
+            get { extra.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:] }
+            set { extra = try? JSONSerialization.data(withJSONObject: newValue) }
+        }
 
         var richText: [[String: Any]] {
             decorated.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? FakeNotion.richText(text)
@@ -63,7 +70,8 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         return FakeBlock(id: newID("nb"), type: type, text: Self.text(of: content),
                          checked: content?["checked"] as? Bool ?? false,
                          children: (content?["children"] as? [[String: Any]] ?? []).map(makeBlock),
-                         decorated: Self.decorated(content), created: now)
+                         decorated: Self.decorated(content), created: now,
+                         extra: try? JSONSerialization.data(withJSONObject: Self.extra(in: content ?? [:])))
     }
 
     private func newID(_ prefix: String) -> String {
@@ -271,6 +279,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
             if method == "PATCH", let type = findBlock(id)?.type, let content = json?[type] as? [String: Any] {
                 updateBlock(id) { block in
                     if let checked = content["checked"] as? Bool { block.checked = checked }
+                    block.extraContent = block.extraContent.merging(Self.extra(in: content)) { $1 }
                     if content["rich_text"] != nil {
                         block.text = Self.text(of: content)
                         block.decorated = Self.decorated(content)
@@ -291,6 +300,10 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
 
     private func response(_ url: URL, _ status: Int) -> HTTPURLResponse {
         HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+    }
+
+    private static func extra(in content: [String: Any]) -> [String: Any] {
+        content.filter { ["icon", "color", "language"].contains($0.key) }
     }
 
     // MARK: - JSON
@@ -392,7 +405,7 @@ final class FakeNotion: HTTPTransport, @unchecked Sendable {
         case "child_page":
             json["child_page"] = ["title": block.text]
         default:
-            json[block.type] = ["rich_text": block.richText, "color": "default"] as [String: Any]
+            json[block.type] = (["rich_text": block.richText, "color": "default"] as [String: Any]).merging(block.extraContent) { $1 }
         }
         return json
     }

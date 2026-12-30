@@ -483,6 +483,8 @@ public struct EditSender: Sendable {
         case .numberedListItem: name = "番号付きリスト"
         case .toDo: name = "ToDo"
         case .quote: name = "引用"
+        case .callout: name = "コールアウト"
+        case .code: name = "コード"
         }
         return "\(name)を\(action)"
     }

@@ -10,6 +10,7 @@ enum LineEditing {
         ("1. ", .numberedListItem),
         ("[] ", .toDo), ("[ ] ", .toDo), ("【】", .toDo),
         ("> ", .quote),
+        ("```", .code),
     ]
 
     /// 段落の行頭に記法が打たれたら、種類を変えて記法の文字を消す。それ以外は nil。
@@ -33,12 +34,16 @@ enum LineEditing {
         case split(current: EditableBlock, next: EditableBlock)
         /// 空の箇条書き・ToDoで改行したら、普通の段落に戻す（行は増やさない）。
         case convert(EditableBlock)
+        /// 枠（コールアウト、コード）の中で、次の行へ続ける。
+        case newLine
     }
 
     /// - Parameters:
     ///   - text: 改行を押した時点の行の文字（改行は含まない）
     ///   - cursor: 改行を押した位置（文字数で数える）
-    static func onReturn(_ block: EditableBlock, cursor: Int) -> ReturnResult {
+    ///   - hasInner: 枠の中に、ほかの行が続いている（コールアウト）
+    static func onReturn(_ block: EditableBlock, cursor: Int, hasInner: Bool = false) -> ReturnResult {
+        if block.kind.isBox { return onReturnInBox(block, cursor: cursor, hasInner: hasInner) }
         let listLike: Set<EditableBlock.Kind> = [.bulletedListItem, .numberedListItem, .toDo]
         if listLike.contains(block.kind) && block.text.isEmpty {
             return .convert(EditableBlock(kind: .paragraph, text: ""))
@@ -50,6 +55,18 @@ enum LineEditing {
         var next = block.slice(cursor ..< block.text.count).converted(to: nextKind)
         next.checked = false
         return .split(current: current, next: next)
+    }
+
+    /// 枠の中で改行したとき（docs/editing.md 2.15）。空の行で終わっていたら、その空の行を消して、枠の下の段落へ出る。
+    /// コードは空の行もよく使うので、2つ続いてから。
+    private static func onReturnInBox(_ block: EditableBlock, cursor: Int, hasInner: Bool) -> ReturnResult {
+        guard !hasInner, cursor >= block.text.count else { return .newLine }
+        let paragraph = EditableBlock(kind: .paragraph, text: "")
+        if block.kind == .callout, block.text.isEmpty { return .convert(paragraph) }
+        let blanks = block.kind == .code ? "\n\n" : "\n"
+        guard block.text.hasSuffix(blanks) else { return .newLine }
+        let current = block.slice(0 ..< block.text.count - blanks.count)
+        return current.text.isEmpty ? .convert(paragraph) : .split(current: current, next: paragraph)
     }
 
     /// 行の先頭で削除（⌫）したとき。

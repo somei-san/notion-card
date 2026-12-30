@@ -75,6 +75,48 @@ final class MoreFlowTests: UITestCase {
         XCTAssertEqual(notionLines(of: "books").map(\.text), ["星の図鑑", "はじめての編み物"])
     }
 
+    /// 「```」でコードを、「Aa」でコールアウトを作る。改行は枠の中で続き、空の行のあとの改行で枠の外へ出る
+    func testWriteCodeAndCallout() {
+        launch()
+        openNote("読みたい本")
+        startNewLine()
+        type("```")
+        type("a = 1")
+        type("\n")
+        type("#b")
+        type("\n\n\n")
+        type("next")
+        waitForNotion("コードと、その下の行") {
+            notionLines(of: "books").suffix(2).map { "\($0.type):\($0.text)" } == ["code:a = 1\n#b", "paragraph:next"]
+        }
+
+        tap(app.buttons["行の種類"])
+        tap(button(containing: "コールアウト"))
+        type("\n")
+        type("second")
+        type("\n\n")
+        type("after")
+        closeKeyboard()
+        waitForNotion("コールアウトと、その下の行") {
+            notionLines(of: "books").suffix(2).map { "\($0.type):\($0.text)" } == ["callout:next\nsecond", "paragraph:after"]
+        }
+    }
+
+    /// 前からあるコールアウトを、押した所から書き直す
+    func testEditCallout() {
+        launch()
+        openNote("定例の準備")
+        let callout = textLine("会議室は3階")
+        wait(callout)
+        callout.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        waitForFocus(callout)
+        type("!")
+        closeKeyboard()
+        waitForNotion("書き直したコールアウト") {
+            notionLines(of: "meeting").contains { $0.type == "callout" && $0.text == "会議室は3階!" }
+        }
+    }
+
     /// 箇条書きの字下げを上げ下げする。足したばかりの行は聞かずに、前からある行は確認してから動かし、続けて書ける
     func testShiftIndent() {
         launch()

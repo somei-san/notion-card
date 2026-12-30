@@ -3,7 +3,7 @@ import NotionKit
 
 /// アプリで書けるブロック1つ分の中身（docs/editing.md 2.2）。
 ///
-/// 書けるのは、段落・見出し1〜3・箇条書き・番号付きリスト・ToDo・引用。
+/// 書けるのは、段落・見出し1〜3・箇条書き・番号付きリスト・ToDo・引用・コールアウト・コード。
 /// 文字の装飾（太字、リンクなど。issue #18）と `@` で入れた日付（issue #51）は残したまま書ける。
 /// 人やページへのメンション、数式を含むブロックは `init?(_:)` が nil を返す（読むだけ）。
 public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
@@ -16,6 +16,11 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
         case numberedListItem = "numbered_list_item"
         case toDo = "to_do"
         case quote
+        case callout
+        case code
+
+        /// 枠の中に何行も書けるもの。改行しても、同じブロックの中で続く（docs/editing.md 2.15）
+        public var isBox: Bool { self == .callout || self == .code }
     }
 
     public var kind: Kind
@@ -25,16 +30,45 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
     public var checked: Bool
     /// 文字の装飾。先頭からの範囲の並びで、長さの合計は `text` の文字数。装飾が無ければ空。
     public internal(set) var runs: [StyleRun]
+    /// 枠の見た目。コールアウトとコードのほかでは空。
+    public private(set) var box: Box
+
+    /// コールアウトの絵文字と色、コードの言語。
+    public struct Box: Codable, Equatable, Hashable, Sendable {
+        /// コールアウトの絵文字。画像のアイコンや、アイコンが無いときは nil（Notionの値をそのまま残す）
+        public var emoji: String?
+        /// コールアウトの色
+        public var color: NotionColor?
+        /// コードの言語。アプリでは変えない
+        public var language: String?
+
+        public init(emoji: String? = nil, color: NotionColor? = nil, language: String? = nil) {
+            self.emoji = emoji
+            self.color = color
+            self.language = language
+        }
+
+        /// アプリで新しく作るときの見た目（Notionで作ったときと同じ）
+        static func new(_ kind: Kind) -> Box {
+            switch kind {
+            case .callout: Box(emoji: "💡", color: .grayBackground)
+            case .code: Box(language: "plain text")
+            default: Box()
+            }
+        }
+    }
 
     public init(kind: Kind, text: String, checked: Bool = false) {
         self.init(kind: kind, text: text, checked: checked, runs: [])
     }
 
-    init(kind: Kind, text: String, checked: Bool, runs: [StyleRun]) {
+    /// - Parameter box: nil なら、新しく作るときの見た目にする
+    init(kind: Kind, text: String, checked: Bool, runs: [StyleRun], box: Box? = nil) {
         self.kind = kind
         self.text = text
         self.checked = kind == .toDo ? checked : false
         self.runs = runs
+        self.box = box ?? .new(kind)
     }
 
     public init(from decoder: Decoder) throws {
@@ -44,7 +78,8 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
             kind: try c.decode(Kind.self, forKey: .kind),
             text: try c.decode(String.self, forKey: .text),
             checked: try c.decode(Bool.self, forKey: .checked),
-            runs: try c.decodeIfPresent([StyleRun].self, forKey: .runs) ?? []
+            runs: try c.decodeIfPresent([StyleRun].self, forKey: .runs) ?? [],
+            box: try c.decodeIfPresent(Box.self, forKey: .box)
         )
     }
 
@@ -53,6 +88,7 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
         let kind: Kind
         let richText: [RichText]
         var checked = false
+        var box = Box()
         switch block.content {
         case let .paragraph(text): kind = .paragraph; richText = text.richText
         case let .heading1(text) where !text.isToggleable: kind = .heading1; richText = text.richText
@@ -62,6 +98,13 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
         case let .numberedListItem(text): kind = .numberedListItem; richText = text.richText
         case let .quote(text): kind = .quote; richText = text.richText
         case let .toDo(toDo): kind = .toDo; richText = toDo.richText; checked = toDo.checked
+        case let .callout(callout):
+            kind = .callout; richText = callout.richText
+            box = Box(emoji: callout.emoji, color: callout.color)
+        // 説明の付いたコードは、種類を変えたり消したりすると、画面に出していない説明まで消えるので書けない
+        case let .code(code) where code.caption?.isEmpty != false:
+            kind = .code; richText = code.richText
+            box = Box(language: code.language)
         default: return nil
         }
         var styles: [TextStyle] = []
@@ -73,7 +116,19 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
         // 絵文字などが装飾の境目でつながって文字数が変わると、範囲がずれる
         // Notionが1度に受け取るリッチテキストは100個まで
         guard richText.count <= 100, styles.count == text.count || styles.allSatisfy(\.isPlain) else { return nil }
-        self.init(kind: kind, text: text, checked: checked, runs: StyledText.runs(styles))
+        self.init(kind: kind, text: text, checked: checked, runs: StyledText.runs(styles), box: box)
+    }
+
+    /// 枠の見た目を変えたもの。文字は変わらない。
+    public func with(box: Box) -> EditableBlock {
+        EditableBlock(kind: kind, text: text, checked: checked, runs: runs, box: box)
+    }
+
+    /// 絵文字の見た目を指定する印（U+FE0F）は、付いたり付かなかったりするので外して比べる。
+    var withCanonicalEmoji: EditableBlock {
+        var block = self
+        block.box.emoji = box.emoji?.replacingOccurrences(of: "\u{FE0F}", with: "")
+        return block
     }
 
     /// 日付をNotionの `plain_text` と同じ書き方にした文字。
@@ -124,10 +179,22 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
         }
     }
 
-    /// 種類名の下に入る中身（`rich_text` と、ToDoなら `checked`）。
+    /// 枠の見た目を送る形（端末に保存する形も同じ）。分からない値は入れない。
+    private var boxContent: [String: Any] {
+        var content: [String: Any] = [:]
+        if kind == .callout {
+            if let emoji = box.emoji { content["icon"] = ["type": "emoji", "emoji": emoji] }
+            if let color = box.color { content["color"] = color.rawValue }
+        }
+        if kind == .code, let language = box.language { content["language"] = language }
+        return content
+    }
+
+    /// 種類名の下に入る中身（`rich_text` と、ToDoなら `checked`、コールアウトなら絵文字と色、コードなら言語）。
     var requestContent: [String: Any] {
         var content: [String: Any] = ["rich_text": requestRichText]
         if kind == .toDo { content["checked"] = checked }
+        content.merge(boxContent) { $1 }
         return content
     }
 
@@ -180,6 +247,7 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
     func storedJSON(id: String, editedAt: Date) throws -> Data {
         var content: [String: Any] = ["rich_text": storedRichText, "color": "default"]
         if kind == .toDo { content["checked"] = checked }
+        content.merge(boxContent) { $1 }
         let object: [String: Any] = [
             "object": "block",
             "id": id,
@@ -203,6 +271,7 @@ public struct EditableBlock: Codable, Equatable, Hashable, Sendable {
         var content = (oldType == kind.rawValue ? object[kind.rawValue] as? [String: Any] : nil) ?? ["color": "default"]
         content["rich_text"] = storedRichText
         if kind == .toDo { content["checked"] = checked } else { content.removeValue(forKey: "checked") }
+        content.merge(boxContent) { $1 }
         if let oldType, oldType != kind.rawValue { object.removeValue(forKey: oldType) }
         object["id"] = id
         object["type"] = kind.rawValue

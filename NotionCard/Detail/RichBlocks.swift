@@ -92,10 +92,10 @@ struct CalloutBlockView: View {
     let children: BlockListView?
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
+        HStack(alignment: .top, spacing: BoxLayout.emojiSpacing) {
             if let emoji = callout.emoji {
                 Text(emoji)
-                    .font(.system(size: 18))
+                    .font(.system(size: BoxLayout.emojiSize))
                     .accessibilityHidden(true)
             }
             VStack(alignment: .leading, spacing: BodyText.gap(next: .text)) {
@@ -104,9 +104,9 @@ struct CalloutBlockView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 22.5)
-        .background(Self.background(callout.color), in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, BoxLayout.calloutSide)
+        .padding(.vertical, BoxLayout.calloutVertical)
+        .background(Self.background(callout.color), in: RoundedRectangle(cornerRadius: BoxLayout.radius))
         .padding(.bottom, BodyText.boxGap)
     }
 
