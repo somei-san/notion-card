@@ -12,7 +12,7 @@ struct CalloutLookPicker: View {
         [(color: NotionColor.default, name: "既定")] + Array(TextColorPicker.backgroundColors.dropFirst())
 
     /// 画像のアイコンや、アイコンの無いコールアウトでは、色だけを選ぶ（画像を消すと、アプリでは戻せないため）
-    static func height(showsEmoji: Bool) -> CGFloat { showsEmoji ? 330 : 190 }
+    static func height(showsEmoji: Bool) -> CGFloat { showsEmoji ? 296 : 176 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

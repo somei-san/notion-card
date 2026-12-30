@@ -290,6 +290,8 @@ struct NoteDetailView: View {
             CalloutLookPicker(look: lines.line(target.id)?.draft?.box ?? .init()) { pickLook($0, for: target.id) }
                 .presentationDetents([.height(target.pickerHeight)])
                 .presentationDragIndicator(.visible)
+                // 後ろが透けると、薄い色の見本が違う色に見える
+                .presentationBackground(Palette.page)
         }
         .sheet(isPresented: $isShowingKept) {
             KeptEditsSheet(
