@@ -28,7 +28,7 @@ struct NotionCardApp: App {
             RootView()
                 .environment(model)
                 .environment(lock)
-                .preferredColorScheme(model.settings.appearance.colorScheme)
+                .modifier(WindowAppearance(appearance: model.settings.appearance))
                 .environment(\.textScale, TextScale.scale(step: model.settings.textSizeStep))
                 .overlay {
                     if lock.isLocked { LockCover().environment(lock) }

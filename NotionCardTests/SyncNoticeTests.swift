@@ -34,6 +34,18 @@ final class SyncNoticeTests: XCTestCase {
         XCTAssertEqual(make(syncFailed: true).quietLastSynced, .some(hourAgo))
     }
 
+    /// 端末から読み終わる前は、保存済みのノートがあっても「まだ同期していません」になるので出さない
+    func testNoQuietLineBeforeLoading() {
+        func quiet(hasLoaded: Bool) -> Date?? {
+            SyncNotice.make(
+                hasLoaded: hasLoaded, isOnline: false, syncFailed: false, isDisconnected: false, lastSyncedAt: nil,
+                sendFailureReason: nil, failedSendPages: 0, mergedPages: 0, now: now
+            ).quietLastSynced
+        }
+        XCTAssertNil(quiet(hasLoaded: false))
+        XCTAssertEqual(quiet(hasLoaded: true), .some(nil), "読み終えて一度も同期していなければ出す")
+    }
+
     func testDisconnectedExplainsInsteadOfQuietLine() {
         let notice = make(syncFailed: false, isDisconnected: true)
         XCTAssertEqual(notice.issue, .disconnected)

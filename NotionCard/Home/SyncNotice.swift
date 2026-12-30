@@ -37,6 +37,7 @@ struct SyncNotice: Equatable {
     static let staleAfter: TimeInterval = 3 * 24 * 60 * 60
 
     /// - Parameters:
+    ///   - hasLoaded: 端末のノートと同期の状態を読み終えたか。読む前は、最後に同期した日時がまだ分からない。
     ///   - isOnline: つながっているか。
     ///   - syncFailed: 最後の同期が失敗したか（401以外）。
     ///   - isDisconnected: 最後の同期が401で止まったか。
@@ -45,6 +46,7 @@ struct SyncNotice: Equatable {
     ///   - mergedPages: Notionの内容に合わせたノートの数。
     ///   - dismissed: 閉じた知らせのキー。
     static func make(
+        hasLoaded: Bool = true,
         isOnline: Bool,
         syncFailed: Bool,
         isDisconnected: Bool,
@@ -75,7 +77,7 @@ struct SyncNotice: Equatable {
             default: false
             }
         }()
-        let quiet: Date?? = (cannotSync && !isDisconnected && !explainsSync) ? .some(lastSyncedAt) : nil
+        let quiet: Date?? = (hasLoaded && cannotSync && !isDisconnected && !explainsSync) ? .some(lastSyncedAt) : nil
         return SyncNotice(quietLastSynced: quiet, issue: issue)
     }
 
