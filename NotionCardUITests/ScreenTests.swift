@@ -165,6 +165,15 @@ final class ScreenTests: UITestCase {
         assertScreen("decorated", masking: [editedAt()])
     }
 
+    /// コールアウトの絵文字と色を選ぶ画面
+    func testCalloutLook() {
+        launch()
+        openNote("定例の準備")
+        tap(app.buttons["コールアウトの絵文字と色"])
+        wait(app.buttons["色 緑"])
+        assertScreen("callout-look", masking: [editedAt()])
+    }
+
     /// 共有ボタンから出る小さな画面
     func testShare() {
         launch(share: "page")
