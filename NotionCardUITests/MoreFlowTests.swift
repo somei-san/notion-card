@@ -657,6 +657,41 @@ final class MoreFlowTests: UITestCase {
         XCTAssertFalse(card("週末の買い物").exists)
     }
 
+    /// 外観を変えると、開いている設定の画面もその場で変わる
+    func testAppearanceChangesOpenSettings() throws {
+        launch()
+        wait(card("週末の買い物"))
+        tap(app.buttons["設定"])
+        tap(app.buttons["アプリ全体"])
+        wait(app.buttons["ダーク"])
+        XCTAssertGreaterThan(try brightness(), 0.8)
+        tap(app.buttons["ダーク"])
+        try waitForBrightness("設定の画面が暗くなる") { $0 < 0.3 }
+        tap(app.buttons["ライト"])
+        try waitForBrightness("設定の画面が明るくなる") { $0 > 0.8 }
+    }
+
+    private func waitForBrightness(_ what: String, _ condition: (Double) -> Bool) throws {
+        let deadline = Date().addingTimeInterval(20)
+        while try !condition(brightness()) {
+            if Date() > deadline { return XCTFail("変わらない：\(what)") }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        }
+    }
+
+    /// 画面の左端の、まん中の高さの明るさ（0が黒、1が白）。設定の画面では、その下地に当たる
+    private func brightness() throws -> Double {
+        let image = try XCTUnwrap(XCUIScreen.main.screenshot().image.cgImage)
+        let spot = try XCTUnwrap(image.cropping(to: CGRect(x: 6, y: image.height / 2, width: 4, height: 4)))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        context.draw(spot, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return Double(Int(pixel[0]) + Int(pixel[1]) + Int(pixel[2])) / (3 * 255)
+    }
+
     /// 設定の「最初に開くタグ」で決めても、そのタグの一覧から始まる。「決めない」でやめる
     func testFirstTagInSettings() {
         launch()
