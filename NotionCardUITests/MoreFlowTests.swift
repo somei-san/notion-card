@@ -664,6 +664,14 @@ final class MoreFlowTests: UITestCase {
         wait(card("週末の買い物"))
         waitToDisappear(card("基本のカレー"))
         XCTAssertTrue(app.buttons["#買い物"].isSelected)
+        // 戻ったあとも、検索とノートを今までどおり開ける
+        tap(app.buttons["検索"])
+        wait(app.searchFields.firstMatch)
+        app.searchFields.firstMatch.typeText("牛乳")
+        tap(button(containing: "週末の買い物"))
+        waitForValue(titleField, "週末の買い物")
+        goBack()
+        wait(app.staticTexts["1件"])
     }
 
     /// タグを横に送っても、左端の「#」は同じ場所に残って押せる

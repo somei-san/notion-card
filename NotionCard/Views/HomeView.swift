@@ -19,7 +19,7 @@ struct HomeView: View {
     @State private var isShowingSettings = false
     /// 画面の幅。DB名をどこまで伸ばせるかを決めるのに使う
     @State private var screenWidth: CGFloat = 0
-    /// 重ねている画面（下から順）。空にすると、検索から開いたノートも検索ごと閉じて一覧に戻る
+    /// 重ねている画面（下から順）
     @State private var path: [HomeScreen] = []
     /// 閉じた同期の知らせ（issue #25）。中身が変わったらまた出す。
     @State private var dismissedNotices: Set<String> = []
@@ -100,7 +100,13 @@ struct HomeView: View {
             try? model.setSelectedTag(name, for: database.dataSourceID)
         }
         tagOpenings += 1
-        path = []
+        // 検索の上のノートからは、path を空にしても画面が閉じない（iOS 26.2）。
+        // UIKitで一覧まで戻すと、path も合わせて空になる
+        if path.count > 1, let stack = UINavigationController.shownStack {
+            stack.popToRootViewController(animated: true)
+        } else {
+            path = []
+        }
     }
 
     @ViewBuilder
@@ -377,5 +383,20 @@ struct HomeView: View {
             }
             .accessibilityLabel("設定")
         }
+    }
+}
+
+private extension UINavigationController {
+    /// いま画面を重ねているナビゲーション
+    static var shownStack: UINavigationController? {
+        func find(in controller: UIViewController) -> UINavigationController? {
+            if let stack = controller as? UINavigationController, stack.viewControllers.count > 1 { return stack }
+            return controller.children.lazy.compactMap(find).first
+        }
+        return UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .compactMap(\.rootViewController)
+            .lazy.compactMap(find).first
     }
 }
