@@ -6,6 +6,8 @@ import SwiftUI
 struct SearchView: View {
     let dataSourceID: String
     let tagPropertyID: String?
+    /// 開いたノートのタグを押したとき
+    let onOpenTag: (String) -> Void
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -79,7 +81,7 @@ struct SearchView: View {
             searchedQuery = query
         }
         .navigationDestination(item: $openedNote) { note in
-            NoteDetailView(note: note, tagPropertyID: tagPropertyID)
+            NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: onOpenTag)
         }
     }
 

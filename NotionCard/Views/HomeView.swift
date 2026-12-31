@@ -20,6 +20,8 @@ struct HomeView: View {
     @State private var isShowingReconnect = false
     @State private var isShowingTagList = false
     @State private var isShowingReorder = false
+    /// 開いたノートのタグから戻ってきた回数。変わるたびに、一覧を先頭に戻す
+    @State private var tagOpenings = 0
     /// 一覧の幅。列の数を決めるのに使う
     @State private var listWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -45,14 +47,14 @@ struct HomeView: View {
             }
             .navigationDestination(isPresented: $isShowingSearch) {
                 if let database = model.currentDatabase {
-                    SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID)
+                    SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID, onOpenTag: showTag)
                 }
             }
             .navigationDestination(item: $openedNote) { note in
-                NoteDetailView(note: note, tagPropertyID: tagPropertyID)
+                NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag)
             }
             .navigationDestination(item: $newNote) { note in
-                NoteDetailView(note: note, tagPropertyID: tagPropertyID, startsWriting: true)
+                NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag, startsWriting: true)
             }
             .sheet(isPresented: $isShowingSwitcher) {
                 DatabaseSwitcherSheet()
@@ -83,6 +85,17 @@ struct HomeView: View {
     private var tagPropertyID: String? {
         if case let .property(id, _) = model.currentDatabase?.tagProperty { return id }
         return nil
+    }
+
+    /// 開いたノートのタグを押したとき：ノート（と検索）を閉じて、そのタグの一覧を先頭から出す（spec.md 4.2）。
+    private func showTag(_ name: String) {
+        if let database = model.currentDatabase, database.selectedTag != name {
+            try? model.setSelectedTag(name, for: database.dataSourceID)
+        }
+        tagOpenings += 1
+        openedNote = nil
+        newNote = nil
+        isShowingSearch = false
     }
 
     @ViewBuilder
@@ -159,6 +172,7 @@ struct HomeView: View {
                 .padding(.bottom, 88)
                 .id(Self.topID)
             }
+            .onChange(of: tagOpenings) { scroll.scrollTo(Self.topID, anchor: .top) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .refreshable {

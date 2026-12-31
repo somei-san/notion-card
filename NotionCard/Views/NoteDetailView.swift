@@ -12,6 +12,8 @@ import UniformTypeIdentifiers
 struct NoteDetailView: View {
     let note: NoteSummary
     let tagPropertyID: String?
+    /// タグを押したとき：この画面を閉じて、そのタグの一覧を出す
+    var onOpenTag: (String) -> Void = { _ in }
     /// 一覧の＋から開いたとき：本文の1行目にカーソルを置いて始める（docs/editing.md 2.1）
     var startsWriting = false
 
@@ -467,7 +469,7 @@ struct NoteDetailView: View {
                 tagRow(tags)
             } else if !tags.isEmpty {
                 FlowLayout(spacing: 6) {
-                    ForEach(tags, id: \.name) { SmallTagChip(option: $0) }
+                    ForEach(tags, id: \.name) { tagChip($0) }
                 }
             }
             Group {
@@ -1108,30 +1110,56 @@ struct NoteDetailView: View {
         }
     }
 
-    /// タイトルの上のタグの行：チップに×や＋は付けず、押すとタグ画面（Keepの「ラベル」）へ。
-    /// タグが無ければ薄く「# タグ」と出す（タイトルの「タイトル」と同じ書き方）。issue #29
+    /// タイトルの上のタグの行：チップを押すとそのタグの一覧へ、右の「＋」でタグ画面（Keepの「ラベル」）へ。
+    /// タグが無ければ薄く「# タグ」と出し、押すとタグ画面へ（タイトルの「タイトル」と同じ書き方）。issue #29、12/31 決定
+    @ViewBuilder
     private func tagRow(_ tags: [SelectOption]) -> some View {
-        Button {
+        let showPicker = {
             focusedID = nil
             isShowingTagPicker = true
-        } label: {
-            Group {
-                if tags.isEmpty {
+        }
+        Group {
+            if tags.isEmpty {
+                Button(action: showPicker) {
                     Text("# タグ")
                         .listFont(13)
                         .foregroundStyle(Palette.faint)
-                } else {
-                    FlowLayout(spacing: 6) {
-                        ForEach(tags, id: \.name) { SmallTagChip(option: $0) }
-                    }
+                        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel("タグ：なし")
+                .accessibilityHint("タグを付ける・外す画面を開きます")
+            } else {
+                FlowLayout(spacing: 6) {
+                    ForEach(tags, id: \.name) { tagChip($0) }
+                    Button(action: showPicker) {
+                        SmallPlusChip().tapArea(Self.plusTapArea)
+                    }
+                    .padding(Self.plusTapArea.negated)
+                    .accessibilityLabel("タグ：" + tags.map(\.name).joined(separator: "、"))
+                    .accessibilityHint("タグを付ける・外す画面を開きます")
+                }
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
-            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(tags.isEmpty ? "タグ：なし" : "タグ：" + tags.map(\.name).joined(separator: "、"))
-        .accessibilityHint("タグを付ける・外す画面を開きます")
+    }
+
+    /// 「＋」は小さいので、押せる所を何も無い右と上下へ広げる
+    private static let plusTapArea = EdgeInsets(top: 8, leading: 3, bottom: 8, trailing: 21)
+    private static let chipTapArea = EdgeInsets(top: 6, leading: 3, bottom: 6, trailing: 3)
+
+    private func tagChip(_ tag: SelectOption) -> some View {
+        Button {
+            focusedID = nil
+            onOpenTag(tag.name)
+        } label: {
+            SmallTagChip(option: tag).tapArea(Self.chipTapArea)
+        }
+        .buttonStyle(.plain)
+        .padding(Self.chipTapArea.negated)
+        .accessibilityLabel("#\(tag.name) の一覧を開く")
+        .accessibilityHint("ノートを閉じます")
     }
 
     // MARK: - 書く

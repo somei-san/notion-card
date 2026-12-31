@@ -645,6 +645,27 @@ final class MoreFlowTests: UITestCase {
         wait(textLine("にんじん 1本"))
     }
 
+    /// 開いたノートのタグを押すと、ノートを閉じてそのタグの一覧になる。検索から開いたノートでも同じ
+    func testNoteTagOpensTagList() {
+        launch()
+        openNote("基本のカレー")
+        tap(app.buttons["#料理 の一覧を開く"])
+        wait(card("朝のトースト"))
+        waitToDisappear(card("週末の買い物"))
+        XCTAssertTrue(app.buttons["#料理"].isSelected)
+
+        tap(app.buttons["検索"])
+        let field = app.searchFields.firstMatch
+        tap(field)
+        field.typeText("牛乳")
+        tap(button(containing: "週末の買い物"))
+        waitForValue(titleField, "週末の買い物")
+        tap(app.buttons["#買い物 の一覧を開く"])
+        wait(card("週末の買い物"))
+        waitToDisappear(card("基本のカレー"))
+        XCTAssertTrue(app.buttons["#買い物"].isSelected)
+    }
+
     /// タグを横に送っても、左端の「#」は同じ場所に残って押せる
     func testTagListButtonStays() {
         launch()
