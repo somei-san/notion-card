@@ -6,6 +6,8 @@ import SwiftUI
 struct SearchView: View {
     let dataSourceID: String
     let tagPropertyID: String?
+    /// 一覧の上に重ねている画面。結果を押すと、検索の上にノートを重ねる
+    @Binding var path: [HomeScreen]
 
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -17,7 +19,9 @@ struct SearchView: View {
     @State private var isFieldActive = true
     /// ×を押して、一覧に戻るところ
     @State private var isClosing = false
-    @State private var openedNote: NoteSummary?
+
+    /// 検索がいちばん上か（結果のノートを開いていないか）
+    private var isOnTop: Bool { path.last == .search }
 
     var body: some View {
         List {
@@ -52,7 +56,7 @@ struct SearchView: View {
         }
         .onChange(of: isFieldActive) { _, isActive in
             // 欄の右の×（iOS 18までは「キャンセル」）で、そのまま一覧に戻る。結果を開いたときは戻さない
-            if !isActive, openedNote == nil {
+            if !isActive, isOnTop {
                 dismiss()
                 isClosing = true
             }
@@ -63,7 +67,7 @@ struct SearchView: View {
             guard isClosing else { return }
             for _ in 0..<5 {
                 try? await Task.sleep(for: .milliseconds(600))
-                guard !Task.isCancelled, !isFieldActive, openedNote == nil else { break }
+                guard !Task.isCancelled, !isFieldActive, isOnTop else { break }
                 dismiss()
             }
             isClosing = false
@@ -77,9 +81,6 @@ struct SearchView: View {
             guard !Task.isCancelled else { return }
             results = found
             searchedQuery = query
-        }
-        .navigationDestination(item: $openedNote) { note in
-            NoteDetailView(note: note, tagPropertyID: tagPropertyID)
         }
     }
 
@@ -95,7 +96,7 @@ struct SearchView: View {
         ForEach(results) { result in
             Button {
                 model.rememberSearch(searchedQuery)
-                openedNote = result.note
+                if isOnTop { path.append(.note(result.note)) }
             } label: {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(result.note.title.isEmpty

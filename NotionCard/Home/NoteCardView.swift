@@ -234,6 +234,32 @@ struct SmallTagChip: View {
     }
 }
 
+/// タグの右の「＋」。タグのチップと高さをそろえる。
+struct SmallPlusChip: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.textScale) private var textScale
+
+    var body: some View {
+        let size = ListText.scaled(20, for: typeSize, scale: textScale)
+        Image(systemName: "plus")
+            .listFont(10, weight: .semibold)
+            .foregroundStyle(Palette.sub)
+            .frame(width: size, height: size)
+            .background(Palette.codeBackground, in: Circle())
+    }
+}
+
+extension View {
+    /// 押せる所を広げる。並びを変えないように、ボタンの外で `padding(insets.negated)` を付けて使う。
+    func tapArea(_ insets: EdgeInsets) -> some View {
+        padding(insets).contentShape(Rectangle())
+    }
+}
+
+extension EdgeInsets {
+    var negated: EdgeInsets { EdgeInsets(top: -top, leading: -leading, bottom: -bottom, trailing: -trailing) }
+}
+
 /// 中身の幅に合わせ、`maxWidth` を超えるときだけそこで止める。
 /// `frame(maxWidth:)` は、短い文字でも上限まで広がってしまうので使わない。
 struct LimitedWidthLayout: Layout {

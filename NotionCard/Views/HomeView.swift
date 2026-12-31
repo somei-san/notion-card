@@ -2,6 +2,14 @@ import NoteStore
 import NotionKit
 import SwiftUI
 
+/// 一覧の上に重ねる画面
+enum HomeScreen: Hashable {
+    case search
+    case note(NoteSummary)
+    /// 一覧の＋で作ったノート（docs/editing.md 2.1）
+    case newNote(NoteSummary)
+}
+
 /// S1 カード一覧（仕様4.1・4.2）。端末に保存した内容を表示し、同期は裏で行う。
 struct HomeView: View {
     @Environment(AppModel.self) private var model
@@ -11,15 +19,15 @@ struct HomeView: View {
     @State private var isShowingSettings = false
     /// 画面の幅。DB名をどこまで伸ばせるかを決めるのに使う
     @State private var screenWidth: CGFloat = 0
-    @State private var openedNote: NoteSummary?
-    @State private var isShowingSearch = false
-    /// 一覧の＋で作ったノート（docs/editing.md 2.1）
-    @State private var newNote: NoteSummary?
+    /// 重ねている画面（下から順）
+    @State private var path: [HomeScreen] = []
     /// 閉じた同期の知らせ（issue #25）。中身が変わったらまた出す。
     @State private var dismissedNotices: Set<String> = []
     @State private var isShowingReconnect = false
     @State private var isShowingTagList = false
     @State private var isShowingReorder = false
+    /// 開いたノートのタグから戻ってきた回数。変わるたびに、一覧を先頭に戻す
+    @State private var tagOpenings = 0
     /// 一覧の幅。列の数を決めるのに使う
     @State private var listWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,7 +35,7 @@ struct HomeView: View {
     @Namespace private var cards
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let database = model.currentDatabase {
                     content(database)
@@ -43,16 +51,17 @@ struct HomeView: View {
                     SettingsSheet(dataSourceID: database.dataSourceID)
                 }
             }
-            .navigationDestination(isPresented: $isShowingSearch) {
-                if let database = model.currentDatabase {
-                    SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID)
+            .navigationDestination(for: HomeScreen.self) { screen in
+                switch screen {
+                case .search:
+                    if let database = model.currentDatabase {
+                        SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID, path: $path)
+                    }
+                case let .note(note):
+                    NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag)
+                case let .newNote(note):
+                    NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag, startsWriting: true)
                 }
-            }
-            .navigationDestination(item: $openedNote) { note in
-                NoteDetailView(note: note, tagPropertyID: tagPropertyID)
-            }
-            .navigationDestination(item: $newNote) { note in
-                NoteDetailView(note: note, tagPropertyID: tagPropertyID, startsWriting: true)
             }
             .sheet(isPresented: $isShowingSwitcher) {
                 DatabaseSwitcherSheet()
@@ -83,6 +92,21 @@ struct HomeView: View {
     private var tagPropertyID: String? {
         if case let .property(id, _) = model.currentDatabase?.tagProperty { return id }
         return nil
+    }
+
+    /// 開いたノートのタグを押したとき：ノート（と検索）を閉じて、そのタグの一覧を先頭から出す（spec.md 4.2）。
+    private func showTag(_ name: String) {
+        if let database = model.currentDatabase, database.selectedTag != name {
+            try? model.setSelectedTag(name, for: database.dataSourceID)
+        }
+        tagOpenings += 1
+        // 検索の上のノートからは、path を空にしても画面が閉じない（iOS 26.2）。
+        // UIKitで一覧まで戻すと、path も合わせて空になる
+        if path.count > 1, let stack = UINavigationController.shownStack {
+            stack.popToRootViewController(animated: true)
+        } else {
+            path = []
+        }
     }
 
     @ViewBuilder
@@ -159,6 +183,7 @@ struct HomeView: View {
                 .padding(.bottom, 88)
                 .id(Self.topID)
             }
+            .onChange(of: tagOpenings) { scroll.scrollTo(Self.topID, anchor: .top) }
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { listWidth = $0 }
         .refreshable {
@@ -218,7 +243,7 @@ struct HomeView: View {
         case .sendFailed:
             Task { await model.retryFailedEdits() }
         case .mergedFromNotion:
-            openedNote = model.notes.first { model.mergedPageIDs.contains($0.id) }
+            if let note = model.notes.first(where: { model.mergedPageIDs.contains($0.id) }) { path = [.note(note)] }
         case .stale:
             Task { await model.syncNow() }
         }
@@ -232,7 +257,7 @@ struct HomeView: View {
                     NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes)
                         .first { $0.name == name }
                 }
-                if let note = await model.createNote(tag: tag) { newNote = note }
+                if let note = await model.createNote(tag: tag) { path.append(.newNote(note)) }
             }
         } label: {
             Image(systemName: "plus")
@@ -252,7 +277,7 @@ struct HomeView: View {
         return LazyVStack(spacing: 10) {
             ForEach(notes) { note in
                 Button {
-                    openedNote = note
+                    path = [.note(note)]
                 } label: {
                     NoteCardView(note: note, tagPropertyID: tagPropertyID,
                         maxLines: maxLines, openToDosFirst: model.settings.groupCheckedToDos,
@@ -342,7 +367,7 @@ struct HomeView: View {
         #endif
         ToolbarItem(placement: .topBarTrailing) {
             Button {
-                isShowingSearch = true
+                path = [.search]
             } label: {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Palette.text)
@@ -358,5 +383,20 @@ struct HomeView: View {
             }
             .accessibilityLabel("設定")
         }
+    }
+}
+
+private extension UINavigationController {
+    /// いま画面を重ねているナビゲーション
+    static var shownStack: UINavigationController? {
+        func find(in controller: UIViewController) -> UINavigationController? {
+            if let stack = controller as? UINavigationController, stack.viewControllers.count > 1 { return stack }
+            return controller.children.lazy.compactMap(find).first
+        }
+        return UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows)
+            .compactMap(\.rootViewController)
+            .lazy.compactMap(find).first
     }
 }
