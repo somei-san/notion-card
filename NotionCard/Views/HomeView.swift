@@ -100,7 +100,22 @@ struct HomeView: View {
             try? model.setSelectedTag(name, for: database.dataSourceID)
         }
         tagOpenings += 1
-        path = []
+        if path.count > 1, let stack = Self.stackController() {
+            stack.popToRootViewController(animated: true)
+        } else {
+            path = []
+        }
+    }
+
+    private static func stackController() -> UINavigationController? {
+        func find(_ controller: UIViewController?) -> UINavigationController? {
+            guard let controller else { return nil }
+            if let stack = controller as? UINavigationController, stack.viewControllers.count > 1 { return stack }
+            for child in controller.children { if let found = find(child) { return found } }
+            return nil
+        }
+        return UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap(\.windows).lazy.compactMap { find($0.rootViewController) }.first
     }
 
     @ViewBuilder
