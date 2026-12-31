@@ -2,6 +2,14 @@ import NoteStore
 import NotionKit
 import SwiftUI
 
+/// 一覧の上に重ねる画面
+enum HomeScreen: Hashable {
+    case search
+    case note(NoteSummary)
+    /// 一覧の＋で作ったノート（docs/editing.md 2.1）
+    case newNote(NoteSummary)
+}
+
 /// S1 カード一覧（仕様4.1・4.2）。端末に保存した内容を表示し、同期は裏で行う。
 struct HomeView: View {
     @Environment(AppModel.self) private var model
@@ -11,10 +19,8 @@ struct HomeView: View {
     @State private var isShowingSettings = false
     /// 画面の幅。DB名をどこまで伸ばせるかを決めるのに使う
     @State private var screenWidth: CGFloat = 0
-    @State private var openedNote: NoteSummary?
-    @State private var isShowingSearch = false
-    /// 一覧の＋で作ったノート（docs/editing.md 2.1）
-    @State private var newNote: NoteSummary?
+    /// 重ねている画面（下から順）。空にすると、検索から開いたノートも検索ごと閉じて一覧に戻る
+    @State private var path: [HomeScreen] = []
     /// 閉じた同期の知らせ（issue #25）。中身が変わったらまた出す。
     @State private var dismissedNotices: Set<String> = []
     @State private var isShowingReconnect = false
@@ -29,7 +35,7 @@ struct HomeView: View {
     @Namespace private var cards
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if let database = model.currentDatabase {
                     content(database)
@@ -45,16 +51,17 @@ struct HomeView: View {
                     SettingsSheet(dataSourceID: database.dataSourceID)
                 }
             }
-            .navigationDestination(isPresented: $isShowingSearch) {
-                if let database = model.currentDatabase {
-                    SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID, onOpenTag: showTag)
+            .navigationDestination(for: HomeScreen.self) { screen in
+                switch screen {
+                case .search:
+                    if let database = model.currentDatabase {
+                        SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID, path: $path)
+                    }
+                case let .note(note):
+                    NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag)
+                case let .newNote(note):
+                    NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag, startsWriting: true)
                 }
-            }
-            .navigationDestination(item: $openedNote) { note in
-                NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag)
-            }
-            .navigationDestination(item: $newNote) { note in
-                NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag, startsWriting: true)
             }
             .sheet(isPresented: $isShowingSwitcher) {
                 DatabaseSwitcherSheet()
@@ -93,9 +100,7 @@ struct HomeView: View {
             try? model.setSelectedTag(name, for: database.dataSourceID)
         }
         tagOpenings += 1
-        openedNote = nil
-        newNote = nil
-        isShowingSearch = false
+        path = []
     }
 
     @ViewBuilder
@@ -232,7 +237,7 @@ struct HomeView: View {
         case .sendFailed:
             Task { await model.retryFailedEdits() }
         case .mergedFromNotion:
-            openedNote = model.notes.first { model.mergedPageIDs.contains($0.id) }
+            if let note = model.notes.first(where: { model.mergedPageIDs.contains($0.id) }) { path = [.note(note)] }
         case .stale:
             Task { await model.syncNow() }
         }
@@ -246,7 +251,7 @@ struct HomeView: View {
                     NoteListLogic.tagOptions(snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes)
                         .first { $0.name == name }
                 }
-                if let note = await model.createNote(tag: tag) { newNote = note }
+                if let note = await model.createNote(tag: tag) { path.append(.newNote(note)) }
             }
         } label: {
             Image(systemName: "plus")
@@ -266,7 +271,7 @@ struct HomeView: View {
         return LazyVStack(spacing: 10) {
             ForEach(notes) { note in
                 Button {
-                    openedNote = note
+                    path = [.note(note)]
                 } label: {
                     NoteCardView(note: note, tagPropertyID: tagPropertyID,
                         maxLines: maxLines, openToDosFirst: model.settings.groupCheckedToDos,
@@ -356,7 +361,7 @@ struct HomeView: View {
         #endif
         ToolbarItem(placement: .topBarTrailing) {
             Button {
-                isShowingSearch = true
+                path = [.search]
             } label: {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(Palette.text)
