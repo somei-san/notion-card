@@ -16,7 +16,7 @@ struct SearchView: View {
     /// `results` を探したときの言葉
     @State private var searchedQuery = ""
     /// 開いたらすぐ打てるように、はじめから欄を選んでおく
-    @State private var isFieldActive = true
+    @Binding var isFieldActive: Bool
     /// ×を押して、一覧に戻るところ
     @State private var isClosing = false
 

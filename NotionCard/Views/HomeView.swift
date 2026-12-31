@@ -21,6 +21,7 @@ struct HomeView: View {
     @State private var screenWidth: CGFloat = 0
     /// 重ねている画面（下から順）。空にすると、検索から開いたノートも検索ごと閉じて一覧に戻る
     @State private var path: [HomeScreen] = []
+    @State private var isSearchFieldActive = true
     /// 閉じた同期の知らせ（issue #25）。中身が変わったらまた出す。
     @State private var dismissedNotices: Set<String> = []
     @State private var isShowingReconnect = false
@@ -55,7 +56,7 @@ struct HomeView: View {
                 switch screen {
                 case .search:
                     if let database = model.currentDatabase {
-                        SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID, path: $path)
+                        SearchView(dataSourceID: database.dataSourceID, tagPropertyID: tagPropertyID, path: $path, isFieldActive: $isSearchFieldActive)
                     }
                 case let .note(note):
                     NoteDetailView(note: note, tagPropertyID: tagPropertyID, onOpenTag: showTag)
@@ -100,7 +101,15 @@ struct HomeView: View {
             try? model.setSelectedTag(name, for: database.dataSourceID)
         }
         tagOpenings += 1
-        path = []
+        if path.contains(.search) {
+            isSearchFieldActive = false
+            Task {
+                try? await Task.sleep(for: .milliseconds(50))
+                path = []
+            }
+        } else {
+            path = []
+        }
     }
 
     @ViewBuilder
@@ -361,6 +370,7 @@ struct HomeView: View {
         #endif
         ToolbarItem(placement: .topBarTrailing) {
             Button {
+                isSearchFieldActive = true
                 path = [.search]
             } label: {
                 Image(systemName: "magnifyingglass")
