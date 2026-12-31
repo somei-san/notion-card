@@ -100,7 +100,15 @@ struct HomeView: View {
             try? model.setSelectedTag(name, for: database.dataSourceID)
         }
         tagOpenings += 1
-        path = []
+        if path.count > 1 {
+            path.removeLast()
+            Task {
+                try? await Task.sleep(for: .milliseconds(700))
+                path = []
+            }
+        } else {
+            path = []
+        }
     }
 
     @ViewBuilder
