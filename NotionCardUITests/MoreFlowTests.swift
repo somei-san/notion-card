@@ -122,14 +122,14 @@ final class MoreFlowTests: UITestCase {
         launch()
         openNote("定例の準備")
         tap(app.buttons["コールアウトの絵文字と色"])
-        tap(app.buttons["📌"])
+        tap(app.buttons["🍜"])
         tap(app.buttons["色 緑"])
         waitForNotion("絵文字と色") {
             let blocks = (notion()["children"] as? [String: [JSON]])?["meeting"] ?? []
             let callout = blocks.first { $0["id"] as? String == "meeting-callout" }?["callout"] as? JSON
-            return (callout?["icon"] as? JSON)?["emoji"] as? String == "📌" && callout?["color"] as? String == "green_background"
+            return (callout?["icon"] as? JSON)?["emoji"] as? String == "🍜" && callout?["color"] as? String == "green_background"
         }
-        XCTAssertTrue(app.buttons["📌"].isSelected)
+        XCTAssertTrue(app.buttons["🍜"].isSelected)
     }
 
     /// 箇条書きの字下げを上げ下げする。足したばかりの行は聞かずに、前からある行は確認してから動かし、続けて書ける
