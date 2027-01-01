@@ -7,18 +7,26 @@ struct CalloutLookPicker: View {
     let look: EditableBlock.Box
     let onPick: (EditableBlock.Box) -> Void
 
-    static let emojis = ["💡", "📌", "⚠️", "✅", "❓", "📝", "🔥", "⭐️", "📅", "🛒", "🍳", "🔑", "💬", "😀"]
+    /// 1行に7個。数を変えたら、`height` も1行につき48ずつ変える。
+    static let emojis = [
+        "💡", "📌", "⚠️", "✅", "❓", "📝", "🔥",
+        "⭐️", "📅", "🛒", "🍳", "🔑", "💬", "😀",
+        "❗️", "❌", "🚫", "🎯", "🏁", "⏰", "🔔",
+        "📞", "✉️", "🔗", "📎", "📍", "🏠", "🏢",
+        "🚃", "✈️", "💰", "💳", "🎁", "🎉", "💊",
+        "🏥", "📚", "💻", "🔧", "🍜", "☕️", "❤️",
+    ]
     static let colors: [(color: NotionColor, name: String)] =
         [(color: NotionColor.default, name: "既定")] + Array(TextColorPicker.backgroundColors.dropFirst())
 
     /// 画像のアイコンや、アイコンの無いコールアウトでは、色だけを選ぶ（画像を消すと、アプリでは戻せないため）
-    static func height(showsEmoji: Bool) -> CGFloat { showsEmoji ? 296 : 176 }
+    static func height(showsEmoji: Bool) -> CGFloat { showsEmoji ? 482 : 176 }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let emoji = look.emoji {
                 title("絵文字")
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 4) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 2) {
                     ForEach(Self.emojis, id: \.self) { emojiButton($0, isSelected: Self.isSame($0, emoji)) }
                 }
                 .padding(.bottom, 12)
@@ -55,7 +63,7 @@ struct CalloutLookPicker: View {
         } label: {
             Text(emoji)
                 .font(.system(size: 28))
-                .frame(maxWidth: .infinity, minHeight: 48)
+                .frame(maxWidth: .infinity, minHeight: 46)
                 .overlay {
                     if isSelected { RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.infoAccent, lineWidth: 2) }
                 }
