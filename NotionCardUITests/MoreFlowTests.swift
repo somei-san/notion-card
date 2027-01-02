@@ -2,6 +2,27 @@ import XCTest
 
 /// 夜に1回だけ確かめる動線。CoreFlowTests と ScreenTests はPRごとに回る。
 final class MoreFlowTests: UITestCase {
+    /// 短いノートの画面のいちばん下を押す → 書かずに閉じればNotionは変わらない → 書くと最後の行になる（issue #160）
+    func testWriteBelowShortNote() {
+        launch()
+        openNote("読みたい本")
+        let books = { self.notionLines(of: "books").map(\.text) }
+        let before = books()
+        let bottom = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93))
+        bottom.tap()
+        waitForKeyboard()
+        closeKeyboard()
+        XCTAssertFalse(app.navigationBars.buttons["元に戻す"].exists, "書いていなければ、変えたことにしない")
+
+        bottom.tap()
+        waitForKeyboard()
+        type("宇宙の話")
+        // 先に閉じた空の行が残っていれば、ここで1行多くなる
+        waitForNotion("足した行") { books() == before + ["宇宙の話"] }
+        tap(app.navigationBars.buttons["元に戻す"])
+        waitForNotion("足す前") { books() == before }
+    }
+
     /// 初回：トークンを入れる → データベースを選ぶ → 絞り込みの項目を選ぶ → 一覧
     func testConnectAndAddDatabase() {
         launch(.fresh)

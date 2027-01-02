@@ -45,9 +45,9 @@ struct NoteDetailView: View {
     @State private var isChecklist = false
     /// 専用の表示で見せない空の行。書いている間に空になった行は入れない（書いている行が消えないように）
     @State private var hiddenIDs: Set<String> = []
-    /// 「＋」で出した、まだ何も書いていない項目を見せているか。キーボードを閉じたら消す
-    @State private var isAddingItem = false
-    /// その項目のID。文字を書いたら、そのまま本文の行のIDになる
+    /// 「＋」や本文の下を押して出した、まだ何も書いていない行の種類（ToDoか段落）。出していなければ nil。キーボードを閉じたら消す
+    @State private var blankKind: EditableBlock.Kind?
+    /// その行のID。文字を書いたら、そのまま本文の行のIDになる
     @State private var blankID = NoteStore.newLocalID()
     /// 押したばかりのチェック（書けない行のToDo用）。端末から読み直すまで、押した後の値を見せる
     @State private var justToggled: [String: Bool] = [:]
@@ -129,7 +129,7 @@ struct NoteDetailView: View {
     }
 
     var body: some View {
-        ScrollView {
+        NoteScrollView(onTapBelow: canEdit && blocks != nil ? { appendLine() } : nil) {
             VStack(alignment: .leading, spacing: 0) {
                 header
                 if !kept.isEmpty {
@@ -158,7 +158,6 @@ struct NoteDetailView: View {
                     } else {
                         progress
                         lineList
-                        if canEdit { tapToContinue }
                     }
                 } else {
                     ProgressView().frame(maxWidth: .infinity).padding(.top, 40)
@@ -169,7 +168,6 @@ struct NoteDetailView: View {
             .padding(.horizontal, ToDoLayout.pageMargin)
             .frame(maxWidth: .infinity)
             .padding(.top, 8)
-            .padding(.bottom, 40)
         }
         .scrollDismissesKeyboard(.interactively)
         .overlay {
@@ -540,12 +538,17 @@ struct NoteDetailView: View {
         CheckedGrouping.addPosition(lines.map(\.groupingItem), grouped: groupsChecked)
     }
 
-    /// 画面に並べる行。本文の行に、「＋」で出した空の項目を足したもの。
-    /// 空の項目は画面に出すだけで、文字を書くまで本文には入れない（件数にも数えない）。
+    /// まだ何も書いていない行を出す位置。ToDoは「＋」の所、段落は本文のいちばん下。
+    private var blankPosition: Int {
+        blankKind == .toDo ? addPosition : lines.count
+    }
+
+    /// 画面に並べる行。本文の行に、まだ何も書いていない行を足したもの。
+    /// その行は画面に出すだけで、文字を書くまで本文には入れない（件数にも数えない）。
     private var shownLines: [EditLine] {
-        guard isAddingItem else { return lines }
+        guard let blankKind else { return lines }
         var shown = lines
-        shown.insert(EditLine(id: blankID, draft: EditableBlock(kind: .toDo, text: "")), at: addPosition)
+        shown.insert(EditLine(id: blankID, draft: EditableBlock(kind: blankKind, text: "")), at: blankPosition)
         return shown
     }
 
@@ -565,7 +568,7 @@ struct NoteDetailView: View {
         let checkedRows = CheckedGrouping.rows(
             ids: shown.map(\.id), checked: shown.map(\.isCheckedToDo),
             grouped: groupsChecked, expanded: isCheckedExpanded,
-            addAt: showsAddItem ? addPosition + (isAddingItem ? 1 : 0) : nil,
+            addAt: showsAddItem ? addPosition + (blankKind == .toDo ? 1 : 0) : nil,
             hidden: hiddenIDs
         )
         let movable = movableIDs(checkedRows)
@@ -866,7 +869,7 @@ struct NoteDetailView: View {
                     onWriteBelow: { writeBelow(line.id) },
                     onLook: { openLook(line.id) },
                     onBackspaceAtStart: { backspaceAtStart(line.id) },
-                    onEndEditing: { if line.id == blankID { isAddingItem = false } },
+                    onEndEditing: { if line.id == blankID { blankKind = nil } },
                     tagInput: tagInput(for: line.id),
                     currentBlock: { lines.line(line.id)?.draft },
                     onStyle: { styleChanged(line.id, $0) },
@@ -990,18 +993,6 @@ struct NoteDetailView: View {
         .accessibilityValue(isCheckedExpanded ? "開いている" : "閉じている")
     }
 
-    /// 本文の下の余白：タップすると最後に続けて書ける（文字は出さない。Keepと同じ）。
-    private var tapToContinue: some View {
-        Color.clear
-            .frame(maxWidth: .infinity, minHeight: 240)
-            .contentShape(Rectangle())
-            .onTapGesture { appendLine() }
-            .accessibilityElement()
-            .accessibilityLabel("続きを書く")
-            .accessibilityAddTraits(.isButton)
-            .accessibilityAction { appendLine() }
-    }
-
     /// 「3 / 7 完了」（仕様4.7）。ToDoだけのページでだけ出す。文章の中にToDoが混ざるページでは出さない（issue #96）。
     @ViewBuilder
     private var progress: some View {
@@ -1036,7 +1027,7 @@ struct NoteDetailView: View {
     // MARK: - キーボードの上の道具の行
 
     private var toolbar: KeyboardToolbar {
-        let kind = isWritingBlank ? .toDo : focusedID.flatMap { lines.line($0) }?.draft?.kind
+        let kind = isWritingBlank ? blankKind : focusedID.flatMap { lines.line($0) }?.draft?.kind
         return KeyboardToolbar(
             current: kind,
             onPick: { changeKind(to: $0) },
@@ -1180,6 +1171,8 @@ struct NoteDetailView: View {
         if let first = lines.first(where: { !hiddenIDs.contains($0.id) }), first.draft != nil {
             cursorRequest = .init(id: first.id, offset: 0)
             focusedID = first.id
+        } else if lines.isEmpty {
+            appendLine()
         } else {
             insertLine(EditableBlock(kind: .paragraph, text: ""), after: nil)
         }
@@ -1195,24 +1188,27 @@ struct NoteDetailView: View {
         save(typed, to: id, typing: typed.kind == draft.kind)
     }
 
-    /// 「＋」で出した、まだ本文に入れていない空の項目を書いているか。
-    private var isWritingBlank: Bool { isAddingItem && focusedID == blankID }
+    /// まだ本文に入れていない、何も書いていない行にカーソルがあるか。
+    private var isWritingBlank: Bool { blankKind != nil && focusedID == blankID }
 
-    /// 空の項目に文字を書いたら、本文の行にする。
+    /// 何も書いていない行に文字を書いたら、本文の行にする。
     private func writeBlank(_ text: String) {
-        guard !text.isEmpty else { return }
-        insertBlank(as: EditableBlock(kind: .toDo, text: text))
+        guard !text.isEmpty, let blankKind else { return }
+        let blank = EditableBlock(kind: blankKind, text: "")
+        // まとめて入った「- 牛乳」なども、ふつうの行と同じく種類を変える
+        insertBlank(as: LineEditing.typing(text, in: blank, canChangeKind: blankKind == .paragraph), typing: true)
     }
 
-    /// 空の項目を、本文の行にする。IDはそのまま使う（入力欄が作り直されず、続けて打てる）。
-    private func insertBlank(as block: EditableBlock) {
-        let position = addPosition
+    /// 何も書いていない行を、本文の行にする。IDはそのまま使う（入力欄が作り直されず、続けて打てる）。
+    /// - Parameter typing: 文字を打って入れた（続けて打った分と一緒に戻す）
+    private func insertBlank(as block: EditableBlock, typing: Bool = false) {
+        let position = blankPosition
         let id = blankID
-        let afterID = position > 0 ? lines[position - 1].id : nil
-        history.record(.remove(id: id))
+        let afterID = savedAnchor(position > 0 ? lines[position - 1].id : nil)
+        history.record(.remove(id: id), typing: typing ? id : nil)
         lines.insert(EditLine(id: id, draft: block), at: position)
         blankID = NoteStore.newLocalID()
-        isAddingItem = false
+        blankKind = nil
         chain.enqueue { [model, pageID = pageID] in
             await model.insertBlock(pageID: pageID, after: afterID, block: block, id: id)
         }
@@ -1295,9 +1291,10 @@ struct NoteDetailView: View {
 
     private func returnPressed(_ id: String, cursor: Int) {
         if id == blankID {
-            // 空の項目で改行したら、ほかの空のToDoと同じく普通の行に戻す
+            // 空の項目で改行したら、ほかの空のToDoと同じく普通の行に戻す。段落なら、空の行を残して次の行へ
+            let addsLine = blankKind == .paragraph
             insertBlank(as: EditableBlock(kind: .paragraph, text: ""))
-            return
+            if !addsLine { return }
         }
         guard let line = lines.line(id), let draft = line.draft else { return }
         if let calloutID = lines.calloutToLeave(from: id) {
@@ -1330,8 +1327,8 @@ struct NoteDetailView: View {
 
     private func backspaceAtStart(_ id: String) {
         if id == blankID {
-            // 空のままの項目は消して、上の項目の末尾へ
-            let position = addPosition
+            // 空のままの行は消して、上の行の末尾へ
+            let position = blankPosition
             if position > 0, let previous = lines[position - 1].draft {
                 moveCursor(to: lines[position - 1].id, offset: previous.text.count)
             } else {
@@ -1417,14 +1414,14 @@ struct NoteDetailView: View {
 
     // MARK: - 画像（docs/editing.md 2.14、issue #144）
 
-    /// 書いている行のすぐ下に画像を足す。タイトルなら本文の先頭、「＋」の空の項目なら、その上の行の下。
+    /// 書いている行のすぐ下に画像を足す。タイトルなら本文の先頭、まだ何も書いていない行なら、その上の行の下。
     private var currentImagePlace: ImagePlace? {
         guard let id = focusedID else { return nil }
         let after: String?
         if id == Self.titleID {
             after = nil
         } else if id == blankID {
-            after = addPosition > 0 ? lines[addPosition - 1].id : nil
+            after = blankPosition > 0 ? lines[blankPosition - 1].id : nil
         } else {
             after = id
         }
@@ -1623,7 +1620,8 @@ struct NoteDetailView: View {
             cursorRequest = .init(id: cursor.id, offset: cursor.offset)
             focusedID = cursor.id
         } else if let id = focusedID, id != Self.titleID, id != blankID, lines.line(id) == nil {
-            focusedID = nil
+            // 本文が空に戻ったら、そのまま書き直せるようにする
+            if lines.isEmpty { appendLine() } else { focusedID = nil }
         }
     }
 
@@ -1692,30 +1690,35 @@ struct NoteDetailView: View {
             focusedID = lines[position - 1].id
             return
         }
-        isAddingItem = true
+        blankKind = .toDo
         cursorRequest = .init(id: blankID, offset: 0)
         focusedID = blankID
     }
 
-    /// いちばん下に行を足す。ToDoだけのノートでは「＋」と同じ。最後の行が空の段落なら、足さずにそこへ移る。
+    /// いちばん下に空の行を出して書き始める。文字を書くまで本文には入れない（issue #160）。
+    /// ToDoだけのノートでは「＋」と同じ。最後の行が空なら、足さずにそこへ移る。
     private func appendLine() {
         if showsAddItem {
             startAddingItem()
             return
         }
+        // 変換中の文字は、ここで確定して本文に入れる（続けて次の行を足せるように）
+        LineUITextView.commitMarkedTextInFocus()
         if let last = lines.last, let draft = last.draft, draft.text.isEmpty, !draft.kind.isBox, last.children.isEmpty {
             cursorRequest = .init(id: last.id, offset: 0)
             focusedID = last.id
             return
         }
-        insertLine(EditableBlock(kind: .paragraph, text: ""), after: lines.last?.id)
+        blankKind = .paragraph
+        cursorRequest = .init(id: blankID, offset: 0)
+        focusedID = blankID
     }
 
     private func changeKind(to kind: EditableBlock.Kind) {
         // 変換中の文字は、ここで確定して本文に入れる
         LineUITextView.commitMarkedTextInFocus()
         if isWritingBlank {
-            if kind != .toDo { insertBlank(as: EditableBlock(kind: kind, text: "")) }
+            if kind != blankKind { insertBlank(as: EditableBlock(kind: kind, text: "")) }
             return
         }
         guard let id = focusedID, let line = lines.line(id), let draft = line.draft, draft.kind != kind else { return }
@@ -1739,7 +1742,7 @@ struct NoteDetailView: View {
     }
 
     private var indentButtons: KeyboardToolbar.IndentButtons? {
-        guard let id = focusedID, isWritingBlank || lines.line(id).map(LineIndent.canShift) == true else { return nil }
+        guard let id = focusedID, (isWritingBlank && blankKind == .toDo) || lines.line(id).map(LineIndent.canShift) == true else { return nil }
         return .init(
             onShallower: indent(.shallower).map { _ in { shiftIndent(.shallower) } },
             onDeeper: indent(.deeper).map { _ in { shiftIndent(.deeper) } }
