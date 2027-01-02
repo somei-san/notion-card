@@ -51,6 +51,16 @@ final class TagLineupTests: XCTestCase {
         )
     }
 
+    func testColorChangeDoesNotChangeTheOrder() {
+        for first in [nil, "買い物"] {
+            var changed = lineup(first: first)
+            changed.setColor(.red, of: "買い物")
+            XCTAssertNil(changed.changedNotionOrder(from: options))
+            XCTAssertEqual(changed.changedColors(from: options), ["買い物": .red])
+        }
+        XCTAssertEqual(lineup().changedColors(from: options), [:])
+    }
+
     func testMovingFirstBelowAllStopsUsingIt() {
         let moved = moving(0, to: 1, in: lineup(first: "料理"))
         XCTAssertNil(moved.first)

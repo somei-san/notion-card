@@ -139,7 +139,11 @@ final class DemoNotion: HTTPTransport, @unchecked Sendable {
             else { continue }
             // 送られた順に並べる。送られなかったものは消える
             let current = Self.options(schema)
-            let options = kept.compactMap { sent in current.first { $0["id"] as? String == sent["id"] as? String } }
+            let options = kept.compactMap { sent in
+                current.first { $0["id"] as? String == sent["id"] as? String }.map { option in
+                    (sent["color"] as? String).map { option.merging(["color": $0]) { $1 } } ?? option
+                }
+            }
             properties[name] = schema.merging(["multi_select": ["options": options]]) { $1 }
         }
         sources[index]["properties"] = properties

@@ -2,24 +2,35 @@ import Foundation
 import NoteStore
 import NotionKit
 
-/// Notionへ送っている途中のタグの並び（issue #64）。
+/// Notionへ送っている途中のタグの並びと色（issue #64）。
 struct TagOrder: Equatable {
     let dataSourceID: String
     let propertyID: String
-    let names: [String]
+    /// 新しい並び。空なら並びは変えない
+    var names: [String]
+    /// 色を変えるタグの名前と、新しい色
+    var colors: [String: NotionColor] = [:]
 }
 
 extension AppModel {
-    /// タグの並びをNotionでも変える。画面はすぐ新しい順にし、送れなければ元の順に戻して知らせる。
-    func setTagOrder(_ names: [String], propertyID: String, for dataSourceID: String) async {
-        let order = TagOrder(dataSourceID: dataSourceID, propertyID: propertyID, names: names)
+    /// タグの並びと色をNotionでも変える。画面はすぐ新しくし、送れなければ元に戻して知らせる。
+    /// - Parameter names: 新しい並び。空なら並びは変えない
+    func setTagOrder(
+        _ names: [String], colors: [String: NotionColor] = [:], propertyID: String, for dataSourceID: String
+    ) async {
+        var order = TagOrder(dataSourceID: dataSourceID, propertyID: propertyID, names: names, colors: colors)
+        // 前の変更をまだ送っている途中なら、それも入れておく（画面で一度元に戻って見えないように）
+        if let sending = tagCleanup.order, sending.dataSourceID == dataSourceID, sending.propertyID == propertyID {
+            if names.isEmpty { order.names = sending.names }
+            order.colors = sending.colors.merging(colors) { $1 }
+        }
         tagCleanup.order = order
         // 「最近選んだ順」のままだと、並べ替えた結果が見えない
-        try? setTagSort(.notion, for: dataSourceID)
+        if !names.isEmpty { try? setTagSort(.notion, for: dataSourceID) }
         await loadNotes()
         // 選択肢は全部まとめて送り直すので、タグを消す処理と同時には送らない
         let previous = tagTasks.removal
-        tagTasks.removal = Task { [weak self] in
+        tagTasks.removal = Task { [weak self, order] in
             await previous?.value
             guard !Task.isCancelled else { return }
             await self?.sendTagOrder(order)
@@ -32,19 +43,22 @@ extension AppModel {
         guard !Task.isCancelled else { return }
         do {
             let updated = try await TagReorderer(client: client).reorder(
-                order.names, propertyID: order.propertyID, dataSourceID: order.dataSourceID
+                order.names, colors: order.colors, propertyID: order.propertyID, dataSourceID: order.dataSourceID
             )
             guard !Task.isCancelled else { return }
             try await noteStore.saveSnapshot(DataSourceSnapshot(updated))
         } catch {
             guard !Task.isCancelled else { return }
+            let isOrderOnly = order.colors.isEmpty
             showTagMessage(
                 error as? TagReorderer.Failure == .tooManyOptions
-                    ? "タグが100個を超えているので、Notionの並びは変えられませんでした"
-                    : "タグの並びをNotionに送れませんでした。元の順に戻しました"
+                    ? "タグが100個を超えているので、Notionの\(isOrderOnly ? "並び" : "タグ")は変えられませんでした"
+                    : isOrderOnly
+                        ? "タグの並びをNotionに送れませんでした。元の順に戻しました"
+                        : "タグの変更をNotionに送れませんでした。元に戻しました"
             )
         }
-        // 送っている間にもう一度並べ替えていたら、そちらを見せたままにする
+        // 送っている間にもう一度変えていたら、そちらを見せたままにする
         if tagCleanup.order == order { tagCleanup.order = nil }
         await loadNotes()
     }

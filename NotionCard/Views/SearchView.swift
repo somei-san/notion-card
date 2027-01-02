@@ -111,7 +111,7 @@ struct SearchView: View {
                             .lineLimit(2)
                     }
                     HStack(spacing: 6) {
-                        let tags = tagPropertyID.map { result.note.tags(propertyID: $0) } ?? []
+                        let tags = tagPropertyID.map { result.note.matchingTagColors(of: model.snapshot).tags(propertyID: $0) } ?? []
                         ForEach(tags.prefix(3), id: \.name) { SmallTagChip(option: $0) }
                         Text(NoteListLogic.dateLabel(result.note.lastEditedTime))
                             .listFont(11)

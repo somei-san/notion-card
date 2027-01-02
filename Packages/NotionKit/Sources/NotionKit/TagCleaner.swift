@@ -98,8 +98,15 @@ extension NotionClient {
     }
 
     /// 選択肢を入れ替える。`PATCH /v1/data_sources/{id}`。渡さなかった選択肢はNotionから消える。
-    func setMultiSelectOptions(_ options: [SelectOption], propertyID: String, dataSourceID: String) async throws -> DataSource {
-        let items = options.map { option in option.id.map { ["id": $0] } ?? ["name": option.name] }
+    /// - Parameter recoloring: 色を変える選択肢の名前。ほかは色を送らず、Notionの今の色のままにする。
+    func setMultiSelectOptions(
+        _ options: [SelectOption], recoloring: Set<String> = [], propertyID: String, dataSourceID: String
+    ) async throws -> DataSource {
+        let items = options.map { option in
+            var item = option.id.map { ["id": $0] } ?? ["name": option.name]
+            if recoloring.contains(option.name) { item["color"] = option.color.rawValue }
+            return item
+        }
         let body: [String: Any] = ["properties": [propertyID: ["multi_select": ["options": items]]]]
         return try await send(Endpoint(
             method: "PATCH", path: "data_sources/\(dataSourceID)",

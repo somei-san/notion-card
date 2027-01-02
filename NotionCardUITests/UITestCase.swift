@@ -106,6 +106,16 @@ class UITestCase: XCTestCase {
         return ((tag?["multi_select"] as? JSON)?["options"] as? [JSON] ?? []).compactMap { $0["name"] as? String }
     }
 
+    /// Notionでのタグの色。
+    func notionTagColors() -> [String: String] {
+        let source = (notion()["data_sources"] as? [JSON])?.first { $0["id"] as? String == "notes" }
+        let tag = (source?["properties"] as? JSON)?["タグ"] as? JSON
+        let options = (tag?["multi_select"] as? JSON)?["options"] as? [JSON] ?? []
+        return options.reduce(into: [:]) { colors, option in
+            if let name = option["name"] as? String { colors[name] = option["color"] as? String }
+        }
+    }
+
     struct NotionPage {
         var id: String
         var title: String

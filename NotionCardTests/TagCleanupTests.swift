@@ -217,4 +217,31 @@ final class TagCleanupTests: XCTestCase {
         XCTAssertEqual(optionNames(model), ["料理", "筋トレ"])
         XCTAssertEqual(model.tagCleanup.message, "タグの並びをNotionに送れませんでした。元の順に戻しました")
     }
+
+    // MARK: - タグの色
+
+    func testRecolorShowsOnNotesAndTellsWhenItFails() async throws {
+        let model = try await modelAfterRemovingTag()
+        transport.stub("PATCH", "/v1/pages/p1", json: pageJSON(tags: ["料理"]))
+        await model.setTag(pageID: "p1", propertyID: "tag", option: tag, on: true)
+        try model.setTagSort(.recent, for: "ds-1")
+        transport.stub("PATCH", "/v1/data_sources/ds-1", status: 403,
+                       json: #"{"object":"error","status":403,"code":"restricted_resource","message":"x"}"#)
+
+        await model.setTagOrder([], colors: ["料理": .red], propertyID: "tag", for: "ds-1")
+        XCTAssertEqual(model.snapshot?.multiSelectProperties.first?.multiSelect?.options.map(\.color), [.red, .blue])
+        XCTAssertEqual(model.notes.first?.tags(propertyID: "tag").map(\.color), [.red], "送り終わる前からノートのタグも変える")
+        XCTAssertEqual(model.currentDatabase?.tagSort, .recent, "色だけなら並び順の設定は変えない")
+        await model.tagTasks.removal?.value
+
+        XCTAssertEqual(model.notes.first?.tags(propertyID: "tag").map(\.color), [.blue])
+        XCTAssertEqual(model.tagCleanup.message, "タグの変更をNotionに送れませんでした。元に戻しました")
+    }
+
+    func testSelectedTagFollowsRenameInNotion() async throws {
+        let model = try await modelAfterRemovingTag()
+        stubDataSource(["りょうり", "筋トレ"])
+        await model.syncNow(dataSourceID: "ds-1")
+        XCTAssertEqual(model.currentDatabase?.selectedTag, "りょうり")
+    }
 }

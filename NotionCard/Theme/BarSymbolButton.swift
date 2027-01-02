@@ -8,7 +8,7 @@ struct BarSymbolButton: View {
         case close = "xmark"
         /// 変更を残して終える
         case done = "checkmark"
-        case reorder = "arrow.up.arrow.down"
+        case edit = "pencil"
     }
 
     private let title: String

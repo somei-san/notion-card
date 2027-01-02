@@ -46,6 +46,24 @@ public struct NoteSummary: Identifiable, Hashable, Sendable {
         multiSelects[propertyID] ?? []
     }
 
+    /// タグの色を、データソースの選択肢の色に合わせる。
+    /// 色を変えてもノートは変わらず、次に同期するまで前の色が残っているため。
+    public func matchingTagColors(of snapshot: DataSourceSnapshot?) -> NoteSummary {
+        var selects = multiSelects
+        for property in snapshot?.multiSelectProperties ?? [] {
+            guard let tags = selects[property.id], let options = property.multiSelect?.options else { continue }
+            selects[property.id] = tags.map { tag in
+                guard let color = options.first(where: { $0.name == tag.name })?.color else { return tag }
+                return SelectOption(id: tag.id, name: tag.name, color: color)
+            }
+        }
+        guard selects != multiSelects else { return self }
+        return NoteSummary(
+            id: id, title: title, url: url, createdTime: createdTime, lastEditedTime: lastEditedTime,
+            multiSelects: selects, preview: preview, isBodyStored: isBodyStored
+        )
+    }
+
     public func hash(into hasher: inout Hasher) {
         hasher.combine(id)
     }

@@ -686,14 +686,14 @@ final class MoreFlowTests: UITestCase {
         XCTAssertLessThan(first.frame.minX, firstX, "タグは動く")
         XCTAssertEqual(button.frame, frame, "「#」は動かない")
         tap(button)
-        wait(app.buttons["並べ替え"])
+        wait(app.buttons["タグを編集"])
     }
 
     /// タグの並べ替え：左の点は触ってすぐ、行の文字は少し長く押すと動く。なぞるだけでは動かない
     func testReorderTags() {
         launch()
         tap(app.buttons["タグの一覧"])
-        tap(app.buttons["並べ替え"])
+        tap(app.buttons["タグを編集"])
         let names = ["#料理", "#買い物", "#仕事", "#読書"]
         // 後ろの一覧にも同じ名前のチップがあるので、行だけの名前で探す
         func row(_ name: String) -> XCUIElement { app.descendants(matching: .any)["並べ替え：\(name)"].firstMatch }
@@ -718,11 +718,37 @@ final class MoreFlowTests: UITestCase {
         waitForNotion("変えたタグの並び") { notionTagOrder() == ["読書", "買い物", "仕事", "料理"] }
     }
 
+    /// タグの色：右の丸を押して選ぶと、並びと一緒にNotionへ送る。ノートのタグの色も変わる
+    func testRecolorTag() {
+        launch()
+        tap(app.buttons["タグの一覧"])
+        tap(app.buttons["タグを編集"])
+        tap(app.buttons["#買い物 の色"])
+        XCTAssertTrue(app.buttons["色 緑"].waitForExistence(timeout: 30))
+        XCTAssertTrue(app.buttons["色 緑"].isSelected)
+        // 開いた色の下にある行も、つかむ所がずれない
+        func row(_ name: String) -> XCUIElement { app.descendants(matching: .any)["並べ替え：\(name)"].firstMatch }
+        waitUntilStill(row("#読書"))
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: 28, dy: row("#読書").frame.midY)).press(
+            forDuration: 0.05, thenDragTo: origin.withOffset(CGVector(dx: 28, dy: row("#仕事").frame.midY - 8)),
+            withVelocity: 200, thenHoldForDuration: 0.3
+        )
+        XCTAssertLessThan(row("#読書").frame.midY, row("#仕事").frame.midY)
+
+        tap(app.buttons["色 赤"])
+        XCTAssertEqual(app.buttons["#買い物 の色"].value as? String, "赤")
+        tap(app.buttons["完了"])
+        waitForNotion("変えたタグの色") { notionTagColors()["買い物"] == "red" }
+        XCTAssertEqual(notionTagColors()["料理"], "orange", "ほかの色はそのまま")
+        XCTAssertEqual(notionTagOrder(), ["料理", "買い物", "読書", "仕事"])
+    }
+
     /// タグを「すべて」の上へ動かすと、開き直したときにその一覧から始まる。Notionの並びは変えない
     func testFirstTag() {
         launch()
         tap(app.buttons["タグの一覧"])
-        tap(app.buttons["並べ替え"])
+        tap(app.buttons["タグを編集"])
         func row(_ name: String) -> XCUIElement { app.descendants(matching: .any)["並べ替え：\(name)"].firstMatch }
         wait(row("#仕事"))
         let origin = app.coordinate(withNormalizedOffset: .zero)
