@@ -917,10 +917,13 @@ final class AppModel {
         // 並べ替えは画面を描くたびではなく、読んだときに1回だけする
         seedManualOrderIfNeeded(for: id, notes: stored)
         let loaded = NoteListLogic.sorted(
-            stored, by: currentDatabase?.noteSort ?? .lastEdited, manualOrder: currentDatabase?.manualOrder ?? []
+            stored.map { $0.matchingTagColors(of: loadedSnapshot) }, by: currentDatabase?.noteSort ?? .lastEdited, manualOrder: currentDatabase?.manualOrder ?? []
         )
         if notesLoadedFor != id || notes != loaded { notes = loaded }
-        if snapshot != loadedSnapshot { snapshot = loadedSnapshot }
+        if snapshot != loadedSnapshot {
+            if let old = snapshot, let new = loadedSnapshot { followRenamedTag(from: old, to: new) }
+            snapshot = loadedSnapshot
+        }
         notesLoadedFor = id
         refreshFirstTag()
         await editsChanged()

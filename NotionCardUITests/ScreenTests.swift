@@ -15,6 +15,11 @@ final class ScreenTests: UITestCase {
         tap(app.buttons["タグの一覧"])
         wait(app.buttons["閉じる"])
         assertScreen("tag-list")
+        tap(app.buttons["タグを編集"])
+        tap(app.buttons["#仕事 の色"])
+        waitUntilStill(app.buttons["色 青"])
+        assertScreen("tag-edit")
+        tap(app.buttons["キャンセル"])
         tap(app.buttons["閉じる"])
 
         openNote("基本のカレー")

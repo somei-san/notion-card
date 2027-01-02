@@ -51,9 +51,26 @@ struct TagLineup: Equatable {
 
     /// Notionへ送る並び。先頭に置いただけなら、Notionの並びは変えない（nil）。
     func changedNotionOrder(from notionOrder: [SelectOption]) -> [String]? {
-        guard let first else { return others == notionOrder ? nil : others.map(\.name) }
-        guard others != notionOrder.filter({ $0.name != first.name }) else { return nil }
+        // 色だけ変えたときは、並びは送らない
+        let names = others.map(\.name)
+        guard let first else { return names == notionOrder.map(\.name) ? nil : names }
+        guard names != notionOrder.map(\.name).filter({ $0 != first.name }) else { return nil }
         return Self.putBack(first, into: others, notionOrder: notionOrder).map(\.name)
+    }
+
+    mutating func setColor(_ color: NotionColor, of name: String) {
+        first = first.map { TagReorderer.recolored([$0], [name: color])[0] }
+        others = TagReorderer.recolored(others, [name: color])
+    }
+
+    /// 色を変えたタグの名前と、新しい色。
+    func changedColors(from notionOrder: [SelectOption]) -> [String: NotionColor] {
+        var changed: [String: NotionColor] = [:]
+        for option in [first].compactMap({ $0 }) + others {
+            guard let before = notionOrder.first(where: { $0.name == option.name }) else { continue }
+            if before.color != option.color { changed[option.name] = option.color }
+        }
+        return changed
     }
 
     private static func options(_ rows: some Sequence<Row>) -> [SelectOption] {

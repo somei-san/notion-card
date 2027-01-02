@@ -21,7 +21,7 @@ struct TagCleanupState: Equatable {
     var undoable: EmptiedTags?
     /// Notionから消している途中のタグ。
     var removing: [EmptiedTags] = []
-    /// Notionへ送っている途中の、タグの新しい並び（issue #64）。
+    /// Notionへ送っている途中の、タグの新しい並びと色（issue #64）。
     var order: TagOrder?
     /// 消せずに残したとき、並びを送れなかったときの知らせ。数秒で消える。
     var message: String?
@@ -40,7 +40,9 @@ struct TagCleanupState: Equatable {
                 guard property.id == order.propertyID, let options = property.multiSelect?.options else { return property }
                 return PropertySchema(
                     id: property.id, name: property.name, type: property.type,
-                    multiSelect: .init(options: TagReorderer.reordered(options, by: order.names))
+                    multiSelect: .init(options: TagReorderer.recolored(
+                        TagReorderer.reordered(options, by: order.names), order.colors
+                    ))
                 )
             }
         )

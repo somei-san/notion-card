@@ -197,14 +197,15 @@ struct HomeView: View {
                 selected: selectedTag,
                 notionOrder: NoteListLogic.tagOptions(
                     snapshot: model.snapshot, propertyID: tagPropertyID, notes: model.notes
-                )
+                ),
+                notionURL: database.notionURL
             ) { tag in
                 try? model.setSelectedTag(tag, for: database.dataSourceID)
             } onChangeFirst: { option in
                 try? model.setFirstTag(option, for: database.dataSourceID)
-            } onReorder: { names in
+            } onEdit: { names, colors in
                 guard let tagPropertyID else { return }
-                Task { await model.setTagOrder(names, propertyID: tagPropertyID, for: database.dataSourceID) }
+                Task { await model.setTagOrder(names, colors: colors, propertyID: tagPropertyID, for: database.dataSourceID) }
             }
         }
         .sheet(isPresented: $isShowingReorder) {
